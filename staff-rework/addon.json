@@ -1,0 +1,42 @@
+{
+  "id": "staff-rework",
+  "name": "Staff Rework",
+  "author": "Billy",
+  "version": "1.0.0",
+  "description": "A seven-role staff system with three tiers, training automation, scouting upgrades and club support.",
+  "game": "0.2.0-beta.35",
+  "careers": ["manager"],
+  "main": "main.js",
+  "ui": ["ui.js"],
+  "default": false,
+  "order": 100,
+  "requires": [],
+  "conflicts": [
+    "rlc-staff",
+    "scout-levels",
+    "training-coach",
+    "media-warning"
+  ],
+  "menu": false,
+  "legacyKeys": ["cpStaff"],
+  "license": "MIT",
+  "lang": {
+    "fr": {
+      "Player and staff wages": "Salaires des joueurs et du staff",
+      "Staff signing fees": "Frais d'embauche du staff",
+      "Club business purchases": "Achats du business du club",
+      "Training coach": "Coach d'entraînement",
+      "Scouts": "Scouts",
+      "Rent: {money}": "Loyer : {money}",
+      "Rent: {name}": "Loyer : {name}",
+      "Rent and upkeep": "Loyers et entretien",
+      "Monthly expenses: {money} paid": "Dépenses du mois : {money} payés",
+      "Hello coach,": "Bonjour coach,",
+      "Here is what the club paid between {from} and {to}.": "Voici ce que le club a payé entre le {from} et le {to}.",
+      "Total: {money}.": "Total : {money}.",
+      "Total": "Total",
+      "Money left in the bank: {money}.": "Il reste {money} en banque.",
+      "The club accountant": "Le comptable du club"
+    }
+  }
+}

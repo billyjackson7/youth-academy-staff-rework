@@ -1,0 +1,962 @@
+"use strict";
+
+const clubBusinessCompat = require("./club-business-compat");
+
+const TIER_ORDER = ["bad", "mid", "best"];
+const TIER_LABELS = { bad: "Tier I", mid: "Tier II", best: "Tier III" };
+const RENT_RATE = 0.015;
+const MAX_WAGE_WEEKS = 60;
+const MAX_RENT_MONTHS = 60;
+const TRAINING_STRATEGIES = ["random", "focus-repeat", "focus-varied"];
+
+const ROLES = {
+  scout: {
+    name: "Scout",
+    max: 3,
+    summary: "Adds scouting capacity and improves report speed; youth-prospect potential estimates get more accurate at higher tiers.",
+    names: ["Rin Sato", "Milo Vega", "Asha Mwangi", "Luca Petrov", "Noor Haddad", "Tariq Vale", "Sora Kim", "Dara Mensah", "Inez Costa", "Arjun Bose", "Theo Novak", "Mika Tan"],
+    tiers: {
+      bad: { wage: 4500, realWage: 150, fee: 200000, realFee: 8000, speed: 1, spread: 3, desc: "Standard scouting speed and youth-prospect potential estimates." },
+      mid: { wage: 9500, realWage: 300, fee: 1000000, realFee: 45000, speed: 1.3, spread: 2, desc: "About 25% faster scouting; more accurate youth-prospect potential estimates." },
+      best: { wage: 16500, realWage: 550, fee: 4000000, realFee: 180000, speed: 1.8, spread: 1, desc: "About 45% faster scouting; the most accurate youth-prospect potential estimates." }
+    }
+  },
+  mental_coach: {
+    name: "Mental Coach",
+    max: 1,
+    summary: "Reduces morale losses, improves morale gains and cushions player-chat setbacks.",
+    names: ["Selene Ward", "Amir Nasser", "Liora Voss", "Jun Park", "Mara Quinn", "Idris Cole", "Yara Solis", "Evan Mori", "Nadia Fox", "Owen Reed"],
+    tiers: {
+      bad: { wage: 5500, realWage: 180, fee: 250000, realFee: 10000, ego: 0.05, morale: 0.03, chat: 0.05, desc: "5% smaller morale losses; 3% stronger morale gains." },
+      mid: { wage: 11500, realWage: 360, fee: 1200000, realFee: 55000, ego: 0.10, morale: 0.06, chat: 0.10, desc: "10% smaller morale losses; 6% stronger morale gains." },
+      best: { wage: 20000, realWage: 650, fee: 4600000, realFee: 210000, ego: 0.15, morale: 0.10, chat: 0.20, desc: "15% smaller morale losses; 10% stronger morale gains." }
+    }
+  },
+  media_trainer: {
+    name: "Media Trainer",
+    max: 1,
+    summary: "Increases sponsorship income and follower growth, and shortens media cooldowns.",
+    names: ["Kiko Monroe", "Vera Miles", "Rafi Bennett", "Talia Cruz", "Jules Park", "Zane Rivera", "Niko Salem", "Cleo Santos", "Rhea Morgan", "Davi Chen"],
+    tiers: {
+      bad: { wage: 5000, realWage: 175, fee: 250000, realFee: 10000, sponsor: 0.05, followers: 0.05, cooldown: 1, desc: "5% more sponsorship income and follower growth." },
+      mid: { wage: 11000, realWage: 350, fee: 1200000, realFee: 55000, sponsor: 0.10, followers: 0.10, cooldown: 2, desc: "10% more sponsorship income and follower growth." },
+      best: { wage: 21000, realWage: 680, fee: 5000000, realFee: 230000, sponsor: 0.20, followers: 0.20, cooldown: 3, desc: "20% more sponsorship income and follower growth." }
+    }
+  },
+  assistant_coach: {
+    name: "Assistant Coach",
+    max: 1,
+    summary: "Improves training cadence and gains. Tier III unlocks optional Auto-Train.",
+    names: ["Ari Novak", "Tessa Wren", "Ren Calder", "Kai Moreau", "Mina Brooks", "Ezra Kim", "Sami Ortega", "Ivy Chen", "Leo Finch", "Nora Vale"],
+    tiers: {
+      bad: { wage: 6000, realWage: 200, fee: 350000, realFee: 15000, cooldown: 1, gain: 0.05, auto: false, desc: "1 day shorter training cooldown; 5% larger gains." },
+      mid: { wage: 12500, realWage: 400, fee: 1600000, realFee: 75000, cooldown: 2, gain: 0.10, auto: false, desc: "2 days shorter training cooldown; 10% larger gains." },
+      best: { wage: 24000, realWage: 750, fee: 6000000, realFee: 280000, cooldown: 3, gain: 0.15, auto: true, desc: "3 days shorter training cooldown; 15% larger gains; unlocks Auto-Train." }
+    }
+  },
+  engineer: {
+    name: "Engineer",
+    max: 1,
+    summary: "Discounts headquarters upgrades and monthly facility upkeep.",
+    names: ["Pavel Rios", "Mira Stone", "Kenji Hale", "Amara Blake", "Dimitri Lane", "Nori Patel", "Sasha Quinn", "Felix Tan", "Ravi Mercer", "Yuna Park"],
+    tiers: {
+      bad: { wage: 4500, realWage: 160, fee: 220000, realFee: 9000, discount: 0.05, desc: "5% discount on facility upgrades and rent." },
+      mid: { wage: 10000, realWage: 320, fee: 1100000, realFee: 50000, discount: 0.10, desc: "10% discount on facility upgrades and rent." },
+      best: { wage: 18500, realWage: 600, fee: 4800000, realFee: 220000, discount: 0.20, desc: "20% discount on facility upgrades and rent." }
+    }
+  },
+  physio: {
+    name: "Physiotherapist",
+    max: 1,
+    summary: "Shortens new player absences after injuries or illness.",
+    names: ["Aya Laurent", "Malik Reed", "Cora Ito", "Elias Finch", "Imani Cole", "Viktor Chen", "Zuri Bell", "Rene Kapoor", "Lena Moss", "Tomas Grey"],
+    tiers: {
+      bad: { wage: 5000, realWage: 165, fee: 240000, realFee: 10000, recovery: 0.10, desc: "Shortens new absence durations by 10%." },
+      mid: { wage: 10500, realWage: 340, fee: 1100000, realFee: 50000, recovery: 0.20, desc: "Shortens new absence durations by 20%." },
+      best: { wage: 19000, realWage: 620, fee: 4400000, realFee: 200000, recovery: 0.35, desc: "Shortens new absence durations by 35%." }
+    }
+  },
+  youth_coach: {
+    name: "Youth Development Coach",
+    max: 1,
+    summary: "Raises the effective potential ceiling of young players and softens age-related decline.",
+    names: ["Nia Okoye", "Tomas Vale", "Freya Sol", "Noah Idris", "Amara Keane", "Jae Moreno", "Kiana Brooks", "Tariq Bell", "Sana Wolfe", "Emil Park"],
+    tiers: {
+      bad: { wage: 5500, realWage: 180, fee: 280000, realFee: 12000, potential: 1, decay: 0.15, desc: "+1 effective potential for young players; 15% less age-related decline." },
+      mid: { wage: 11500, realWage: 370, fee: 1300000, realFee: 60000, potential: 2, decay: 0.30, desc: "+2 effective potential for young players; 30% less age-related decline." },
+      best: { wage: 21500, realWage: 700, fee: 5500000, realFee: 250000, potential: 3, decay: 0.50, desc: "+3 effective potential for young players; 50% less age-related decline." }
+    }
+  }
+};
+
+function clamp(value, min, max) {
+  return Math.max(min, Math.min(max, value));
+}
+
+function dateDistance(engine, from, to) {
+  if (typeof engine.daysBetween === "function") return engine.daysBetween(from, to);
+  const start = new Date(String(from) + "T00:00:00Z");
+  const end = new Date(String(to) + "T00:00:00Z");
+  if (!Number.isFinite(start.getTime()) || !Number.isFinite(end.getTime())) {
+    throw new Error("Staff Rework received an invalid career date.");
+  }
+  return Math.round((end.getTime() - start.getTime()) / 86400000);
+}
+
+function dateAdd(engine, date, days) {
+  if (typeof engine.addDays === "function") return engine.addDays(date, days);
+  const result = new Date(String(date) + "T00:00:00Z");
+  if (!Number.isFinite(result.getTime())) throw new Error("Staff Rework received an invalid career date.");
+  result.setUTCDate(result.getUTCDate() + Number(days));
+  return result.toISOString().slice(0, 10);
+}
+
+function tierRank(tier) {
+  const index = TIER_ORDER.indexOf(tier);
+  return index < 0 ? 0 : index;
+}
+
+function isManager(engine, state) {
+  return !!state && (typeof engine.isPlayerCareer !== "function" || !engine.isPlayerCareer(state));
+}
+
+function teamFor(engine, state) {
+  return state && typeof engine.teamById === "function"
+    ? engine.teamById(state, state.userTeamId)
+    : null;
+}
+
+function staffFor(state) {
+  if (!Array.isArray(state.staff)) state.staff = [];
+  return state.staff;
+}
+
+function addonData(hub, state) {
+  const data = hub.data(state);
+  const legacy = state.cpStaff && typeof state.cpStaff === "object" ? state.cpStaff : {};
+  if (!data.schemaVersion) {
+    data.schemaVersion = 1;
+    data.autoTrainEnabled = typeof legacy.autoTrainEnabled === "boolean" ? legacy.autoTrainEnabled : true;
+    data.autoFill = typeof legacy.autoFill === "boolean" ? legacy.autoFill : true;
+    data.skipCapped = typeof legacy.skipCapped === "boolean" ? legacy.skipCapped : false;
+    data.trainingStrategy = "random";
+    data.wagePaidTo = state.currentDate || null;
+    data.rentMonth = String(state.currentDate || "").slice(0, 7) || null;
+    data.rentArrears = 0;
+    data.rentMissedMonths = 0;
+    data.facilityBanUntil = null;
+  }
+  if (state.careerPlus && state.careerPlus.autoTrain === true) state.careerPlus.autoTrain = false;
+  if (typeof data.autoTrainEnabled !== "boolean") data.autoTrainEnabled = true;
+  if (typeof data.autoFill !== "boolean") data.autoFill = true;
+  if (typeof data.skipCapped !== "boolean") data.skipCapped = false;
+  if (!TRAINING_STRATEGIES.includes(data.trainingStrategy)) data.trainingStrategy = "random";
+  if (!Number.isFinite(data.rentArrears)) data.rentArrears = 0;
+  if (!Number.isFinite(data.rentMissedMonths)) data.rentMissedMonths = 0;
+  if (data.facilityBanUntil === undefined) data.facilityBanUntil = null;
+  return data;
+}
+
+function memberList(state, role) {
+  return staffFor(state).filter((member) => member && member.role === role);
+}
+
+function patchFinanceStaffRows(snapshot, state) {
+  const rows = snapshot && snapshot.econ && snapshot.econ.billRows;
+  if (!Array.isArray(rows) || !Array.isArray(state.staff)) return;
+  const staffList = state.staff.filter((member) => member && member.role && member.id != null);
+  const byId = new Map(staffList.map((member) => [String(member.id), member]));
+  const byName = new Map(staffList.filter((member) => member.name)
+    .map((member) => [String(member.name).trim().toLowerCase(), member]));
+  snapshot.econ.billRows = rows.map((row) => {
+    if (!row || row.kind !== "staff") return row;
+    const member = (row.id != null && byId.get(String(row.id))) ||
+      (row.name && byName.get(String(row.name).trim().toLowerCase()));
+    const role = member && ROLES[member.role];
+    if (!role) return row;
+    const tier = TIER_LABELS[member.tier];
+    return Object.assign({}, row, { sub: tier ? role.name + " · " + tier : role.name });
+  });
+}
+
+function bestMember(state, role) {
+  return memberList(state, role).sort((a, b) => tierRank(b.tier) - tierRank(a.tier))[0] || null;
+}
+
+function roleEffect(state, role) {
+  const member = bestMember(state, role);
+  if (!member) return null;
+  const tier = ROLES[role].tiers[TIER_ORDER[tierRank(member.tier)]];
+  return tier ? { member, tier } : null;
+}
+
+function isRealMoney(engine, state) {
+  return typeof engine.realMoney === "function" && !!engine.realMoney(state);
+}
+
+function isRealism(engine, state) {
+  if (typeof engine.realism === "function") return !!engine.realism(state);
+  return Number(state && state.realism) >= 1;
+}
+
+function wageFor(engine, state, role, tier) {
+  const def = ROLES[role].tiers[tier];
+  return isRealMoney(engine, state) ? def.realWage : def.wage;
+}
+
+function feeFor(engine, state, role, tier) {
+  const def = ROLES[role].tiers[tier];
+  return isRealMoney(engine, state) ? def.realFee : def.fee;
+}
+
+function recordLedger(engine, state, kind, amount, note) {
+  if (typeof engine.pushLedger === "function") {
+    engine.pushLedger(state, kind, amount, note);
+    return;
+  }
+  if (!Array.isArray(state.ledger)) state.ledger = [];
+  state.ledger.push({ date: state.currentDate || null, kind, amount, note: note || "" });
+}
+
+function chooseName(state, role) {
+  const pool = ROLES[role].names;
+  const usedNames = new Set(staffFor(state).map((member) => String(member && member.name || "").toLowerCase()));
+  const available = pool.filter((name) => !usedNames.has(name.toLowerCase()));
+  const candidates = available.length ? available : pool;
+  return candidates[Math.floor(Math.random() * candidates.length)];
+}
+
+function hire(hub, engine, state, command) {
+  if (!isManager(engine, state)) return { ok: false, error: "Staff management is only available in Manager Career." };
+  command = command || {};
+  const role = String(command.role || "");
+  const tier = String(command.tier || "");
+  const def = ROLES[role];
+  if (!def) return { ok: false, error: "Unknown staff role." };
+  if (!def.tiers[tier]) return { ok: false, error: "Invalid staff tier." };
+
+  const list = memberList(state, role);
+  let target = null;
+  if (command.replaceId != null) {
+    target = list.find((member) => member.id === Number(command.replaceId)) || null;
+    if (!target) return { ok: false, error: "Staff member not found." };
+  } else if (def.max === 1 && list.length) {
+    target = list[0];
+  }
+  if (target && tierRank(tier) <= tierRank(target.tier)) {
+    return { ok: false, error: "Staff can only be upgraded to a higher tier." };
+  }
+  if (!target && list.length >= def.max) {
+    return { ok: false, error: "Maximum " + def.max + " " + def.name + " role(s) reached." };
+  }
+
+  const team = teamFor(engine, state);
+  if (!team) return { ok: false, error: "No club found." };
+  const fee = feeFor(engine, state, role, tier);
+  if ((team.budget || 0) < fee) return { ok: false, error: "Not enough club budget for the signing fee." };
+
+  const customName = String(command.name || "").trim();
+  const name = customName.slice(0, 50) || (target && target.name) || chooseName(state, role);
+  team.budget = Math.round((team.budget || 0) - fee);
+  recordLedger(engine, state, "staff", -fee,
+    "Staff Rework signing fee: " + def.name + " - " + TIER_LABELS[tier] + ": " + name);
+
+  if (target) {
+    target.name = name;
+    target.tier = tier;
+    target.wage = wageFor(engine, state, role, tier);
+    target.hiredOn = state.currentDate || null;
+  } else {
+    const listAll = staffFor(state);
+    const id = listAll.reduce((max, member) => Math.max(max, Number(member.id) || 0), 0) + 1;
+    listAll.push({
+      id,
+      role,
+      tier,
+      name,
+      wage: wageFor(engine, state, role, tier),
+      hiredOn: state.currentDate || null
+    });
+  }
+
+  const data = addonData(hub, state);
+  if (role === "assistant_coach" && tier === "best") data.autoTrainEnabled = true;
+  return { ok: true, fee, wage: wageFor(engine, state, role, tier), name };
+}
+
+function fire(engine, state, staffId) {
+  if (!isManager(engine, state)) return { ok: false, error: "Staff management is only available in Manager Career." };
+  const list = staffFor(state);
+  const index = list.findIndex((member) => member && member.id === Number(staffId) && ROLES[member.role]);
+  if (index < 0) return { ok: false, error: "Staff member not found." };
+  const member = list[index];
+  if (member.role === "scout" &&
+      typeof engine.isYouthAcademyScoutAssigned === "function" &&
+      engine.isYouthAcademyScoutAssigned(state, member.id)) {
+    return { ok: false, error: member.name + " is assigned to the Youth Academy. Remove them from the Academy first." };
+  }
+  if (member.role === "scout" && state.scouts && Array.isArray(state.scouts.jobs) &&
+      state.scouts.jobs.some((job) => job && job.scoutId === member.id)) {
+    return { ok: false, error: member.name + " is currently scouting. Recall them first." };
+  }
+  list.splice(index, 1);
+  return { ok: true };
+}
+
+function effectiveCooldown(engine, state) {
+  const coach = roleEffect(state, "assistant_coach");
+  const base = Number(engine.TRAIN_COOLDOWN_DAYS) || 7;
+  return Math.max(1, base - (coach ? coach.tier.cooldown || 0 : 0));
+}
+
+function reportFor(hub, state, engine) {
+  const data = addonData(hub, state);
+  const real = isRealMoney(engine, state);
+  const members = staffFor(state).filter((member) => member && ROLES[member.role]).map((member) => {
+    const def = ROLES[member.role];
+    const tier = def.tiers[TIER_ORDER[tierRank(member.tier)]];
+    return {
+      id: member.id,
+      role: member.role,
+      roleName: def.name,
+      name: member.name,
+      tier: TIER_ORDER[tierRank(member.tier)],
+      tierLabel: TIER_LABELS[TIER_ORDER[tierRank(member.tier)]],
+      wage: Number(member.wage) || (real ? tier.realWage : tier.wage)
+    };
+  });
+  const roles = Object.keys(ROLES).map((key) => {
+    const def = ROLES[key];
+    return {
+      key,
+      name: def.name,
+      summary: def.summary,
+      max: def.max,
+      hired: members.filter((member) => member.role === key),
+      tiers: TIER_ORDER.map((tier) => ({
+        key: tier,
+        label: TIER_LABELS[tier],
+        wage: real ? def.tiers[tier].realWage : def.tiers[tier].wage,
+        fee: real ? def.tiers[tier].realFee : def.tiers[tier].fee,
+        desc: def.tiers[tier].desc
+      }))
+    };
+  });
+  const facility = state.facility || null;
+  const baseRent = facility && facility.tier > 0 ? Math.round((Number(facility.paid) || 0) * RENT_RATE) : 0;
+  const engineer = roleEffect(state, "engineer");
+  const rent = Math.round(baseRent * (1 - (engineer ? engineer.tier.discount : 0)));
+  const team = teamFor(engine, state);
+  return {
+    roles,
+    roster: members,
+    budget: team ? Number(team.budget) || 0 : 0,
+    totalWage: members.reduce((sum, member) => sum + member.wage, 0),
+    realMoney: real,
+    trainingCooldown: effectiveCooldown(engine, state),
+    autoTrainUnlocked: !!(roleEffect(state, "assistant_coach") && roleEffect(state, "assistant_coach").tier.auto),
+    autoTrainEnabled: !!data.autoTrainEnabled,
+    autoFill: !!data.autoFill,
+    skipCapped: !!data.skipCapped,
+    trainingStrategy: data.trainingStrategy,
+    monthlyRent: rent,
+    rentArrears: Number(data.rentArrears) || 0,
+    rentMissedMonths: Number(data.rentMissedMonths) || 0,
+    facilityBanUntil: data.facilityBanUntil && dateDistance(engine, state.currentDate, data.facilityBanUntil) > 0
+      ? data.facilityBanUntil
+      : null,
+    facilityTier: facility ? Number(facility.tier) || 0 : 0
+  };
+}
+
+function userSquad(engine, state) {
+  const team = teamFor(engine, state);
+  if (!team || !Array.isArray(team.playerIds) || typeof engine.playerById !== "function") return [];
+  return team.playerIds.map((id) => engine.playerById(state, id)).filter(Boolean);
+}
+
+function charge(engine, state, amount, kind, note) {
+  const team = teamFor(engine, state);
+  amount = Math.max(0, Math.round(Number(amount) || 0));
+  if (!team || !amount) return false;
+  team.budget = Math.round((team.budget || 0) - amount);
+  recordLedger(engine, state, kind, -amount, note);
+  return true;
+}
+
+function monthAfter(month) {
+  const date = new Date(month + "-01T00:00:00Z");
+  date.setUTCMonth(date.getUTCMonth() + 1);
+  return date.toISOString().slice(0, 7);
+}
+
+function processRent(hub, engine, state) {
+  const data = addonData(hub, state);
+  const currentMonth = String(state.currentDate || "").slice(0, 7);
+  if (!/^\d{4}-\d{2}$/.test(currentMonth)) return;
+  if (!data.rentMonth) {
+    data.rentMonth = currentMonth;
+    return;
+  }
+  let dueMonth = monthAfter(data.rentMonth);
+  let count = 0;
+  while (dueMonth <= currentMonth && count++ < MAX_RENT_MONTHS) {
+    const facility = state.facility;
+    if (facility && Number(facility.tier) > 0) {
+      const base = Math.round((Number(facility.paid) || 0) * RENT_RATE);
+      const engineer = roleEffect(state, "engineer");
+      const cost = Math.round(base * (1 - (engineer ? engineer.tier.discount : 0)));
+      const team = teamFor(engine, state);
+      if (team && cost > 0) {
+        if ((team.budget || 0) >= cost + (Number(data.rentArrears) || 0)) {
+          const total = cost + (Number(data.rentArrears) || 0);
+          charge(engine, state, total, "facility", "Facility rent and upkeep");
+          data.rentArrears = 0;
+          data.rentMissedMonths = 0;
+        } else {
+          data.rentArrears = (Number(data.rentArrears) || 0) + cost;
+          data.rentMissedMonths = (Number(data.rentMissedMonths) || 0) + 1;
+          if (data.rentMissedMonths >= 3) {
+            state.facility = null;
+            data.rentArrears = 0;
+            data.rentMissedMonths = 0;
+            data.facilityBanUntil = dateAdd(engine, state.currentDate, 180);
+          }
+        }
+      }
+    }
+    data.rentMonth = dueMonth;
+    dueMonth = monthAfter(dueMonth);
+  }
+}
+
+function processWages(hub, engine, state) {
+  const data = addonData(hub, state);
+  if (!data.wagePaidTo) {
+    data.wagePaidTo = state.currentDate;
+    return;
+  }
+  let paidTo = data.wagePaidTo;
+  let count = 0;
+  while (dateDistance(engine, paidTo, state.currentDate) >= 7 && count++ < MAX_WAGE_WEEKS) {
+    paidTo = dateAdd(engine, paidTo, 7);
+    if (isRealism(engine, state)) continue;
+    for (const member of staffFor(state)) {
+      if (!member || !ROLES[member.role]) continue;
+      charge(engine, state, member.wage, "wages", "Staff Rework wages: " + ROLES[member.role].name);
+    }
+  }
+  data.wagePaidTo = paidTo;
+}
+
+function fillTrainingSlots(hub, engine, state, rand) {
+  if (typeof engine.trainingPlan !== "function" || typeof engine.trainableIds !== "function" ||
+      typeof engine.setTrainingSlot !== "function" || typeof engine.playerById !== "function") return;
+  const data = addonData(hub, state);
+  const plan = engine.trainingPlan(state);
+  const trainable = engine.trainableIds(state);
+  const held = typeof engine.trainingHeld === "function" ? engine.trainingHeld(state) || {} : {};
+  const candidates = trainable.filter((id) => !data.skipCapped || !held[id])
+    .map((id) => engine.playerById(state, id)).filter(Boolean)
+    .sort((a, b) => {
+      const roomA = Number(a.potential || a.rating || 0) - Number(a.ratingExact == null ? a.rating : a.ratingExact);
+      const roomB = Number(b.potential || b.rating || 0) - Number(b.ratingExact == null ? b.rating : b.ratingExact);
+      return roomB - roomA || (Number(a.age) || 99) - (Number(b.age) || 99);
+    });
+  if (!candidates.length) return;
+  const random = typeof rand === "function" ? rand : Math.random;
+  for (let i = 0; i < plan.length; i++) {
+    let playerId;
+    if (data.trainingStrategy === "focus-repeat") {
+      playerId = candidates[0].id;
+    } else if (data.trainingStrategy === "focus-varied") {
+      playerId = candidates[i % candidates.length].id;
+    } else {
+      const sample = Number(random());
+      const index = Number.isFinite(sample)
+        ? Math.max(0, Math.min(candidates.length - 1, Math.floor(sample * candidates.length)))
+        : 0;
+      playerId = candidates[index].id;
+    }
+    engine.setTrainingSlot(state, i, playerId, rand);
+  }
+}
+
+function runAutoTraining(hub, engine, state, rand) {
+  const coach = roleEffect(state, "assistant_coach");
+  const data = addonData(hub, state);
+  if (!coach || !coach.tier.auto || !data.autoTrainEnabled ||
+      typeof engine.trainingReady !== "function" || !engine.trainingReady(state)) return;
+  if (data.autoFill) fillTrainingSlots(hub, engine, state, rand);
+  const plan = typeof engine.trainingPlan === "function" ? engine.trainingPlan(state) : [];
+  if (!plan.some((slot) => slot && slot.pid != null)) return;
+  engine.runTraining(state, rand);
+}
+
+function adjustReportAccuracy(engine, state, jobsBefore) {
+  if (!state.scouts || !Array.isArray(state.scouts.jobs) || !state.scouts.reports) return;
+  const active = new Set(state.scouts.jobs.map((job) => job && job.playerId));
+  for (const job of jobsBefore) {
+    if (active.has(job.playerId)) continue;
+    const report = state.scouts.reports[job.playerId];
+    const member = staffFor(state).find((staff) => staff && staff.id === job.scoutId);
+    const role = roleEffect(state, "scout");
+    const tier = member ? TIER_ORDER[tierRank(member.tier)] : role && role.member.tier || "bad";
+    const spread = ROLES.scout.tiers[tier].spread;
+    const player = typeof engine.playerById === "function" ? engine.playerById(state, job.playerId) : null;
+    if (!report || !player || spread >= 3 || typeof engine.reachableCeiling !== "function") continue;
+    const ceiling = engine.reachableCeiling(player);
+    report.potLo = clamp(Math.round(ceiling - spread), 40, 99);
+    report.potHi = clamp(Math.round(ceiling + spread), report.potLo, 99);
+  }
+}
+
+function captureMorale(engine, state) {
+  return new Map(userSquad(engine, state).map((player) => [player.id, Number(player.morale == null ? 70 : player.morale)]));
+}
+
+function applyMoraleCoach(engine, state, before) {
+  const coach = roleEffect(state, "mental_coach");
+  if (!coach) return;
+  for (const player of userSquad(engine, state)) {
+    const old = before.get(player.id);
+    if (old == null) continue;
+    const current = Number(player.morale == null ? 70 : player.morale);
+    if (current < old) player.morale = clamp(current + (old - current) * coach.tier.ego, 0, 100);
+    else if (current > old) player.morale = clamp(current + (current - old) * coach.tier.morale, 0, 100);
+  }
+}
+
+function mitigateAbsence(engine, state, before) {
+  const physio = roleEffect(state, "physio");
+  if (!physio) return;
+  for (const player of userSquad(engine, state)) {
+    const absence = player.absence;
+    if (!absence || !absence.until) continue;
+    const oldUntil = before.get(player.id);
+    if (oldUntil === absence.until) continue;
+    const days = Math.max(1, dateDistance(engine, state.currentDate, absence.until));
+    const shortened = Math.min(days - 1, Math.floor(days * physio.tier.recovery));
+    if (shortened < 1) continue;
+    absence.until = dateAdd(engine, absence.until, -shortened);
+    if (Number.isFinite(absence.days)) absence.days = Math.max(1, absence.days - shortened);
+  }
+}
+
+function beforeAbsences(engine, state) {
+  return new Map(userSquad(engine, state).map((player) => [player.id, player.absence && player.absence.until || null]));
+}
+
+function install(hub) {
+  const engine = hub.engine;
+  const required = ["generateLeague", "advance", "startScouting", "trainingReady", "trainingDaysLeft",
+    "trainingGain", "runTraining", "trainingPlan", "trainableIds", "setTrainingSlot",
+    "teamById", "playerById", "facilityUpgradeCost", "facilityBoard", "buyFacility"];
+  const missing = required.filter((name) => typeof engine[name] !== "function");
+  if (missing.length) throw new Error("Staff Rework requires beta.35 engine hooks: " + missing.join(", "));
+
+  function wrap(name, handler, requiredHook) {
+    const original = engine[name];
+    if (typeof original !== "function") {
+      if (requiredHook) throw new Error("Staff Rework requires beta.35 engine hook: " + name);
+      hub.log("Staff Rework: optional beta.35 hook unavailable: " + name);
+      return null;
+    }
+    engine[name] = function () {
+      return handler.call(this, original, arguments);
+    };
+    return original;
+  }
+
+  function replaceLeague(name, handler) {
+    if (typeof hub.get !== "function" || typeof hub.replace !== "function") {
+      throw new Error("Staff Rework requires the Hub internal-function API to patch " + name + ".");
+    }
+    if (typeof hub.get("league", name) !== "function") {
+      throw new Error("Staff Rework requires beta.35 league function: " + name);
+    }
+    const result = hub.replace("league", name, (original) => {
+      if (typeof original !== "function") {
+        throw new Error("Staff Rework could not wrap beta.35 league function: " + name);
+      }
+      return function () {
+        return handler.call(this, original, arguments);
+      };
+    });
+    if (result === false) throw new Error("Staff Rework failed to install beta.35 league hook: " + name);
+  }
+
+  const baseFacilityCost = engine.facilityUpgradeCost;
+  clubBusinessCompat.install(hub, engine, {
+    isManager: (state) => isManager(engine, state),
+    teamFor: (state) => teamFor(engine, state),
+    engineerDiscount: (state) => {
+      const engineer = roleEffect(state, "engineer");
+      return engineer ? engineer.tier.discount : 0;
+    },
+    mediaBonus: (state) => {
+      const trainer = roleEffect(state, "media_trainer");
+      return trainer ? trainer.tier.followers : 0;
+    },
+    dateAdd: (date, days) => dateAdd(engine, date, days),
+    dateDistance: (from, to) => dateDistance(engine, from, to)
+  });
+
+  wrap("generateLeague", function (original, args) {
+    const state = original.apply(this, args);
+    if (state && isManager(engine, state) && state.currentDate === state.startDate) {
+      state.staff = [];
+      addonData(hub, state);
+    }
+    return state;
+  }, true);
+
+  wrap("runTraining", function (original, args) {
+    const state = args[0];
+    const coach = isManager(engine, state) ? roleEffect(state, "assistant_coach") : null;
+    const oldLastDate = state && state.training ? state.training.lastDate : null;
+    const baseCooldown = Number(engine.TRAIN_COOLDOWN_DAYS) || 7;
+    const effective = coach ? effectiveCooldown(engine, state) : baseCooldown;
+    if (coach && state.training && oldLastDate && dateDistance(engine, oldLastDate, state.currentDate) >= effective &&
+        dateDistance(engine, oldLastDate, state.currentDate) < baseCooldown) {
+      state.training.lastDate = dateAdd(engine, state.currentDate, -baseCooldown);
+    }
+    const plan = isManager(engine, state) && typeof engine.trainingPlan === "function"
+      ? engine.trainingPlan(state).filter((slot) => slot && slot.pid != null)
+      : [];
+    const before = new Map(plan.map((slot) => {
+      const player = typeof engine.playerById === "function" ? engine.playerById(state, slot.pid) : null;
+      return player ? [player.id, Number(player.ratingExact == null ? player.rating : player.ratingExact)] : [slot.pid, null];
+    }));
+    let result;
+    try {
+      result = original.apply(this, args);
+    } catch (error) {
+      if (state && state.training) state.training.lastDate = oldLastDate;
+      throw error;
+    }
+    if ((!result || !result.ok) && state && state.training) state.training.lastDate = oldLastDate;
+    if (!result || !result.ok || !coach) return result;
+    for (const slot of plan) {
+      const player = typeof engine.playerById === "function" ? engine.playerById(state, slot.pid) : null;
+      const oldRating = before.get(slot.pid);
+      if (!player || oldRating == null) continue;
+      const current = Number(player.ratingExact == null ? player.rating : player.ratingExact);
+      const gained = Math.max(0, current - oldRating);
+      if (!gained) continue;
+      const reachable = typeof engine.reachableCeiling === "function" ? Number(engine.reachableCeiling(player)) : NaN;
+      const ceiling = Number.isFinite(reachable)
+        ? reachable
+        : Number(player.potential || player.rating || current);
+      const boosted = Math.min(ceiling, current + gained * coach.tier.gain);
+      if (player.ratingExact != null) player.ratingExact = boosted;
+      player.rating = Math.floor(boosted + 1e-9);
+    }
+    return result;
+  }, true);
+
+  wrap("startScouting", function (original, args) {
+    const state = args[0];
+    const scouts = state ? memberList(state, "scout") : [];
+    const assignedToAcademy = isManager(engine, state) && typeof engine.isYouthAcademyScoutAssigned === "function"
+      ? new Set(scouts.filter((scout) => engine.isYouthAcademyScoutAssigned(state, scout.id))
+        .map((scout) => scout.id))
+      : new Set();
+    const availableScouts = scouts.filter((scout) => !assignedToAcademy.has(scout.id));
+    if (isManager(engine, state) && !availableScouts.length) {
+      if (scouts.length) return { ok: false, error: "All hired Scouts are assigned to the Youth Academy." };
+      return { ok: false, error: "Hire a scout before starting a scouting job." };
+    }
+    const before = new Set((state && state.scouts && state.scouts.jobs || []).filter(Boolean));
+    const originalStaff = state && state.staff;
+    let result;
+    if (assignedToAcademy.size && Array.isArray(originalStaff)) {
+      state.staff = originalStaff.filter((member) => !member || !assignedToAcademy.has(member.id));
+    }
+    try {
+      result = original.apply(this, args);
+    } finally {
+      if (state && Array.isArray(originalStaff)) state.staff = originalStaff;
+    }
+    if (!result || !result.ok || !state.scouts || !Array.isArray(state.scouts.jobs)) return result;
+    const job = state.scouts.jobs.find((item) => item && !before.has(item));
+    if (!job || !job.startDate || !job.endDate) return result;
+    const scout = staffFor(state).find((member) => member && member.id === job.scoutId);
+    const tier = scout && ROLES.scout.tiers[TIER_ORDER[tierRank(scout.tier)]];
+    if (tier && tier.speed > 1) {
+      const duration = Math.max(1, dateDistance(engine, job.startDate, job.endDate));
+      const days = Math.max(2, Math.ceil(duration / tier.speed));
+      job.endDate = dateAdd(engine, job.startDate, days);
+      result.days = days;
+    }
+    return result;
+  }, false);
+
+  wrap("trainingReady", function (original, args) {
+    const state = args[0];
+    if (!isManager(engine, state) || !roleEffect(state, "assistant_coach") || !state.training || !state.training.lastDate) {
+      return original.apply(this, args);
+    }
+    return dateDistance(engine, state.training.lastDate, state.currentDate) >= effectiveCooldown(engine, state);
+  }, true);
+
+  wrap("trainingDaysLeft", function (original, args) {
+    const state = args[0];
+    if (!isManager(engine, state) || !roleEffect(state, "assistant_coach") || !state.training || !state.training.lastDate) {
+      return original.apply(this, args);
+    }
+    return Math.max(0, effectiveCooldown(engine, state) - dateDistance(engine, state.training.lastDate, state.currentDate));
+  }, true);
+
+  wrap("trainingGain", function (original, args) {
+    const result = original.apply(this, args);
+    const state = args[0];
+    const coach = isManager(engine, state) ? roleEffect(state, "assistant_coach") : null;
+    if (!coach || !result || typeof result !== "object") return result;
+    const boosted = Object.assign({}, result);
+    for (const id of Object.keys(boosted)) boosted[id] *= 1 + coach.tier.gain;
+    return boosted;
+  }, true);
+
+  wrap("startNextSeason", function (original, args) {
+    const state = args[0];
+    const before = new Map(userSquad(engine, state).map((player) => [
+      player.id,
+      { age: Number(player.age) || 0, rating: Number(player.ratingExact == null ? player.rating : player.ratingExact) }
+    ]));
+    const result = original.apply(this, args);
+    const coach = isManager(engine, state) ? roleEffect(state, "youth_coach") : null;
+    if (coach) {
+      for (const player of userSquad(engine, state)) {
+        const old = before.get(player.id);
+        const current = Number(player.ratingExact == null ? player.rating : player.ratingExact);
+        if (old && old.age >= 24 && current < old.rating) {
+          const restored = (old.rating - current) * coach.tier.decay;
+          if (player.ratingExact != null) player.ratingExact += restored;
+          player.rating = Math.floor((player.ratingExact == null ? current : player.ratingExact) + 1e-9);
+        }
+      }
+    }
+    return result;
+  }, false);
+
+  replaceLeague("reachableCeiling", function (original, args) {
+    const player = args[0];
+    const state = hub.state();
+    const ceiling = original.apply(this, args);
+    const coach = state && isManager(engine, state) && roleEffect(state, "youth_coach");
+    if (!coach || !player || Number(player.youthAcademyCoachBonusApplied) > 0 ||
+        player.teamId !== state.userTeamId || (Number(player.age) || 99) > 22) return ceiling;
+    return Math.min(99, Number(ceiling) + coach.tier.potential);
+  });
+
+  function protectChat(original, args) {
+    const state = args[0];
+    const player = typeof engine.playerById === "function" && state ? engine.playerById(state, args[1]) : null;
+    const before = player ? Number(player.morale == null ? 70 : player.morale) : null;
+    const result = original.apply(this, args);
+    const coach = isManager(engine, state) ? roleEffect(state, "mental_coach") : null;
+    if (player && before != null && coach) {
+      const after = Number(player.morale == null ? 70 : player.morale);
+      if (after < before) player.morale = clamp(after + (before - after) * coach.tier.chat, 0, 100);
+    }
+    return result;
+  }
+  wrap("chatReply", protectChat, false);
+  wrap("refusePlayer", protectChat, false);
+
+  replaceLeague("sponsorIncome", function (original, args) {
+    const result = original.apply(this, args);
+    const state = args[0];
+    const team = args[1];
+    const trainer = isManager(engine, state) ? roleEffect(state, "media_trainer") : null;
+    return trainer && team && team.id === state.userTeamId && Number.isFinite(result)
+      ? Math.round(result * (1 + trainer.tier.sponsor))
+      : result;
+  });
+
+  replaceLeague("bumpFollowers", function (original, args) {
+    const state = args[0];
+    const target = args[1];
+    const before = target && Number(target.followers) || 0;
+    const result = original.apply(this, args);
+    const trainer = isManager(engine, state) ? roleEffect(state, "media_trainer") : null;
+    if (!trainer || !target || (target.id !== state.userTeamId && target.teamId !== state.userTeamId)) return result;
+    const gained = Math.max(0, Number(target.followers) - before);
+    const extra = Math.round(gained * trainer.tier.followers);
+    target.followers = before + gained + extra;
+    return (Number(result) || gained) + extra;
+  });
+
+  wrap("acceptMediaOffer", function (original, args) {
+    const state = args[0];
+    const offer = (state && state.mediaOffers || []).find((item) => item && item.id === args[1]);
+    const player = offer && typeof engine.playerById === "function" ? engine.playerById(state, offer.pid) : null;
+    const result = original.apply(this, args);
+    const trainer = isManager(engine, state) ? roleEffect(state, "media_trainer") : null;
+    if (result && result.ok && trainer && player && player.mediaFreeOn && result.until) {
+      const restDays = Math.max(1, dateDistance(engine, result.until, player.mediaFreeOn));
+      const shortened = Math.min(restDays - 1, trainer.tier.cooldown * 2);
+      if (shortened > 0) player.mediaFreeOn = dateAdd(engine, player.mediaFreeOn, -shortened);
+    }
+    return result;
+  }, false);
+
+  wrap("facilityUpgradeCost", function (original, args) {
+    const result = original.apply(this, args);
+    const state = args[0];
+    const engineer = isManager(engine, state) ? roleEffect(state, "engineer") : null;
+    return engineer && Number.isFinite(result) ? Math.round(result * (1 - engineer.tier.discount)) : result;
+  }, true);
+
+  wrap("facilityBoard", function (original, args) {
+    const board = original.apply(this, args);
+    const state = args[0];
+    if (!isManager(engine, state) || !board) return board;
+    const engineer = roleEffect(state, "engineer");
+    const discount = engineer ? engineer.tier.discount : 0;
+    if (Array.isArray(board.list)) {
+      for (const item of board.list) {
+        if (engineer && Number.isFinite(item.cost)) item.cost = Math.round(item.cost * (1 - discount));
+        if (Number.isFinite(item.price)) item.upkeep = Math.round(item.price * RENT_RATE * (1 - discount));
+      }
+    }
+    const facility = state.facility;
+    board.upkeep = facility && facility.tier > 0
+      ? Math.round((Number(facility.paid) || 0) * RENT_RATE * (1 - discount))
+      : 0;
+    board.upkeepRate = RENT_RATE * (1 - discount);
+    return board;
+  }, true);
+
+  wrap("buyFacility", function (original, args) {
+    const state = args[0];
+    const tier = args[1];
+    const data = addonData(hub, state);
+    if (data.facilityBanUntil && dateDistance(engine, state.currentDate, data.facilityBanUntil) > 0) {
+      return { ok: false, error: "Facility access is suspended until " + data.facilityBanUntil + "." };
+    }
+    const engineer = isManager(engine, state) ? roleEffect(state, "engineer") : null;
+    if (!engineer || typeof baseFacilityCost !== "function") return original.apply(this, args);
+    const team = teamFor(engine, state);
+    if (!team) return original.apply(this, args);
+    const baseCost = baseFacilityCost.call(this, state, tier);
+    if (!Number.isFinite(baseCost)) return original.apply(this, args);
+    const discount = Math.max(0, baseCost - Math.round(baseCost * (1 - engineer.tier.discount)));
+    const oldBudget = Number(team.budget) || 0;
+    const ledgerLength = Array.isArray(state.ledger) ? state.ledger.length : 0;
+    team.budget = oldBudget + discount;
+    let result;
+    try {
+      result = original.apply(this, args);
+    } catch (error) {
+      team.budget = oldBudget;
+      throw error;
+    }
+    if (!result || !result.ok) {
+      team.budget = oldBudget;
+      return result;
+    }
+    const entries = state.ledger || [];
+    if (entries.length > ledgerLength) {
+      const entry = entries[entries.length - 1];
+      if (entry && entry.kind === "facility" && entry.amount < 0) entry.amount += discount;
+    }
+    result.cost = baseCost - discount;
+    return result;
+  }, true);
+
+  function wrapAbsenceHook(name) {
+    wrap(name, function (original, args) {
+      const state = args[0];
+      const before = state ? beforeAbsences(engine, state) : new Map();
+      const moraleBefore = state ? captureMorale(engine, state) : new Map();
+      const result = original.apply(this, args);
+      if (isManager(engine, state)) {
+        mitigateAbsence(engine, state, before);
+        applyMoraleCoach(engine, state, moraleBefore);
+      }
+      return result;
+    }, false);
+  }
+  wrapAbsenceHook("applyUserResult");
+  wrapAbsenceHook("simulateFixture");
+  wrapAbsenceHook("simulateNextGame");
+
+  wrap("advance", function (original, args) {
+    const state = args[0];
+    if (!isManager(engine, state)) return original.apply(this, args);
+    const moraleBefore = captureMorale(engine, state);
+    const absencesBefore = beforeAbsences(engine, state);
+    const jobsBefore = (state.scouts && state.scouts.jobs || []).map((job) => ({
+      id: job && job.id,
+      playerId: job && job.playerId,
+      scoutId: job && job.scoutId
+    }));
+    const result = original.apply(this, args);
+    applyMoraleCoach(engine, state, moraleBefore);
+    mitigateAbsence(engine, state, absencesBefore);
+    adjustReportAccuracy(engine, state, jobsBefore);
+    processRent(hub, engine, state);
+    processWages(hub, engine, state);
+    runAutoTraining(hub, engine, state, typeof args[1] === "function" ? args[1] : Math.random);
+    return result;
+  }, true);
+
+  hub.onSnapshot((snapshot, state) => {
+    if (state && isManager(engine, state)) {
+      patchFinanceStaffRows(snapshot, state);
+      snapshot.staffRework = reportFor(hub, state, engine);
+    }
+  });
+
+  hub.action("staff", (command, state) => {
+    command = command || {};
+    let result;
+    if (command.op === "hire") result = hire(hub, engine, state, command);
+    else if (command.op === "fire") result = fire(engine, state, command.id);
+    else if (command.op === "settings") {
+      const invalidStrategy = Object.prototype.hasOwnProperty.call(command, "trainingStrategy") &&
+        !TRAINING_STRATEGIES.includes(command.trainingStrategy);
+      const hasPreferenceChange = ["autoTrainEnabled", "autoFill", "skipCapped"]
+        .some((key) => typeof command[key] === "boolean") ||
+        Object.prototype.hasOwnProperty.call(command, "trainingStrategy");
+      const coach = roleEffect(state, "assistant_coach");
+      if (invalidStrategy) {
+        result = { ok: false, error: "Invalid training slot strategy." };
+      } else if (hasPreferenceChange && (!coach || !coach.tier.auto)) {
+        result = { ok: false, error: "A Tier III Assistant Coach is required to edit training preferences." };
+      } else {
+        const data = addonData(hub, state);
+        if (typeof command.autoTrainEnabled === "boolean") data.autoTrainEnabled = command.autoTrainEnabled;
+        if (typeof command.autoFill === "boolean") data.autoFill = command.autoFill;
+        if (typeof command.skipCapped === "boolean") data.skipCapped = command.skipCapped;
+        if (typeof command.trainingStrategy === "string") data.trainingStrategy = command.trainingStrategy;
+        result = { ok: true };
+      }
+    } else if (command.op === "pay-rent") {
+      const data = addonData(hub, state);
+      const team = teamFor(engine, state);
+      const due = Number(data.rentArrears) || 0;
+      if (!team || !due || (team.budget || 0) < due) result = { ok: false, error: "The club cannot cover the outstanding rent." };
+      else {
+        charge(engine, state, due, "facility", "Outstanding facility rent");
+        data.rentArrears = 0;
+        data.rentMissedMonths = 0;
+        result = { ok: true };
+      }
+    } else result = { ok: false, error: "Unknown staff command." };
+    return result.ok ? { staff: result } : { staff: result, save: false };
+  });
+}
+
+module.exports = {
+  ROLES,
+  TIER_ORDER,
+  addonData,
+  hire,
+  fire,
+  effectiveCooldown,
+  reportFor,
+  install
+};

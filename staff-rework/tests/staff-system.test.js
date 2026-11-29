@@ -1,0 +1,447 @@
+"use strict";
+
+const assert = require("node:assert/strict");
+const test = require("node:test");
+const staff = require("../staff-system");
+
+function environment(options) {
+  const state = {
+    mode: "manager",
+    currentDate: "2026-09-01",
+    userTeamId: 1,
+    staff: [],
+    teams: [{ id: 1, budget: options && options.budget != null ? options.budget : 10000000 }],
+    ledger: []
+  };
+  const snapshotHandlers = [];
+  const engine = {
+    isPlayerCareer: (save) => save.mode === "player",
+    realMoney: () => false,
+    teamById: (save, id) => save.teams.find((team) => team.id === id),
+    pushLedger: (save, kind, amount, note) => save.ledger.push({ date: save.currentDate, kind, amount, note })
+  };
+  const hub = {
+    data: (save) => {
+      if (!save.hubPlusData) save.hubPlusData = {};
+      if (!save.hubPlusData["staff-rework"]) save.hubPlusData["staff-rework"] = {};
+      return save.hubPlusData["staff-rework"];
+    }
+  };
+  return { state, engine, hub, snapshotHandlers };
+}
+
+function installStaffAction(env, overrides) {
+  const handlers = {};
+  const engine = Object.assign({
+    TRAIN_COOLDOWN_DAYS: 7,
+    generateLeague: () => env.state,
+    advance: () => ({ ok: true }),
+    startScouting: () => ({ ok: true }),
+    trainingReady: () => true,
+    trainingDaysLeft: () => 0,
+    trainingGain: () => ({}),
+    runTraining: () => ({ ok: true }),
+    trainingPlan: () => [],
+    trainableIds: () => [],
+    setTrainingSlot: () => {},
+    teamById: (state, id) => state.teams.find((team) => team.id === id),
+    playerById: () => null,
+    facilityUpgradeCost: () => 0,
+    facilityBoard: () => ({ list: [] }),
+    buyFacility: () => ({ ok: true })
+  }, overrides || {});
+  Object.assign(env.hub, {
+    engine,
+    onSnapshot: (handler) => { env.snapshotHandlers.push(handler); },
+    action: (name, handler) => { handlers[name] = handler; },
+    log: () => {},
+    get: () => () => {},
+    replace: () => true,
+    state: () => env.state
+  });
+  staff.install(env.hub);
+  return handlers.staff;
+}
+
+test("hiring charges the selected tier and stores a staff wage", () => {
+  const env = environment();
+  const result = staff.hire(env.hub, env.engine, env.state, {
+    role: "assistant_coach",
+    tier: "mid",
+    name: "Coach Example"
+  });
+  assert.equal(result.ok, true);
+  assert.equal(result.fee, 1600000);
+  assert.equal(env.state.teams[0].budget, 8400000);
+  assert.equal(env.state.staff[0].name, "Coach Example");
+  assert.equal(env.state.staff[0].wage, 12500);
+  assert.equal(env.state.ledger[0].amount, -1600000);
+});
+
+test("Scout role descriptions explain that youth-prospect estimates improve at higher tiers", () => {
+  const env = environment();
+  const scoutRole = staff.reportFor(env.hub, env.state, env.engine).roles
+    .find((role) => role.key === "scout");
+
+  assert.match(scoutRole.summary, /youth-prospect potential estimates get more accurate at higher tiers/);
+  assert.match(scoutRole.tiers[1].desc, /more accurate youth-prospect potential estimates/);
+  assert.match(scoutRole.tiers[2].desc, /most accurate youth-prospect potential estimates/);
+});
+
+test("default hire names are randomly selected without reusing current staff names", () => {
+  const env = environment();
+  const originalRandom = Math.random;
+  Math.random = () => 0;
+  try {
+    const first = staff.hire(env.hub, env.engine, env.state, { role: "scout", tier: "bad" });
+    const second = staff.hire(env.hub, env.engine, env.state, { role: "scout", tier: "bad" });
+    assert.equal(first.ok, true);
+    assert.equal(second.ok, true);
+    assert.notEqual(env.state.staff[0].name, env.state.staff[1].name);
+    assert.ok(staff.ROLES.scout.names.includes(env.state.staff[0].name));
+    assert.ok(staff.ROLES.scout.names.includes(env.state.staff[1].name));
+  } finally {
+    Math.random = originalRandom;
+  }
+});
+
+test("single-slot roles are upgraded rather than duplicated", () => {
+  const env = environment();
+  const first = staff.hire(env.hub, env.engine, env.state, { role: "engineer", tier: "bad" });
+  const memberId = env.state.staff[0].id;
+  const upgraded = staff.hire(env.hub, env.engine, env.state, { role: "engineer", tier: "best" });
+  assert.equal(first.ok, true);
+  assert.equal(upgraded.ok, true);
+  assert.equal(env.state.staff.length, 1);
+  assert.equal(env.state.staff[0].id, memberId);
+  assert.equal(env.state.staff[0].tier, "best");
+  const budgetBeforeInvalidUpgrade = env.state.teams[0].budget;
+  const invalidUpgrade = staff.hire(env.hub, env.engine, env.state, { role: "engineer", tier: "mid" });
+  assert.equal(invalidUpgrade.ok, false);
+  assert.equal(env.state.teams[0].budget, budgetBeforeInvalidUpgrade);
+  assert.equal(env.state.staff[0].tier, "best");
+});
+
+test("staff capacity is validated", () => {
+  const env = environment({ budget: 1000000 });
+  assert.equal(staff.hire(env.hub, env.engine, env.state, { role: "scout", tier: "bad" }).ok, true);
+  assert.equal(staff.hire(env.hub, env.engine, env.state, { role: "scout", tier: "bad" }).ok, true);
+  assert.equal(staff.hire(env.hub, env.engine, env.state, { role: "scout", tier: "bad" }).ok, true);
+  const fourth = staff.hire(env.hub, env.engine, env.state, { role: "scout", tier: "bad" });
+  assert.equal(fourth.ok, false);
+  assert.equal(env.state.staff.length, 3);
+});
+
+test("busy scouts cannot be fired", () => {
+  const env = environment();
+  staff.hire(env.hub, env.engine, env.state, { role: "scout", tier: "bad" });
+  env.state.scouts = { jobs: [{ scoutId: env.state.staff[0].id }] };
+  const result = staff.fire(env.engine, env.state, env.state.staff[0].id);
+  assert.equal(result.ok, false);
+  assert.equal(env.state.staff.length, 1);
+});
+
+test("Scouts assigned to the Youth Academy cannot be fired", () => {
+  const env = environment();
+  staff.hire(env.hub, env.engine, env.state, { role: "scout", tier: "mid" });
+  const scoutId = env.state.staff[0].id;
+  env.engine.isYouthAcademyScoutAssigned = (_state, id) => id === scoutId;
+
+  const result = staff.fire(env.engine, env.state, scoutId);
+  assert.equal(result.ok, false);
+  assert.match(result.error, /assigned to the Youth Academy/);
+  assert.equal(env.state.staff.length, 1);
+});
+
+test("normal scouting jobs use a hired Scout who is not assigned to the Youth Academy", () => {
+  const env = environment();
+  staff.hire(env.hub, env.engine, env.state, { role: "scout", tier: "bad" });
+  staff.hire(env.hub, env.engine, env.state, { role: "scout", tier: "bad" });
+  const academyScoutId = env.state.staff[0].id;
+  const availableScoutId = env.state.staff[1].id;
+  env.state.scouts = { jobs: [] };
+
+  const engine = {
+    isYouthAcademyScoutAssigned: (_state, scoutId) => scoutId === academyScoutId
+  };
+  installStaffAction(env, {
+    ...engine,
+    startScouting: (state) => {
+      const selected = state.staff.find((member) => member.role === "scout");
+      state.scouts.jobs.push({
+        scoutId: selected.id,
+        startDate: state.currentDate,
+        endDate: "2026-09-10"
+      });
+      return { ok: true };
+    }
+  });
+
+  const result = env.hub.engine.startScouting(env.state, 10, () => 0);
+  assert.equal(result.ok, true);
+  assert.equal(env.state.scouts.jobs[0].scoutId, availableScoutId);
+  assert.equal(env.state.staff.length, 2);
+});
+
+test("player careers cannot hire manager staff", () => {
+  const env = environment();
+  env.state.mode = "player";
+  const result = staff.hire(env.hub, env.engine, env.state, { role: "scout", tier: "bad" });
+  assert.equal(result.ok, false);
+  assert.equal(env.state.staff.length, 0);
+});
+
+test("staff with insufficient signing budget are rejected", () => {
+  const env = environment({ budget: 1000 });
+  const result = staff.hire(env.hub, env.engine, env.state, { role: "scout", tier: "bad" });
+  assert.equal(result.ok, false);
+  assert.equal(env.state.staff.length, 0);
+  assert.equal(env.state.teams[0].budget, 1000);
+});
+
+test("Finance bill rows show Staff Rework roles for numeric, string, or missing IDs", () => {
+  const env = environment();
+  staff.hire(env.hub, env.engine, env.state, { role: "scout", tier: "bad" });
+  staff.hire(env.hub, env.engine, env.state, { role: "assistant_coach", tier: "mid" });
+  installStaffAction(env);
+  const snapshot = {
+    econ: {
+      billRows: [
+        { kind: "staff", id: env.state.staff[0].id, sub: "Scout" },
+        { kind: "staff", id: String(env.state.staff[1].id), sub: "Scout" },
+        { kind: "staff", id: "missing-id", name: env.state.staff[1].name, sub: "Scout" },
+        { kind: "staff", id: 999, name: "Unknown", sub: "Unmatched staff" }
+      ]
+    }
+  };
+  env.snapshotHandlers[0](snapshot, env.state);
+
+  assert.equal(snapshot.econ.billRows[0].sub, "Scout · Tier I");
+  assert.equal(snapshot.econ.billRows[1].sub, "Assistant Coach · Tier II");
+  assert.equal(snapshot.econ.billRows[2].sub, "Assistant Coach · Tier II");
+  assert.equal(snapshot.econ.billRows[3].sub, "Unmatched staff");
+});
+
+test("Staff Rework does not generate monthly expense mail", () => {
+  const env = environment();
+  const state = env.state;
+  state.ledger = [
+    { date: "2026-07-31", kind: "staff", amount: -999, note: "Old signing fee" },
+    { date: "2026-08-05", kind: "wages", amount: -100, note: "Staff wages" },
+    { date: "2026-08-10", kind: "staff", amount: -200, note: "Signing fee" },
+    { date: "2026-08-12", kind: "staff", amount: -60, note: "Signed Tier II Mental Coach: Prior Hire" },
+    { date: "2026-08-15", kind: "facility", amount: -300, note: "Facility rent and upkeep" },
+    { date: "2026-08-20", kind: "facility", amount: -400, note: "Club store" },
+    { date: "2026-08-25", kind: "sponsor", amount: 500, note: "Business revenue" }
+  ];
+  assert.equal(staff.hire(env.hub, env.engine, state, { role: "scout", tier: "bad" }).ok, true);
+  assert.equal(staff.hire(env.hub, env.engine, state, { role: "engineer", tier: "bad" }).ok, true);
+  env.hub.has = () => false;
+  installStaffAction(env, { advance: () => ({ ok: true }) });
+  const data = env.hub.data(state);
+  Object.assign(data, {
+    schemaVersion: 1,
+    autoTrainEnabled: false,
+    autoFill: false,
+    skipCapped: false,
+    trainingStrategy: "random",
+    wagePaidTo: "2026-08-25",
+    rentMonth: state.currentDate.slice(0, 7)
+  });
+
+  env.hub.engine.advance(state);
+  assert.deepEqual(state.inbox || [], []);
+  assert.ok(state.ledger.some((entry) => entry.note === "Staff Rework wages: Scout"));
+  state.currentDate = "2026-10-01";
+  env.hub.engine.advance(state);
+  assert.deepEqual(state.inbox || [], []);
+});
+
+test("Staff Rework supplies facility upkeep without the incompatible Facility Rent add-on", () => {
+  const env = environment();
+  env.hub.has = () => false;
+  installStaffAction(env, {
+    facilityBoard: () => ({ list: [{ price: 100000 }] })
+  });
+
+  const board = env.hub.engine.facilityBoard(env.state);
+  assert.equal(board.list[0].upkeep, 1500);
+  assert.equal(board.upkeep, 0);
+  assert.equal(board.upkeepRate, 0.015);
+});
+
+test("training preferences require a tier III assistant coach", () => {
+  const env = environment();
+  const action = installStaffAction(env);
+  const data = env.hub.data(env.state);
+
+  let response = action({ op: "settings", autoFill: false }, env.state);
+  assert.equal(response.staff.ok, false);
+  assert.match(response.staff.error, /Tier III Assistant Coach/);
+  assert.deepEqual(data, {});
+
+  env.state.staff.push({ id: 1, role: "assistant_coach", tier: "mid", name: "Coach", wage: 12500 });
+  response = action({ op: "settings", skipCapped: true }, env.state);
+  assert.equal(response.staff.ok, false);
+  assert.deepEqual(data, {});
+
+  env.state.staff[0].tier = "best";
+  response = action({ op: "settings", autoFill: false }, env.state);
+  assert.equal(response.staff.ok, true);
+  assert.equal(data.autoFill, false);
+  response = action({ op: "settings", trainingStrategy: "focus-repeat" }, env.state);
+  assert.equal(response.staff.ok, true);
+  assert.equal(data.trainingStrategy, "focus-repeat");
+  response = action({ op: "settings", trainingStrategy: "unknown" }, env.state);
+  assert.equal(response.staff.ok, false);
+  assert.equal(data.trainingStrategy, "focus-repeat");
+});
+
+test("auto-fill completes all slots and follows the selected growth strategy", () => {
+  const env = environment();
+  const state = env.state;
+  state.staff.push({ id: 1, role: "assistant_coach", tier: "best", name: "Coach", wage: 24000 });
+  state.players = [
+    { id: 10, teamId: 1, age: 19, rating: 60, ratingExact: 60, potential: 95 },
+    { id: 20, teamId: 1, age: 17, rating: 70, ratingExact: 70, potential: 80 },
+    { id: 30, teamId: 1, age: 20, rating: 70, ratingExact: 70, potential: 90 }
+  ];
+  state.training = { lastDate: null, slots: Array.from({ length: 5 }, () => ({ pid: null })) };
+  const engine = {
+    advance: () => ({ ok: true }),
+    trainingPlan: (save) => save.training.slots,
+    trainableIds: (save) => save.players.map((player) => player.id),
+    playerById: (save, id) => save.players.find((player) => player.id === id),
+    setTrainingSlot: (save, index, playerId) => { save.training.slots[index] = { pid: playerId }; },
+    trainingReady: () => true,
+    runTraining: () => ({ ok: true })
+  };
+  const action = installStaffAction(env, engine);
+  const data = env.hub.data(state);
+  Object.assign(data, {
+    schemaVersion: 1,
+    autoTrainEnabled: true,
+    autoFill: true,
+    skipCapped: false,
+    trainingStrategy: "focus-repeat",
+    wagePaidTo: state.currentDate,
+    rentMonth: state.currentDate.slice(0, 7),
+    rentArrears: 0,
+    rentMissedMonths: 0,
+    facilityBanUntil: null
+  });
+
+  env.hub.engine.advance(state, () => 0);
+  assert.deepEqual(state.training.slots.map((slot) => slot.pid), [10, 10, 10, 10, 10]);
+
+  assert.equal(action({ op: "settings", trainingStrategy: "focus-varied" }, state).staff.ok, true);
+  env.hub.engine.advance(state, () => 0);
+  assert.deepEqual(state.training.slots.map((slot) => slot.pid), [10, 30, 20, 10, 30]);
+
+  assert.equal(action({ op: "settings", trainingStrategy: "random" }, state).staff.ok, true);
+  env.hub.engine.advance(state, () => 0.99);
+  assert.deepEqual(state.training.slots.map((slot) => slot.pid), [20, 20, 20, 20, 20]);
+});
+
+test("assistant coach cooldown and training gain apply through engine hooks", () => {
+  const env = environment();
+  const state = env.state;
+  state.currentDate = "2026-09-05";
+  state.training = { lastDate: "2026-09-01", slots: [{ pid: 10 }] };
+  state.teams[0].playerIds = [10];
+  state.teams[0].followers = 10000;
+  state.players = [{ id: 10, teamId: 1, rating: 70, ratingExact: 70, potential: 90 }];
+  state.staff.push({ id: 1, role: "assistant_coach", tier: "best", name: "Coach", wage: 24000 });
+  state.staff.push({ id: 2, role: "media_trainer", tier: "best", name: "Media", wage: 21000 });
+  state.staff.push({ id: 3, role: "youth_coach", tier: "best", name: "Youth Coach", wage: 21500 });
+
+  function daysBetween(from, to) {
+    return Math.round((new Date(to + "T00:00:00Z") - new Date(from + "T00:00:00Z")) / 86400000);
+  }
+  function addDays(date, days) {
+    const result = new Date(date + "T00:00:00Z");
+    result.setUTCDate(result.getUTCDate() + days);
+    return result.toISOString().slice(0, 10);
+  }
+  function baseTrainingReady(save) {
+    return !save.training.lastDate || daysBetween(save.training.lastDate, save.currentDate) >= 7;
+  }
+
+  Object.assign(env.engine, {
+    TRAIN_COOLDOWN_DAYS: 7,
+    generateLeague: () => state,
+    advance: () => ({ ok: true }),
+    startScouting: () => ({ ok: true }),
+    trainingReady: baseTrainingReady,
+    trainingDaysLeft: (save) => Math.max(0, 7 - daysBetween(save.training.lastDate, save.currentDate)),
+    trainingGain: () => ({ 10: 1 }),
+    trainingPlan: (save) => save.training.slots,
+    trainableIds: () => [10],
+    setTrainingSlot: (save, index, playerId) => {
+      save.training.slots[index] = { pid: playerId };
+    },
+    playerById: (save, id) => save.players.find((player) => player.id === id),
+    daysBetween,
+    addDays,
+    runTraining: (save) => {
+      if (!baseTrainingReady(save)) return { ok: false, error: "cooldown" };
+      save.players[0].ratingExact += 1;
+      save.players[0].rating = Math.floor(save.players[0].ratingExact);
+      save.training.lastDate = save.currentDate;
+      return { ok: true };
+    },
+    reachableCeiling: () => 90,
+    sponsorIncome: () => 1000,
+    bumpFollowers: (_save, target, amount) => {
+      target.followers = (target.followers || 0) + amount;
+      return amount;
+    },
+    facilityUpgradeCost: () => 1000,
+    facilityBoard: () => ({ list: [] }),
+    buyFacility: () => ({ ok: true })
+  });
+  env.hub.state = () => state;
+  env.hub.engine = env.engine;
+  env.hub.onSnapshot = () => {};
+  env.hub.action = () => {};
+  env.hub.log = () => {};
+  env.hub.get = (where, name) => where === "league" ? env.engine[name] : undefined;
+  env.hub.replace = (where, name, wrap) => {
+    if (where !== "league" || typeof env.engine[name] !== "function") return false;
+    env.engine[name] = wrap(env.engine[name]);
+    return true;
+  };
+
+  staff.install(env.hub);
+  assert.equal(env.engine.reachableCeiling({ teamId: 1, age: 18, potential: 90 }), 93);
+  assert.equal(env.engine.reachableCeiling({
+    teamId: 1, age: 18, potential: 90, youthAcademyCoachBonusApplied: 3
+  }), 90);
+  assert.equal(env.engine.trainingReady(state), true);
+  const result = env.engine.runTraining(state);
+  assert.equal(result.ok, true);
+  assert.equal(state.training.lastDate, state.currentDate);
+  assert.ok(state.players[0].ratingExact > 71);
+  assert.equal(env.engine.sponsorIncome(state, state.teams[0]), 1200);
+  assert.equal(env.engine.bumpFollowers(state, state.players[0], 100), 120);
+
+  const data = env.hub.data(state);
+  Object.assign(data, {
+    schemaVersion: 1,
+    autoTrainEnabled: false,
+    autoFill: false,
+    skipCapped: false,
+    wagePaidTo: "2026-11-30",
+    rentMonth: "2026-08",
+    rentArrears: 0,
+    rentMissedMonths: 0,
+    facilityBanUntil: null
+  });
+  state.currentDate = "2026-11-30";
+  state.teams[0].budget = 0;
+  state.facility = { tier: 2, paid: 100000 };
+  env.engine.advance(state);
+  assert.equal(state.facility, null);
+  assert.ok(data.facilityBanUntil);
+  assert.equal(env.engine.buyFacility(state, 2).ok, false);
+});
