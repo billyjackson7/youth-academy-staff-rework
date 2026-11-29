@@ -165,6 +165,32 @@ test("a hired single-slot role suggests the next tier for an upgrade", () => {
   assert.match(html, /data-srw-effect="engineer">Tier II effect\./);
 });
 
+test("the hired Playstyle Coach exposes its saved focus selector", () => {
+  const html = render({
+    budget: 0,
+    totalWage: 300,
+    monthlyRent: 0,
+    rentArrears: 0,
+    facilityBanUntil: null,
+    autoTrainUnlocked: false,
+    autoTrainEnabled: false,
+    autoFill: true,
+    skipCapped: false,
+    trainingStrategy: "random",
+    playstyleFocus: "anticipate",
+    playstyleOptions: [
+      { id: "bruiser", name: "Bruiser" },
+      { id: "anticipate", name: "Anticipate" }
+    ],
+    roles: [role("playstyle_coach", "Playstyle Coach", 1, [
+      { id: 1, name: "Rae Sullivan", tier: "mid", tierLabel: "Tier II", wage: 300 }
+    ], TIERS)]
+  }).html;
+
+  assert.match(html, /data-srw-playstyle-focus/);
+  assert.match(html, /<option value="anticipate" selected>Anticipate<\/option>/);
+});
+
 test("multi-slot staff cards span the layout and keep each member in its own grid row", () => {
   const rendered = render({
     budget: 0,

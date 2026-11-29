@@ -81,7 +81,7 @@ test("Club Business, Transfers, and scout mail display Youth Academy content", (
     monthlyRent: 15000,
     engineerDiscount: 0,
     rentArrears: 0,
-    initialCost: 1000000,
+    initialCost: 200000,
     nextUpgradeCost: 500000,
     budget: 2000000,
     rosterSpace: 7,
@@ -197,7 +197,7 @@ test("Club Business, Transfers, and scout mail display Youth Academy content", (
   businessHtml = context.BIG_LISTS["rlc-biz"].render();
   assert.match(businessHtml, /class="fac-card ya-biz-card on/);
   assert.match(businessHtml, /data-ya-action="buy"/);
-  assert.match(businessHtml, /Build for \$1000000/);
+  assert.match(businessHtml, /Build for \$200000/);
 
   const buyAction = {
     disabled: false,

@@ -8,6 +8,16 @@ const RENT_RATE = 0.015;
 const MAX_WAGE_WEEKS = 60;
 const MAX_RENT_MONTHS = 60;
 const TRAINING_STRATEGIES = ["random", "focus-repeat", "focus-varied"];
+const PLAYSTYLE_OPTIONS = [
+  { id: "bruiser", name: "Bruiser" },
+  { id: "relentless", name: "Relentless" },
+  { id: "tiki_taka", name: "Tiki Taka" },
+  { id: "anticipate", name: "Anticipate" },
+  { id: "technical", name: "Technical" },
+  { id: "trickster", name: "Trickster" }
+];
+const PLAYSTYLE_IDS = PLAYSTYLE_OPTIONS.map((style) => style.id);
+const PLAYSTYLE_CACHE = new WeakMap();
 
 const ROLES = {
   scout: {
@@ -86,6 +96,17 @@ const ROLES = {
       mid: { wage: 11500, realWage: 370, fee: 1300000, realFee: 60000, potential: 2, decay: 0.30, desc: "+2 effective potential for young players; 30% less age-related decline; Academy prospects have a 50% weekly chance to gain 0.5 rating." },
       best: { wage: 21500, realWage: 700, fee: 5500000, realFee: 250000, potential: 3, decay: 0.50, desc: "+3 effective potential for young players; 50% less age-related decline; Academy prospects have a 75% weekly chance to gain 0.5 rating." }
     }
+  },
+  playstyle_coach: {
+    name: "Playstyle Coach",
+    max: 1,
+    summary: "Choose a playstyle focus. Players who match it and appear in a completed series can gain rating.",
+    names: ["Rae Sullivan", "Mikael Torres", "Sana Kim", "Drew Okafor", "Inez Park", "Luca Bennett", "Noor Castillo", "Ari Laurent", "Tariq Brooks", "Mina Vale"],
+    tiers: {
+      bad: { wage: 5500, realWage: 180, fee: 280000, realFee: 12000, winChance: 0.25, lossChance: 0.125, ratingGain: 0.05, desc: "Matching players who appear have a 25% chance to gain 0.05 rating after a win, or 12.5% after a loss." },
+      mid: { wage: 11500, realWage: 370, fee: 1300000, realFee: 60000, winChance: 0.40, lossChance: 0.20, ratingGain: 0.05, desc: "Matching players who appear have a 40% chance to gain 0.05 rating after a win, or 20% after a loss." },
+      best: { wage: 21500, realWage: 700, fee: 5500000, realFee: 250000, winChance: 0.40, lossChance: 0.20, ratingGain: 0.1, desc: "Matching players who appear have a 40% chance to gain 0.1 rating after a win, or 20% after a loss." }
+    }
   }
 };
 
@@ -151,6 +172,7 @@ function addonData(hub, state) {
   if (typeof data.autoFill !== "boolean") data.autoFill = true;
   if (typeof data.skipCapped !== "boolean") data.skipCapped = false;
   if (!TRAINING_STRATEGIES.includes(data.trainingStrategy)) data.trainingStrategy = "random";
+  if (!PLAYSTYLE_IDS.includes(data.playstyleFocus)) data.playstyleFocus = PLAYSTYLE_IDS[0];
   if (!Number.isFinite(data.rentArrears)) data.rentArrears = 0;
   if (!Number.isFinite(data.rentMissedMonths)) data.rentMissedMonths = 0;
   if (data.facilityBanUntil === undefined) data.facilityBanUntil = null;
@@ -359,6 +381,8 @@ function reportFor(hub, state, engine) {
     autoFill: !!data.autoFill,
     skipCapped: !!data.skipCapped,
     trainingStrategy: data.trainingStrategy,
+    playstyleFocus: data.playstyleFocus,
+    playstyleOptions: PLAYSTYLE_OPTIONS,
     monthlyRent: rent,
     rentArrears: Number(data.rentArrears) || 0,
     rentMissedMonths: Number(data.rentMissedMonths) || 0,
@@ -373,6 +397,173 @@ function userSquad(engine, state) {
   const team = teamFor(engine, state);
   if (!team || !Array.isArray(team.playerIds) || typeof engine.playerById !== "function") return [];
   return team.playerIds.map((id) => engine.playerById(state, id)).filter(Boolean);
+}
+
+function playstyleMatch(state, player, focus) {
+  const profiles = state && state.playstyles;
+  const snapshotProfiles = state && PLAYSTYLE_CACHE.get(state);
+  const profile = player && player.youthAcademyStyleProfile ||
+    (snapshotProfiles && snapshotProfiles[player && player.id]) ||
+    (profiles && profiles[player && player.id]) || null;
+  if (!profile) return null;
+  if (profile.main === focus) return "main";
+  if (!Array.isArray(profile.extra)) return null;
+  const index = profile.extra.indexOf(focus);
+  return index === 0 ? "secondary" : index === 1 ? "tertiary" : null;
+}
+
+function fixtureIdentity(fixture) {
+  return fixture && fixture.id != null ? "id:" + String(fixture.id) : fixture;
+}
+
+function snapshotPlayedFixtures(state, extraFixture) {
+  const played = new Set();
+  const fixtures = (state && Array.isArray(state.fixtures) ? state.fixtures : []).slice();
+  if (extraFixture) fixtures.push(extraFixture);
+  for (const fixture of fixtures) {
+    if (fixture && fixture.played) played.add(fixtureIdentity(fixture));
+  }
+  return played;
+}
+
+function participatingUserPlayers(engine, state, fixture) {
+  const squad = userSquad(engine, state);
+  const byId = new Map(squad.map((player) => [String(player.id), player]));
+  const participants = new Set();
+  for (const game of Array.isArray(fixture.games) ? fixture.games : []) {
+    for (const side of ["homeLines", "awayLines"]) {
+      for (const line of Array.isArray(game && game[side]) ? game[side] : []) {
+        if (line && line.id != null && byId.has(String(line.id))) participants.add(String(line.id));
+      }
+    }
+  }
+  return Array.from(participants, (id) => byId.get(id));
+}
+
+function ratingOf(player) {
+  const value = Number(player.ratingExact == null ? player.rating : player.ratingExact);
+  return Number.isFinite(value) ? value : null;
+}
+
+function formatRating(value) {
+  return Number(value).toFixed(2).replace(/\.?0+$/, "");
+}
+
+function appendPlaystyleMail(state, mail) {
+  if (!Array.isArray(state.inbox)) state.inbox = [];
+  const maxInboxId = state.inbox.reduce((max, message) => Math.max(max, Number(message && message.id) || 0), 0);
+  const id = Math.max(Number(state.nextId) || 1, maxInboxId + 1);
+  state.nextId = id + 1;
+  state.inbox.push(Object.assign({
+    id,
+    date: state.currentDate || null,
+    unread: true,
+    resolved: false,
+    type: "board"
+  }, mail));
+}
+
+function processPlaystyleFixture(hub, engine, state, fixture, random) {
+  if (!fixture || !fixture.played || fixture.staffReworkPlaystyleProcessed) return;
+  const coach = isManager(engine, state) ? roleEffect(state, "playstyle_coach") : null;
+  if (!coach || !PLAYSTYLE_IDS.includes(addonData(hub, state).playstyleFocus)) return;
+  const userTeamId = state.userTeamId;
+  if (userTeamId == null) return;
+  const userTeamKey = String(userTeamId);
+  const userIsHome = String(fixture.homeId) === userTeamKey;
+  if (!userIsHome && String(fixture.awayId) !== userTeamKey) return;
+
+  const focus = addonData(hub, state).playstyleFocus;
+  const userWins = Number(userIsHome ? fixture.homeWins : fixture.awayWins) || 0;
+  const opponentWins = Number(userIsHome ? fixture.awayWins : fixture.homeWins) || 0;
+  const outcome = userWins > opponentWins ? "win" : userWins < opponentWins ? "loss" : "draw";
+  const chance = outcome === "win" ? coach.tier.winChance
+    : outcome === "loss" ? coach.tier.lossChance : 0;
+  const opponentId = userIsHome ? fixture.awayId : fixture.homeId;
+  const opponent = typeof engine.teamById === "function" ? engine.teamById(state, opponentId) : null;
+  const opponentName = opponent && (opponent.name || opponent.tag) || "opponent";
+  const participants = participatingUserPlayers(engine, state, fixture);
+  const updates = [];
+  const rows = participants.map((player) => {
+    const match = playstyleMatch(state, player, focus);
+    const current = ratingOf(player);
+    const row = {
+      playerId: player.id,
+      playerName: player.name || "Player",
+      match,
+      chance,
+      ratingGain: coach.tier.ratingGain,
+      ratingBefore: current,
+      ratingAfter: current,
+      developed: false,
+      capped: false
+    };
+    if (!match || current == null || outcome === "draw" || Number(random()) >= chance) return row;
+    const reachable = typeof engine.reachableCeiling === "function"
+      ? Number(engine.reachableCeiling(player))
+      : Number(player.potential);
+    const ceiling = Math.min(99, Number.isFinite(reachable) ? reachable : 99);
+    const next = Math.min(ceiling, Number((current + row.ratingGain).toFixed(10)));
+    if (next <= current) {
+      row.capped = true;
+      return row;
+    }
+    row.ratingAfter = next;
+    row.developed = true;
+    updates.push({ player, rating: next });
+    return row;
+  });
+  const focusName = PLAYSTYLE_OPTIONS.find((style) => style.id === focus).name;
+  const userScore = userIsHome
+    ? String(fixture.homeWins) + "-" + String(fixture.awayWins)
+    : String(fixture.awayWins) + "-" + String(fixture.homeWins);
+  const outcomeText = outcome === "win" ? "won" : outcome === "loss" ? "lost" : "drew";
+  const lines = rows.map((row) => {
+    if (!row.match) return row.playerName + ": no matching playstyle.";
+    const matchLabel = row.match === "main" ? "main" : row.match + " playstyle";
+    if (row.developed) {
+      return row.playerName + " (" + matchLabel + ", " + (row.chance * 100) +
+        "% chance): gained +" + formatRating(row.ratingGain) + " rating (" + formatRating(row.ratingBefore) + " to " +
+        formatRating(row.ratingAfter) + ").";
+    }
+    if (row.capped) return row.playerName + " (" + matchLabel + "): already at the rating ceiling.";
+    return row.playerName + " (" + matchLabel + ", " + (row.chance * 100) +
+      "% chance): no rating increase this time.";
+  });
+  if (!lines.length) lines.push("No participating first-team players were recorded for this series.");
+  const body = "Your " + focusName + " Playstyle Coach reviewed the " + outcomeText +
+    " series against " + opponentName + " (" + userScore + ").\n\n" + lines.join("\n");
+  appendPlaystyleMail(state, {
+    title: "Playstyle Coach development report",
+    body,
+    data: {
+      staffReworkPlaystyleReport: {
+        fixtureId: fixture.id == null ? null : fixture.id,
+        focus,
+        outcome,
+        coachTier: coach.member.tier,
+        players: rows
+      }
+    }
+  });
+  for (const update of updates) {
+    update.player.ratingExact = update.rating;
+    update.player.rating = Math.floor(update.rating + 1e-9);
+  }
+  fixture.staffReworkPlaystyleProcessed = true;
+}
+
+function processNewPlaystyleFixtures(hub, engine, state, previouslyPlayed, random, extraFixture) {
+  const fixtures = (state && Array.isArray(state.fixtures) ? state.fixtures : []).slice();
+  if (extraFixture) fixtures.push(extraFixture);
+  const seen = new Set();
+  for (const fixture of fixtures) {
+    if (!fixture || !fixture.played) continue;
+    const identity = fixtureIdentity(fixture);
+    if (seen.has(identity)) continue;
+    seen.add(identity);
+    if (!previouslyPlayed.has(identity)) processPlaystyleFixture(hub, engine, state, fixture, random);
+  }
 }
 
 function charge(engine, state, amount, kind, note) {
@@ -871,8 +1062,13 @@ function install(hub) {
       const state = args[0];
       const before = state ? beforeAbsences(engine, state) : new Map();
       const moraleBefore = state ? captureMorale(engine, state) : new Map();
+      const fixture = args[1];
+      const previouslyPlayed = snapshotPlayedFixtures(state, fixture);
+      const randomIndex = name === "applyUserResult" ? 3 : 2;
+      const random = typeof args[randomIndex] === "function" ? args[randomIndex] : Math.random;
       const result = original.apply(this, args);
       if (isManager(engine, state)) {
+        processNewPlaystyleFixtures(hub, engine, state, previouslyPlayed, random, fixture);
         mitigateAbsence(engine, state, before);
         applyMoraleCoach(engine, state, moraleBefore);
       }
@@ -886,6 +1082,8 @@ function install(hub) {
   wrap("advance", function (original, args) {
     const state = args[0];
     if (!isManager(engine, state)) return original.apply(this, args);
+    const previouslyPlayed = snapshotPlayedFixtures(state);
+    const random = typeof args[1] === "function" ? args[1] : Math.random;
     const moraleBefore = captureMorale(engine, state);
     const absencesBefore = beforeAbsences(engine, state);
     const jobsBefore = (state.scouts && state.scouts.jobs || []).map((job) => ({
@@ -894,6 +1092,7 @@ function install(hub) {
       scoutId: job && job.scoutId
     }));
     const result = original.apply(this, args);
+    processNewPlaystyleFixtures(hub, engine, state, previouslyPlayed, random);
     applyMoraleCoach(engine, state, moraleBefore);
     mitigateAbsence(engine, state, absencesBefore);
     adjustReportAccuracy(engine, state, jobsBefore);
@@ -905,6 +1104,9 @@ function install(hub) {
 
   hub.onSnapshot((snapshot, state) => {
     if (state && isManager(engine, state)) {
+      if (snapshot && snapshot.playstyles && typeof snapshot.playstyles === "object") {
+        PLAYSTYLE_CACHE.set(state, snapshot.playstyles);
+      }
       patchFinanceStaffRows(snapshot, state);
       snapshot.staffRework = reportFor(hub, state, engine);
     }
@@ -915,7 +1117,15 @@ function install(hub) {
     let result;
     if (command.op === "hire") result = hire(hub, engine, state, command);
     else if (command.op === "fire") result = fire(engine, state, command.id);
-    else if (command.op === "settings") {
+    else if (command.op === "playstyle-focus") {
+      if (!isManager(engine, state)) result = { ok: false, error: "Staff management is only available in Manager Career." };
+      else if (!roleEffect(state, "playstyle_coach")) result = { ok: false, error: "Hire a Playstyle Coach before choosing a focus." };
+      else if (!PLAYSTYLE_IDS.includes(command.focus)) result = { ok: false, error: "Invalid playstyle focus." };
+      else {
+        addonData(hub, state).playstyleFocus = command.focus;
+        result = { ok: true };
+      }
+    } else if (command.op === "settings") {
       const invalidStrategy = Object.prototype.hasOwnProperty.call(command, "trainingStrategy") &&
         !TRAINING_STRATEGIES.includes(command.trainingStrategy);
       const hasPreferenceChange = ["autoTrainEnabled", "autoFill", "skipCapped"]

@@ -108,18 +108,27 @@ test("facility purchase and upgrades unlock the three academy capacities", () =>
   const env = environment({ budget: 10000000 });
 
   assert.deepEqual(academySystem.buyOrUpgrade(env.hub, env.engine, env.state, "buy"), {
-    ok: true, tier: 1, capacity: 2, cost: 1000000
+    ok: true, tier: 1, capacity: 2, cost: 200000
   });
   assert.deepEqual(academySystem.buyOrUpgrade(env.hub, env.engine, env.state, "upgrade"), {
-    ok: true, tier: 2, capacity: 3, cost: 2000000
+    ok: true, tier: 2, capacity: 3, cost: 500000
   });
   assert.deepEqual(academySystem.buyOrUpgrade(env.hub, env.engine, env.state, "upgrade"), {
-    ok: true, tier: 3, capacity: 4, cost: 3000000
+    ok: true, tier: 3, capacity: 4, cost: 1000000
   });
   assert.equal(academySystem.buyOrUpgrade(env.hub, env.engine, env.state, "upgrade").ok, false);
-  assert.equal(env.state.teams[0].budget, 4000000);
+  assert.equal(env.state.teams[0].budget, 8300000);
   assert.equal(env.state.ledger.length, 3);
-  assert.equal(env.hub.data(env.state).youthAcademy.paid, 6000000);
+  assert.equal(env.hub.data(env.state).youthAcademy.paid, 1700000);
+});
+
+test("legacy Academy saves keep their original facility cost for rent calculations", () => {
+  const env = environment();
+  const academy = academySystem.academyData(env.hub, env.state);
+  academy.tier = 3;
+  delete academy.paid;
+
+  assert.equal(academySystem.academyData(env.hub, env.state).paid, 1850000);
 });
 
 test("tier-II monthly reports contain 2-3 age-15 prospects matching the requested playstyle", () => {
@@ -378,25 +387,25 @@ test("academy monthly rent uses the Engineer discount and records unpaid rent", 
   const env = environment({ budget: 5000000 });
   academySystem.buyOrUpgrade(env.hub, env.engine, env.state, "buy");
   env.state.staff = [{ role: "engineer", tier: "best" }];
-  assert.equal(academySystem.view(env.hub, env.engine, env.state).monthlyRent, 12000);
+  assert.equal(academySystem.view(env.hub, env.engine, env.state).monthlyRent, 2400);
 
   env.state.currentDate = "2026-10-01";
   env.engine.advance(env.state);
-  assert.equal(env.state.teams[0].budget, 3988000);
-  assert.equal(env.state.ledger[1].amount, -12000);
+  assert.equal(env.state.teams[0].budget, 4797600);
+  assert.equal(env.state.ledger[1].amount, -2400);
   assert.equal(env.state.ledger[1].note, "Youth Academy rent and upkeep");
 
-  const arrearsEnv = environment({ budget: 1000000 });
+  const arrearsEnv = environment({ budget: 200000 });
   academySystem.buyOrUpgrade(arrearsEnv.hub, arrearsEnv.engine, arrearsEnv.state, "buy");
   arrearsEnv.state.currentDate = "2026-10-01";
   arrearsEnv.engine.advance(arrearsEnv.state);
-  assert.equal(arrearsEnv.hub.data(arrearsEnv.state).youthAcademy.rentArrears, 15000);
-  arrearsEnv.state.teams[0].budget = 30000;
+  assert.equal(arrearsEnv.hub.data(arrearsEnv.state).youthAcademy.rentArrears, 3000);
+  arrearsEnv.state.teams[0].budget = 6000;
   arrearsEnv.state.currentDate = "2026-11-01";
   arrearsEnv.engine.advance(arrearsEnv.state);
   assert.equal(arrearsEnv.state.teams[0].budget, 0);
   assert.equal(arrearsEnv.hub.data(arrearsEnv.state).youthAcademy.rentArrears, 0);
-  assert.equal(arrearsEnv.state.ledger[1].amount, -30000);
+  assert.equal(arrearsEnv.state.ledger[1].amount, -6000);
 });
 
 test("existing Academy saves migrate facility spend into monthly rent", () => {

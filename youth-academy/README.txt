@@ -4,8 +4,8 @@ Career: Manager Career only
 Requires: Club Business and Staff Rework
 
 The Youth Academy is a facility card in the Club Business window:
-- Build Tier I for 1,000,000; it accommodates 2 signed youth players.
-- Upgrade to Tier II for 2,000,000 (capacity 3), then Tier III for 3,000,000 (capacity 4).
+- Build Tier I for 200,000; it accommodates 2 signed youth players.
+- Upgrade to Tier II for 500,000 (capacity 3), then Tier III for 1,000,000 (capacity 4).
 - Prices use the same real/legacy economy scaling as other Club Business facilities.
 
 Once built, the Youth Academy option in Transfers becomes available. Its searchable,

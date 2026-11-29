@@ -1,8 +1,9 @@
 "use strict";
 
 const crypto = require("node:crypto");
-const INITIAL_COST = 1000000;
-const UPGRADE_COSTS = [0, 2000000, 3000000];
+const INITIAL_COST = 200000;
+const UPGRADE_COSTS = [0, 500000, 1000000];
+const LEGACY_INITIAL_COST = 1000000;
 const LEGACY_UPGRADE_COSTS = [0, 500000, 350000];
 const CAPACITY_BY_TIER = [0, 2, 3, 4];
 const ROSTER_MAX = 7;
@@ -148,7 +149,7 @@ function engineerDiscount(hub, state) {
 }
 
 function paidThroughTier(state, tier) {
-  let total = tier > 0 ? INITIAL_COST : 0;
+  let total = tier > 0 ? LEGACY_INITIAL_COST : 0;
   for (let currentTier = 1; currentTier < tier; currentTier++) {
     total += LEGACY_UPGRADE_COSTS[currentTier];
   }

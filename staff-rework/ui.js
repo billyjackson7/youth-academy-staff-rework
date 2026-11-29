@@ -120,6 +120,17 @@
     options = options.replace('value="' + selectedTier + '"', 'value="' + selectedTier + '" selected');
     var selectedTierDef = role.tiers.find(function (tier) { return tier.key === selectedTier; });
     var effectText = tl(selectedTierDef ? selectedTierDef.desc : (role.tiers[0] && role.tiers[0].desc || ""));
+    var focusControl = "";
+    if (role.key === "playstyle_coach" && hired.length) {
+      var focusOptions = (model.playstyleOptions || []).map(function (style) {
+        return '<option value="' + escHtml(style.id) + '"' +
+          (style.id === model.playstyleFocus ? " selected" : "") + ">" +
+          escHtml(tl(style.name)) + "</option>";
+      }).join("");
+      focusControl = '<div class="srw-controls srw-controls-compact srw-playstyle-focus">' +
+        '<label class="srw-field"><span>' + escHtml(tl("Coach focus")) + "</span>" +
+        '<select data-srw-playstyle-focus>' + focusOptions + "</select></label></div>";
+    }
     var field;
     if (full) {
       var allMax = hired.every(function (member) { return member.tier === "best"; });
@@ -159,7 +170,7 @@
       escHtml(tl("{n} / {max} hired", { n: hired.length, max: role.max })) + "</span></header>" +
       (members ? '<div class="srw-roster">' + members + "</div>"
         : '<div class="srw-empty">' + escHtml(tl("No staff hired.")) + "</div>") +
-      field + "</section>";
+      focusControl + field + "</section>";
   }
 
   function pageHtml() {
@@ -288,6 +299,10 @@
     }
     if (target.matches("[data-srw-training-strategy]")) {
       callStaff({ op: "settings", trainingStrategy: target.value });
+      return;
+    }
+    if (target.matches("[data-srw-playstyle-focus]")) {
+      callStaff({ op: "playstyle-focus", focus: target.value });
       return;
     }
     if (!target.matches("[data-srw-setting]")) return;

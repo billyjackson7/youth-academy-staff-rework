@@ -99,6 +99,228 @@ test("Youth Development Coach descriptions explain weekly Academy rating chances
   assert.match(coachRole.tiers[2].desc, /75% weekly chance to gain 0.5 rating/);
 });
 
+test("Playstyle Coach tiers disclose the confirmed win and loss development odds", () => {
+  const env = environment();
+  const coachRole = staff.reportFor(env.hub, env.state, env.engine).roles
+    .find((role) => role.key === "playstyle_coach");
+
+  assert.match(coachRole.summary, /Choose a playstyle focus/);
+  assert.match(coachRole.tiers[0].desc, /25% chance to gain 0.05 rating after a win, or 12.5% after a loss/);
+  assert.match(coachRole.tiers[1].desc, /40% chance to gain 0.05 rating after a win, or 20% after a loss/);
+  assert.match(coachRole.tiers[2].desc, /40% chance to gain 0.1 rating after a win, or 20% after a loss/);
+});
+
+test("Playstyle Coach focus is validated, saved, and exposed to the UI model", () => {
+  const env = environment();
+  staff.hire(env.hub, env.engine, env.state, { role: "playstyle_coach", tier: "mid" });
+  const action = installStaffAction(env);
+
+  const invalid = action({ op: "playstyle-focus", focus: "plus" }, env.state);
+  assert.equal(invalid.staff.ok, false);
+  assert.equal(env.hub.data(env.state).playstyleFocus, "bruiser");
+
+  const selected = action({ op: "playstyle-focus", focus: "anticipate" }, env.state);
+  assert.equal(selected.staff.ok, true);
+  const model = staff.reportFor(env.hub, env.state, env.engine);
+  assert.equal(model.playstyleFocus, "anticipate");
+  assert.deepEqual(model.playstyleOptions.map((style) => style.id), [
+    "bruiser", "relentless", "tiki_taka", "anticipate", "technical", "trickster"
+  ]);
+});
+
+test("Playstyle Coach develops only participating matching players once per completed series", () => {
+  const env = environment();
+  const players = [
+    { id: 1, name: "Main Match", rating: 70, ratingExact: 70, potential: 90 },
+    { id: 2, name: "Secondary Match", rating: 71, ratingExact: 71, potential: 90 },
+    { id: 3, name: "Tertiary Match", rating: 72, ratingExact: 72, potential: 90 },
+    { id: 4, name: "Unused Substitute", rating: 73, ratingExact: 73, potential: 90 },
+    { id: 5, name: "At Ceiling", rating: 99, ratingExact: 99, potential: 99 }
+  ];
+  env.state.teams[0].playerIds = players.map((player) => player.id);
+  env.state.players = players;
+  env.state.playstyles = {
+    1: { main: "anticipate", extra: [] },
+    2: { main: "technical", extra: ["anticipate"] },
+    3: { main: "technical", extra: ["relentless", "anticipate"] },
+    4: { main: "anticipate", extra: [] },
+    5: { main: "anticipate", extra: [] }
+  };
+  env.state.inbox = [];
+  env.state.nextId = 12;
+  staff.hire(env.hub, env.engine, env.state, { role: "playstyle_coach", tier: "mid" });
+  staff.addonData(env.hub, env.state).playstyleFocus = "anticipate";
+  const fixture = {
+    id: 88,
+    homeId: 1,
+    awayId: 2,
+    homeWins: 2,
+    awayWins: 1,
+    played: false,
+    games: [
+      { homeLines: [{ id: 1 }, { id: 2 }, { id: 3 }, { id: 5 }], awayLines: [{ id: 90 }] },
+      { homeLines: [{ id: 1 }, { id: 2 }, { id: 3 }, { id: 5 }], awayLines: [{ id: 90 }] }
+    ]
+  };
+  env.state.fixtures = [fixture];
+  installStaffAction(env, {
+    playerById: (state, id) => state.players.find((player) => player.id === id),
+    reachableCeiling: (player) => player.potential,
+    simulateFixture: (state, match) => {
+      match.played = true;
+      return match;
+    }
+  });
+
+  env.hub.engine.simulateFixture(env.state, fixture, () => 0.2);
+  assert.equal(players[0].ratingExact, 70.05);
+  assert.equal(players[1].ratingExact, 71.05);
+  assert.equal(players[2].ratingExact, 72.05);
+  assert.equal(players[3].ratingExact, 73);
+  assert.equal(players[4].ratingExact, 99);
+  assert.equal(env.state.inbox.length, 1);
+  assert.equal(env.state.nextId, 13);
+  assert.match(env.state.inbox[0].body, /gained \+0\.05 rating/);
+  const report = env.state.inbox[0].data.staffReworkPlaystyleReport;
+  assert.deepEqual(report.players.map((player) => player.match), ["main", "secondary", "tertiary", "main"]);
+  assert.deepEqual(report.players.map((player) => player.developed), [true, true, true, false]);
+
+  env.hub.engine.simulateFixture(env.state, fixture, () => 0);
+  assert.equal(env.state.inbox.length, 1);
+  assert.equal(players[0].ratingExact, 70.05);
+});
+
+test("Playstyle Coach reads built-in player profiles from the game snapshot", () => {
+  const env = environment();
+  const player = { id: 1, name: "Built-in Trickster", rating: 80, ratingExact: 80, potential: 90 };
+  const playerWithStaleSaveProfile = { id: 2, name: "Snapshot Profile", rating: 81, ratingExact: 81, potential: 90 };
+  env.state.teams[0].playerIds = [player.id, playerWithStaleSaveProfile.id];
+  env.state.players = [player, playerWithStaleSaveProfile];
+  env.state.playstyles = { 2: { main: "technical", plus: false, extra: [] } };
+  staff.hire(env.hub, env.engine, env.state, { role: "playstyle_coach", tier: "mid" });
+  staff.addonData(env.hub, env.state).playstyleFocus = "trickster";
+  const fixture = {
+    id: 91,
+    homeId: 1,
+    awayId: 3,
+    homeWins: 2,
+    awayWins: 1,
+    played: false,
+    games: [{ homeLines: [{ id: player.id }, { id: playerWithStaleSaveProfile.id }], awayLines: [] }]
+  };
+  env.state.fixtures = [fixture];
+  installStaffAction(env, {
+    playerById: (state, id) => state.players.find((candidate) => candidate.id === id),
+    reachableCeiling: (candidate) => candidate.potential,
+    simulateFixture: (state, match) => {
+      match.played = true;
+      return match;
+    }
+  });
+  env.snapshotHandlers[0]({
+    playstyles: {
+      1: { main: "trickster", plus: true, extra: ["technical"] },
+      2: { main: "trickster", plus: true, extra: ["technical"] }
+    }
+  }, env.state);
+
+  env.hub.engine.simulateFixture(env.state, fixture, () => 0);
+
+  assert.equal(player.ratingExact, 80.05);
+  assert.equal(playerWithStaleSaveProfile.ratingExact, 81.05);
+  assert.deepEqual(env.state.inbox[0].data.staffReworkPlaystyleReport.players.map((entry) => entry.match), [
+    "main", "main"
+  ]);
+});
+
+test("Playstyle Coach uses half its win chance after a loss", () => {
+  const env = environment();
+  const player = { id: 1, name: "Focused Player", rating: 80, ratingExact: 80, potential: 90 };
+  env.state.teams[0].playerIds = [player.id];
+  env.state.players = [player];
+  env.state.playstyles = { 1: { main: "technical", extra: [] } };
+  staff.hire(env.hub, env.engine, env.state, { role: "playstyle_coach", tier: "mid" });
+  staff.addonData(env.hub, env.state).playstyleFocus = "technical";
+  const fixture = {
+    id: 89,
+    homeId: 1,
+    awayId: 2,
+    homeWins: 1,
+    awayWins: 2,
+    played: false,
+    games: [{ homeLines: [{ id: player.id }], awayLines: [] }]
+  };
+  env.state.fixtures = [fixture];
+  installStaffAction(env, {
+    playerById: (state, id) => state.players.find((candidate) => candidate.id === id),
+    reachableCeiling: (candidate) => candidate.potential,
+    simulateFixture: (state, match) => {
+      match.played = true;
+      return match;
+    }
+  });
+
+  env.hub.engine.simulateFixture(env.state, fixture, () => 0.2);
+
+  assert.equal(player.ratingExact, 80);
+  const report = env.state.inbox[0].data.staffReworkPlaystyleReport;
+  assert.equal(report.outcome, "loss");
+  assert.equal(report.players[0].chance, 0.20);
+  assert.equal(report.players[0].developed, false);
+});
+
+test("Playstyle Coach rolls match the configured tier odds at their thresholds", () => {
+  const scenarios = [
+    { tier: "bad", outcome: "win", roll: 0.249, chance: 0.25, gain: 0.05, developed: true },
+    { tier: "bad", outcome: "win", roll: 0.25, chance: 0.25, gain: 0.05, developed: false },
+    { tier: "bad", outcome: "loss", roll: 0.124, chance: 0.125, gain: 0.05, developed: true },
+    { tier: "bad", outcome: "loss", roll: 0.125, chance: 0.125, gain: 0.05, developed: false },
+    { tier: "mid", outcome: "win", roll: 0.399, chance: 0.40, gain: 0.05, developed: true },
+    { tier: "mid", outcome: "win", roll: 0.40, chance: 0.40, gain: 0.05, developed: false },
+    { tier: "mid", outcome: "loss", roll: 0.199, chance: 0.20, gain: 0.05, developed: true },
+    { tier: "mid", outcome: "loss", roll: 0.20, chance: 0.20, gain: 0.05, developed: false },
+    { tier: "best", outcome: "win", roll: 0.399, chance: 0.40, gain: 0.1, developed: true },
+    { tier: "best", outcome: "win", roll: 0.40, chance: 0.40, gain: 0.1, developed: false },
+    { tier: "best", outcome: "loss", roll: 0.199, chance: 0.20, gain: 0.1, developed: true },
+    { tier: "best", outcome: "loss", roll: 0.20, chance: 0.20, gain: 0.1, developed: false }
+  ];
+
+  for (const scenario of scenarios) {
+    const env = environment();
+    const player = { id: 1, name: "Focused Player", rating: 80, ratingExact: 80, potential: 90 };
+    env.state.teams[0].playerIds = [player.id];
+    env.state.players = [player];
+    env.state.playstyles = { 1: { main: "technical", extra: [] } };
+    staff.hire(env.hub, env.engine, env.state, { role: "playstyle_coach", tier: scenario.tier });
+    staff.addonData(env.hub, env.state).playstyleFocus = "technical";
+    const fixture = {
+      id: 90,
+      homeId: 1,
+      awayId: 2,
+      homeWins: scenario.outcome === "win" ? 2 : 1,
+      awayWins: scenario.outcome === "win" ? 1 : 2,
+      played: false,
+      games: [{ homeLines: [{ id: player.id }], awayLines: [] }]
+    };
+    env.state.fixtures = [fixture];
+    installStaffAction(env, {
+      playerById: (state, id) => state.players.find((candidate) => candidate.id === id),
+      reachableCeiling: (candidate) => candidate.potential,
+      simulateFixture: (state, match) => {
+        match.played = true;
+        return match;
+      }
+    });
+
+    env.hub.engine.simulateFixture(env.state, fixture, () => scenario.roll);
+    const report = env.state.inbox[0].data.staffReworkPlaystyleReport;
+    assert.equal(report.players[0].chance, scenario.chance, scenario.tier + " " + scenario.outcome);
+    assert.equal(report.players[0].ratingGain, scenario.gain, scenario.tier + " gain");
+    assert.equal(report.players[0].developed, scenario.developed, scenario.tier + " roll " + scenario.roll);
+    assert.equal(player.ratingExact, scenario.developed ? 80 + scenario.gain : 80);
+  }
+});
+
 test("default hire names are randomly selected without reusing current staff names", () => {
   const env = environment();
   const originalRandom = Math.random;
