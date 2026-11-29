@@ -79,12 +79,12 @@ const ROLES = {
   youth_coach: {
     name: "Youth Development Coach",
     max: 1,
-    summary: "Raises the effective potential ceiling of young players and softens age-related decline.",
+    summary: "Boosts young-player potential and gives Academy prospects weekly chances to improve their rating.",
     names: ["Nia Okoye", "Tomas Vale", "Freya Sol", "Noah Idris", "Amara Keane", "Jae Moreno", "Kiana Brooks", "Tariq Bell", "Sana Wolfe", "Emil Park"],
     tiers: {
-      bad: { wage: 5500, realWage: 180, fee: 280000, realFee: 12000, potential: 1, decay: 0.15, desc: "+1 effective potential for young players; 15% less age-related decline." },
-      mid: { wage: 11500, realWage: 370, fee: 1300000, realFee: 60000, potential: 2, decay: 0.30, desc: "+2 effective potential for young players; 30% less age-related decline." },
-      best: { wage: 21500, realWage: 700, fee: 5500000, realFee: 250000, potential: 3, decay: 0.50, desc: "+3 effective potential for young players; 50% less age-related decline." }
+      bad: { wage: 5500, realWage: 180, fee: 280000, realFee: 12000, potential: 1, decay: 0.15, desc: "+1 effective potential for young players; 15% less age-related decline; Academy prospects have a 35% weekly chance to gain 0.5 rating." },
+      mid: { wage: 11500, realWage: 370, fee: 1300000, realFee: 60000, potential: 2, decay: 0.30, desc: "+2 effective potential for young players; 30% less age-related decline; Academy prospects have a 50% weekly chance to gain 0.5 rating." },
+      best: { wage: 21500, realWage: 700, fee: 5500000, realFee: 250000, potential: 3, decay: 0.50, desc: "+3 effective potential for young players; 50% less age-related decline; Academy prospects have a 75% weekly chance to gain 0.5 rating." }
     }
   }
 };

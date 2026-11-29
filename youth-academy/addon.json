@@ -104,7 +104,16 @@
       "A club or player career is unavailable.": "Aucune carrière de manager disponible.",
       "Youth player signed: {name}.": "Jeune joueur signé : {name}.",
       "Could not complete the Youth Academy action.": "Impossible d'effectuer cette action de l'académie.",
-      "Error: {message}": "Erreur : {message}"
+      "Error: {message}": "Erreur : {message}",
+      "Academy roster - no contract": "Effectif de l'académie - sans contrat",
+      "Sign 1-year contract": "Signer un contrat d'un an",
+      "This academy player is no longer available.": "Ce joueur de l'académie n'est plus disponible.",
+      "If hired, the Youth Development Coach gives Academy prospects a weekly chance to improve.": "S'il est engagé, l'entraîneur des jeunes offre chaque semaine une chance de progresser aux jeunes de l'académie.",
+      "Monthly Academy roster development for {month}.": "Progression mensuelle de l'effectif de l'académie pour {month}.",
+      "Starting rating": "Note initiale",
+      "Current rating": "Note actuelle",
+      "Rating gained this month": "Progression ce mois-ci",
+      "Development is limited to prospects still in the Academy roster.": "La progression concerne uniquement les jeunes encore dans l'effectif de l'académie."
     }
   }
 }

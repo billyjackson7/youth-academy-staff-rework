@@ -88,6 +88,17 @@ test("Scout role descriptions explain that youth-prospect estimates improve at h
   assert.match(scoutRole.tiers[2].desc, /most accurate youth-prospect potential estimates/);
 });
 
+test("Youth Development Coach descriptions explain weekly Academy rating chances", () => {
+  const env = environment();
+  const coachRole = staff.reportFor(env.hub, env.state, env.engine).roles
+    .find((role) => role.key === "youth_coach");
+
+  assert.match(coachRole.summary, /weekly chances to improve their rating/);
+  assert.match(coachRole.tiers[0].desc, /35% weekly chance to gain 0.5 rating/);
+  assert.match(coachRole.tiers[1].desc, /50% weekly chance to gain 0.5 rating/);
+  assert.match(coachRole.tiers[2].desc, /75% weekly chance to gain 0.5 rating/);
+});
+
 test("default hire names are randomly selected without reusing current staff names", () => {
   const env = environment();
   const originalRandom = Math.random;

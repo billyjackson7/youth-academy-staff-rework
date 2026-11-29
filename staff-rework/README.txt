@@ -27,6 +27,15 @@ the Tier III Assistant Coach instead of running twice.
 Finance bill rows identify each hired staff member by their Staff Rework role
 and tier.
 
+The Youth Development Coach raises young players' effective potential and
+reduces age-related rating decline. When the Youth Academy add-on is enabled,
+the Coach also develops prospects on the Academy roster with a weekly chance
+to improve their base rating: Tier I has a 35% chance to add 0.5, Tier II a 50%
+chance to add 0.5, and Tier III a 75% chance to add 0.5. These weekly gains apply
+only while prospects remain in the Academy roster; they stop after a prospect
+signs a first-team contract. Academy ratings are displayed as whole numbers,
+and a monthly Youth Academy inbox report summarizes each prospect's gains.
+
 Names may be entered when hiring. This independent implementation does not
 bundle Career+'s coach database or its original source files.
 

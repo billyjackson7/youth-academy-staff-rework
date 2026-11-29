@@ -62,6 +62,15 @@
     return prospect.potential == null ? "?" : String(prospect.potential);
   }
 
+  function ratingRange(prospect) {
+    var low = Number(prospect.ratingMin);
+    var high = Number(prospect.ratingMax);
+    if (Number.isFinite(low) && Number.isFinite(high)) {
+      return low === high ? String(low) : low + "-" + high;
+    }
+    return prospect.rating == null ? "?" : String(prospect.rating);
+  }
+
   function businessRow(label, value) {
     return '<div class="fac-row"><div class="fac-row-top"><span class="fac-row-k">' +
       esc(label) + '</span><span class="fac-row-v"><b>' + esc(value) + "</b></span></div></div>";
@@ -175,12 +184,10 @@
 
   function prospectHtml(report, prospect, data) {
     var status = prospect.status || "available";
-    var canSign = status === "available" && data.placesUsed < data.capacity && data.rosterSpace > 0;
+    var canSign = status === "available" && data.placesUsed < data.capacity;
     var controls = "";
     if (status === "available") {
-      controls = '<div class="ya-prospect-actions"><label>' + esc(tl("Wage / week")) +
-        '<input type="number" min="100" step="50" value="100" data-ya-wage="' + prospect.id + '"></label>' +
-        '<button type="button" class="btn primary sm" data-ya-action="sign" data-report="' + report.id +
+      controls = '<div class="ya-prospect-actions"><button type="button" class="btn primary sm" data-ya-action="sign" data-report="' + report.id +
         '" data-prospect="' + prospect.id + '"' + (canSign ? "" : " disabled") + ">" +
         esc(tl("Sign to academy")) + '</button><button type="button" class="btn sm" data-ya-action="pass" data-report="' +
         report.id + '" data-prospect="' + prospect.id + '">' + esc(tl("Pass")) + "</button></div>";
@@ -188,7 +195,7 @@
       controls = '<span class="ya-status">' + esc(tl(status === "signed" ? "Signed" : "Passed")) + "</span>";
     }
     return '<div class="ya-prospect"><div class="ya-prospect-main"><b>' + esc(prospect.name) +
-      '</b><span>' + esc(tl("Age")) + " 15 · " + esc(tl("Rating")) + " " + prospect.rating + " · " +
+      '</b><span>' + esc(tl("Age")) + " 15 · " + esc(tl("Rating")) + " " + esc(ratingRange(prospect)) + " · " +
       esc(tl("Potential")) + " " + esc(potentialRange(prospect)) + '</span><small>' + esc(prospect.nation || "") +
       (prospect.nation ? " · " : "") + esc(styleProfileLabel(prospect.styleProfile, prospect.style)) + "</small></div>" + controls + "</div>";
   }
@@ -269,13 +276,23 @@
   }
 
   function rosterHtml(data) {
-    if (!data.players.length) return '<div class="ya-empty">' + esc(tl("No youth players signed yet.")) + "</div>";
-    return data.players.map(function (player) {
-      return '<div class="ya-roster-row"><b>' + esc(player.name) + '</b><span>' +
-        esc(tl("Age")) + " " + esc(player.age) + " · " + esc(tl("Rating")) + " " + esc(player.rating) +
-        " · " +         esc(tl("Potential")) + " " + esc(styleProfileLabel(player.styleProfile)) +
-        '</span><small>' + esc(money(player.wage)) + " / wk · " + esc(tl("Contract: 1 year")) + "</small></div>";
+    var academyRows = (data.academyProspects || []).map(function (prospect) {
+      var potential = Number.isFinite(Number(prospect.potentialMin)) && Number.isFinite(Number(prospect.potentialMax))
+        ? (prospect.potentialMin === prospect.potentialMax
+          ? String(prospect.potentialMin)
+          : prospect.potentialMin + "-" + prospect.potentialMax)
+        : "?";
+      var canContract = data.rosterSpace > 0;
+      return '<div class="ya-roster-row"><div><b>' + esc(prospect.name) + '</b><span>' +
+        esc(tl("Age")) + " " + esc(prospect.age) + " · " + esc(tl("Rating")) + " " + esc(prospect.rating) +
+        " · " + esc(tl("Potential")) + " " + esc(potential) + '</span><small>' +
+        esc(tl("Academy roster - no contract")) + '</small></div><div class="ya-prospect-actions">' +
+        '<button type="button" class="btn primary sm" data-ya-action="contract" data-academy-prospect="' +
+        esc(prospect.id) + '"' + (canContract ? "" : " disabled") + ">" +
+        esc(tl("Sign 1-year contract")) + '</button><button type="button" class="btn sm" data-ya-action="remove" data-academy-prospect="' +
+        esc(prospect.id) + '">' + esc(tl("Remove")) + "</button></div></div>";
     }).join("");
+    return academyRows || '<div class="ya-empty">' + esc(tl("No youth players signed yet.")) + "</div>";
   }
 
   function transfersOption(data) {
@@ -322,7 +339,7 @@
           : "";
     var reviewableReports = data.reports.map(function (report) {
       var prospects = (report.prospects || []).filter(function (prospect) {
-        return prospect.status !== "passed";
+        return prospect.status === "available";
       });
       return Object.assign({}, report, { prospects: prospects });
     }).filter(function (report) { return report.prospects.length > 0; });
@@ -361,7 +378,9 @@
       '<div class="ya-columns"><div><h3>' + esc(tl("Assigned scouts")) + '</h3><div class="ya-assignments">' +
       assignmentHtml(data) + '</div><h3>' + esc(tl("Academy roster ({n}/{max})", {
         n: data.placesUsed, max: data.capacity
-      })) + '</h3><div class="ya-roster">' +
+      })) + '</h3><p class="ya-roster-note">' +
+      esc(tl("If hired, the Youth Development Coach gives Academy prospects a weekly chance to improve.")) +
+      '</p><div class="ya-roster">' +
       rosterHtml(data) + '</div></div><div><header class="ya-reports-header"><h3>' + esc(tl("Monthly reports")) +
       '</h3><label>' + esc(tl("Filter reports by scout")) + '<select data-ya-report-filter>' +
       reportFilterOptions(data) + '</select></label></header><div class="ya-reports">' + reports + "</div></div></div>";
@@ -423,19 +442,42 @@
   try {
     var previousMailBody = mailBodyHtml;
     mailBodyHtml = function (message) {
+      var developmentReportId = message && message.data && message.data.rlcYouthDevelopmentReport;
+      if (developmentReportId != null) {
+        var developmentData = academy();
+        var developmentReport = developmentData && (developmentData.developmentReports || []).find(function (item) {
+          return Number(item.id) === Number(developmentReportId);
+        });
+        if (developmentReport) {
+          var developmentRows = (developmentReport.prospects || []).map(function (prospect) {
+            return "<tr><td>" + esc(prospect.name) + "</td><td>" +
+              esc(String(Math.round(Number(prospect.startingRating) || 0))) + "</td><td>" +
+              esc(String(Math.round(Number(prospect.currentRating) || 0))) + "</td><td>+" +
+              esc(Number(prospect.ratingGain).toFixed(1)) + "</td></tr>";
+          }).join("");
+          return '<div class="ya-mail"><p>' + esc(tl("Monthly Academy roster development for {month}.", {
+            month: developmentReport.month
+          })) + '</p><table><thead><tr><th>' + esc(tl("Prospect")) + '</th><th>' +
+            esc(tl("Starting rating")) + '</th><th>' + esc(tl("Current rating")) + '</th><th>' +
+            esc(tl("Rating gained this month")) + "</th></tr></thead><tbody>" + developmentRows +
+            '</tbody></table><p>' + esc(tl("Development is limited to prospects still in the Academy roster.")) +
+            "</p></div>";
+        }
+      }
       var reportId = message && message.data && message.data.rlcYouthReport;
       if (reportId == null) return previousMailBody.apply(this, arguments);
       var data = academy();
       var report = data && data.reports.find(function (item) { return item.id === reportId; });
       if (!report) return previousMailBody.apply(this, arguments);
       var region = (data.regions.find(function (item) { return item.id === report.region; }) || {}).name || report.region;
+      var location = report.country ? report.country + " · " + region : region;
       var rows = report.prospects.map(function (prospect) {
-        return "<tr><td>" + esc(prospect.name) + "</td><td>15</td><td>" + prospect.rating +
+        return "<tr><td>" + esc(prospect.name) + "</td><td>15</td><td>" + esc(ratingRange(prospect)) +
           "</td><td>" + esc(potentialRange(prospect)) + "</td><td>" +
           esc(styleProfileLabel(prospect.styleProfile, prospect.style)) + "</td></tr>";
       }).join("");
       return '<div class="ya-mail"><p>' + esc(tl("Scout found {n} prospects in {region} for {month}.", {
-        n: report.prospects.length, region: region, month: report.month
+        n: report.prospects.length, region: location, month: report.month
       })) + '</p><table><thead><tr><th>' + esc(tl("Prospect")) + '</th><th>' + esc(tl("Age")) +
         '</th><th>' + esc(tl("Rating")) + '</th><th>' + esc(tl("Potential")) +
         '</th><th>' + esc(tl("Playstyle")) + "</th></tr></thead><tbody>" + rows +
@@ -504,11 +546,13 @@
       var prospect = button.getAttribute("data-prospect");
       var report = button.getAttribute("data-report");
       if (action === "sign") {
-        var wage = document.querySelector('[data-ya-wage="' + prospect + '"]');
-        runAction({ op: action, reportId: Number(report), prospectId: Number(prospect), wage: wage && wage.value });
+        runAction({ op: action, reportId: Number(report), prospectId: Number(prospect) });
       } else {
         runAction({ op: action, reportId: Number(report), prospectId: Number(prospect) });
       }
+    } else if (action === "contract" || action === "remove") {
+      var academyProspect = button.getAttribute("data-academy-prospect");
+      runAction({ op: action, academyProspectId: Number(academyProspect) });
     }
   }, true);
 
@@ -547,5 +591,6 @@
     ".ya-assign-form{grid-template-columns:minmax(0,1.5fr) minmax(120px,1fr) minmax(150px,1fr) auto}.ya-scout-message{grid-column:1/-1;color:var(--text-dim);font-size:var(--f-tiny)}@media(max-width:850px){.ya-assign-form{grid-template-columns:minmax(0,1fr) minmax(150px,1fr)}.ya-assign-form button{grid-column:1/-1}.ya-scout-message{grid-column:1/-1}}@media(max-width:560px){.ya-assign-form{grid-template-columns:1fr}.ya-assign-form button,.ya-scout-message{grid-column:auto}}";
   style.textContent +=
     ".ya-biz-pic{background:linear-gradient(135deg,#35c2ca 0%,#1d6fa5 52%,#1d1d1d 53%,#1d1d1d 100%)}";
+  style.textContent += ".ya-roster-note{margin:-4px 0 8px;color:var(--text-dim);font-size:var(--f-tiny)}";
   document.head.appendChild(style);
 })();

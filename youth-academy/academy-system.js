@@ -10,9 +10,15 @@ const REPORTS_PER_SCOUT = 28;
 const RENT_RATE = 0.015;
 const MAX_RENT_MONTHS = 60;
 const STAFF_TIERS = ["bad", "mid", "best"];
-const SCOUT_RANGE_WIDTHS = { bad: 20, mid: 15, best: 10 };
+const SCOUT_RANGE_WIDTHS = { bad: 30, mid: 20, best: 15 };
+const SCOUT_RATING_RANGE_WIDTHS = { bad: 15, mid: 10, best: 5 };
 const SCOUT_PROSPECT_COUNTS = { bad: [1, 2], mid: [2, 3], best: [4, 5] };
 const YOUTH_COACH_BONUSES = { bad: 1, mid: 2, best: 3 };
+const YOUTH_COACH_WEEKLY_GROWTH = {
+  bad: { chance: 0.35, amount: 0.5 },
+  mid: { chance: 0.50, amount: 0.5 },
+  best: { chance: 0.75, amount: 0.5 }
+};
 const ENGINEER_DISCOUNTS = { bad: 0.05, mid: 0.10, best: 0.20 };
 const countryRegions = require("./country-regions");
 const STYLE_IDS = ["bruiser", "relentless", "tiki_taka", "anticipate", "technical", "trickster"];
@@ -72,6 +78,11 @@ function academyData(hub, state) {
       rentArrears: 0,
       assignments: [],
       reports: [],
+      academyProspects: [],
+      developmentMonth: null,
+      developmentLastDate: null,
+      developmentProgress: [],
+      developmentReports: [],
       youthIds: [],
       nextScoutId: 1,
       nextReportId: 1,
@@ -84,6 +95,9 @@ function academyData(hub, state) {
   }
   if (!Array.isArray(academy.assignments)) academy.assignments = [];
   if (!Array.isArray(academy.reports)) academy.reports = [];
+  if (!Array.isArray(academy.academyProspects)) academy.academyProspects = [];
+  if (!Array.isArray(academy.developmentProgress)) academy.developmentProgress = [];
+  if (!Array.isArray(academy.developmentReports)) academy.developmentReports = [];
   if (!Array.isArray(academy.youthIds)) academy.youthIds = [];
   if (!Number.isInteger(academy.tier) || academy.tier < 0 || academy.tier > 3) academy.tier = 0;
   if (!Number.isInteger(academy.nextScoutId) || academy.nextScoutId < 1) academy.nextScoutId = 1;
@@ -158,6 +172,20 @@ function nextMonth(month) {
   const date = new Date(month + "-01T00:00:00Z");
   date.setUTCMonth(date.getUTCMonth() + 1);
   return date.toISOString().slice(0, 7);
+}
+
+function addDays(date, days) {
+  const parsed = new Date(String(date) + "T00:00:00Z");
+  if (!Number.isFinite(parsed.getTime())) return null;
+  parsed.setUTCDate(parsed.getUTCDate() + days);
+  return parsed.toISOString().slice(0, 10);
+}
+
+function daysBetween(from, to) {
+  const start = new Date(String(from) + "T00:00:00Z");
+  const end = new Date(String(to) + "T00:00:00Z");
+  if (!Number.isFinite(start.getTime()) || !Number.isFinite(end.getTime())) return 0;
+  return Math.floor((end.getTime() - start.getTime()) / 86400000);
 }
 
 function staffReworkEnabled(hub, state) {
@@ -341,14 +369,15 @@ function reportMail(state, report) {
   const id = Number.isInteger(state.nextId) && state.nextId > 0 ? state.nextId : 1;
   state.nextId = id + 1;
   const region = regionName(state, report.region);
+  const location = report.country ? report.country + " · " + region : region;
   state.inbox.push({
     id,
     date: state.currentDate,
     unread: true,
     resolved: false,
     type: "board",
-    title: "Youth scouting report: " + region,
-    body: "Your scout found " + report.prospects.length + " prospects in " + region + " for " +
+    title: "Youth scouting report: " + location,
+    body: "Your scout found " + report.prospects.length + " prospects in " + location + " for " +
       report.month + ". Visit Transfers > Youth Academy to review and sign prospects.",
     data: { rlcYouthReport: report.id }
   });
@@ -365,6 +394,9 @@ function generateReport(hub, academy, state, assignment, month) {
   const scoutRangeWidth = SCOUT_RANGE_WIDTHS[scoutTier];
   const lowerSpread = Math.floor(scoutRangeWidth / 2);
   const upperSpread = Math.ceil(scoutRangeWidth / 2);
+  const ratingRangeWidth = SCOUT_RATING_RANGE_WIDTHS[scoutTier];
+  const ratingLowerSpread = Math.floor(ratingRangeWidth / 2);
+  const ratingUpperSpread = Math.ceil(ratingRangeWidth / 2);
   const youthCoachTier = bestStaffTier(hub, state, "youth_coach");
   const coachBonus = youthCoachTier ? YOUTH_COACH_BONUSES[youthCoachTier] : 0;
   const usedNames = new Set((state.players || []).map((player) => player && player.name)
@@ -390,6 +422,9 @@ function generateReport(hub, academy, state, assignment, month) {
       name: makeHandle(random, usedNames),
       age: 15,
       rating,
+      ratingMin: Math.max(40, rating - ratingLowerSpread),
+      ratingMax: Math.min(69, rating + ratingUpperSpread),
+      ratingRangeWidth,
       potential,
       potentialMin,
       potentialMax,
@@ -452,6 +487,125 @@ function tickReports(hub, state) {
     }
   }
   academy.reports = retained.reverse();
+}
+
+function developmentEntry(academy, prospect) {
+  let entry = academy.developmentProgress.find((item) =>
+    item && Number(item.prospectId) === Number(prospect.id));
+  if (!entry) {
+    const rating = Number.isFinite(Number(prospect.ratingExact))
+      ? Number(prospect.ratingExact)
+      : Number(prospect.rating) || 0;
+    entry = {
+      prospectId: prospect.id,
+      name: prospect.name,
+      startingRating: rating,
+      currentRating: rating,
+      ratingGain: 0
+    };
+    academy.developmentProgress.push(entry);
+  }
+  return entry;
+}
+
+function recordDevelopmentMail(state, academy, report) {
+  if (!Array.isArray(state.inbox)) state.inbox = [];
+  const id = Number.isInteger(state.nextId) && state.nextId > 0 ? state.nextId : 1;
+  state.nextId = id + 1;
+  state.inbox.push({
+    id,
+    date: state.currentDate,
+    unread: true,
+    resolved: false,
+    type: "board",
+    title: "Youth Academy development report: " + report.month,
+    body: "Monthly Academy roster development for " + report.month +
+      ". Visit Transfers > Youth Academy to review rating gains.",
+    data: { rlcYouthDevelopmentReport: report.id }
+  });
+  report.mailId = id;
+}
+
+function closeDevelopmentMonth(hub, state, academy) {
+  const month = academy.developmentMonth;
+  if (!month) return;
+  if (academy.developmentProgress.length) {
+    const report = {
+      id: Number.isInteger(academy.nextDevelopmentReportId) ? academy.nextDevelopmentReportId : 1,
+      month,
+      date: state.currentDate,
+      coachTier: bestStaffTier(hub, state, "youth_coach"),
+      prospects: academy.developmentProgress.map((entry) => Object.assign({}, entry))
+    };
+    academy.nextDevelopmentReportId = report.id + 1;
+    academy.developmentReports.push(report);
+    recordDevelopmentMail(state, academy, report);
+    if (academy.developmentReports.length > 24) {
+      academy.developmentReports.splice(0, academy.developmentReports.length - 24);
+    }
+  }
+  academy.developmentProgress = [];
+  academy.developmentMonth = nextMonth(month);
+}
+
+function tickYouthDevelopment(hub, state) {
+  const academy = academyData(hub, state);
+  const currentDate = String(state.currentDate || "").slice(0, 10);
+  const currentMonth = monthOf(currentDate);
+  if (academy.tier === 0 || !currentMonth || !/^\d{4}-\d{2}-\d{2}$/.test(currentDate)) return;
+  if (!academy.developmentMonth) academy.developmentMonth = currentMonth;
+  if (!academy.developmentLastDate) {
+    academy.developmentLastDate = currentDate;
+    return;
+  }
+  if (daysBetween(academy.developmentLastDate, currentDate) < 0) {
+    academy.developmentLastDate = currentDate;
+    return;
+  }
+
+  const coachTier = bestStaffTier(hub, state, "youth_coach");
+  const growth = coachTier ? YOUTH_COACH_WEEKLY_GROWTH[coachTier] : null;
+  if (growth) {
+    let weekDate = addDays(academy.developmentLastDate, 7);
+    let weeksProcessed = 0;
+    while (weekDate && weekDate <= currentDate && weeksProcessed++ < 520) {
+      const weekMonth = monthOf(weekDate);
+      while (academy.developmentMonth && academy.developmentMonth < weekMonth) {
+        closeDevelopmentMonth(hub, state, academy);
+      }
+      for (const prospect of academy.academyProspects) {
+        if (!prospect || prospect.status !== "academy") continue;
+        const entry = developmentEntry(academy, prospect);
+        const random = randomFor(
+          "youth-academy-development:" + academy.randomSeed + ":" + prospect.id + ":" + weekDate
+        );
+        if (random() >= growth.chance) continue;
+        const rating = Number.isFinite(Number(prospect.ratingExact))
+          ? Number(prospect.ratingExact)
+          : Number(prospect.rating) || 0;
+        const increase = Math.min(growth.amount, Math.max(0, 99 - rating));
+        prospect.ratingExact = rating + increase;
+        prospect.rating = Math.round(prospect.ratingExact);
+        entry.currentRating = prospect.ratingExact;
+        entry.ratingGain += increase;
+      }
+      academy.developmentLastDate = weekDate;
+      weekDate = addDays(weekDate, 7);
+    }
+  }
+  if (!growth) academy.developmentLastDate = currentDate;
+  while (academy.developmentMonth && academy.developmentMonth < currentMonth) {
+    closeDevelopmentMonth(hub, state, academy);
+  }
+}
+
+function ageAcademyProspects(hub, state) {
+  const academy = academyData(hub, state);
+  for (const prospect of academy.academyProspects) {
+    if (!prospect || prospect.status !== "academy") continue;
+    const age = Number(prospect.age);
+    if (Number.isFinite(age)) prospect.age = age + 1;
+  }
 }
 
 function monthlyRent(hub, state, academy) {
@@ -592,37 +746,68 @@ function signProspect(hub, engine, state, payload) {
   if (!isManager(engine, state)) return { ok: false, error: "Youth Academy is only available in Manager Career." };
   const academy = academyData(hub, state);
   if (academy.tier === 0) return { ok: false, error: "The Youth Academy must be built first." };
-  const team = currentTeam(engine, state);
-  if (!team) return { ok: false, error: "No club found." };
   const capacity = CAPACITY_BY_TIER[academy.tier];
-  if (academy.youthIds.length >= capacity) return { ok: false, error: "Academy capacity reached. Upgrade the facility to sign more players." };
-  if (!Array.isArray(team.playerIds)) team.playerIds = [];
-  if (team.playerIds.length >= ROSTER_MAX) return { ok: false, error: "The club's normal roster is full." };
+  const placesUsed = academy.academyProspects.length;
+  if (placesUsed >= capacity) return { ok: false, error: "Academy capacity reached. Upgrade the facility to sign more players." };
 
   const report = academy.reports.find((item) => item && item.id === Number(payload.reportId));
   const prospect = report && report.prospects.find((item) => item && item.id === Number(payload.prospectId));
   if (!prospect || prospect.status !== "available") return { ok: false, error: "This prospect is no longer available." };
-  const requestedWage = Number(payload.wage);
-  if (!Number.isFinite(requestedWage) || requestedWage < 100) {
-    return { ok: false, error: "Wage must be at least 100 per week." };
-  }
-  const wage = Math.round(requestedWage);
-  const id = nextPlayerId(state);
-  const real = state.real === true;
-  const styleProfile = styleProfileForProspect(prospect);
-  if (!styleProfile) return { ok: false, error: "The prospect's playstyle could not be matched to a valid profile." };
-  const player = {
-    id,
+  const academyProspect = {
+    id: prospect.id,
+    reportId: report.id,
     name: prospect.name,
-    teamId: state.userTeamId,
     age: 15,
     rating: prospect.rating,
     ratingExact: prospect.rating,
     potential: prospect.potential,
+    potentialMin: prospect.potentialMin,
+    potentialMax: prospect.potentialMax,
+    nation: prospect.nation,
+    style: prospect.style,
+    styleProfile: prospect.styleProfile ? copyStyleProfile(prospect.styleProfile) : null,
+    coachBonus: Number(prospect.coachBonus) || 0,
+    signedDate: state.currentDate,
+    status: "academy"
+  };
+  academy.academyProspects.push(academyProspect);
+  if (!academy.developmentMonth) academy.developmentMonth = monthOf(state.currentDate);
+  if (academy.developmentMonth === monthOf(state.currentDate)) {
+    developmentEntry(academy, academyProspect);
+  }
+  prospect.status = "academy";
+  return { ok: true, academyProspect };
+}
+
+function signYouthContract(hub, engine, state, payload) {
+  if (!isManager(engine, state)) return { ok: false, error: "Youth Academy is only available in Manager Career." };
+  const academy = academyData(hub, state);
+  const team = currentTeam(engine, state);
+  if (!team) return { ok: false, error: "No club found." };
+  if (!Array.isArray(team.playerIds)) team.playerIds = [];
+  if (team.playerIds.length >= ROSTER_MAX) return { ok: false, error: "The club's normal roster is full." };
+  const academyProspect = academy.academyProspects.find((item) =>
+    item && item.id === Number(payload.academyProspectId));
+  if (!academyProspect) return { ok: false, error: "This academy player is no longer available." };
+
+  const wage = 100;
+  const id = nextPlayerId(state);
+  const real = state.real === true;
+  const styleProfile = academyProspect.styleProfile ||
+    chooseStyleProfile(randomFor("youth-academy-player:" + id), academyProspect.style);
+  if (!styleProfile) return { ok: false, error: "The prospect's playstyle could not be matched to a valid profile." };
+  const player = {
+    id,
+    name: academyProspect.name,
+    teamId: state.userTeamId,
+    age: 15,
+    rating: Math.round(Number(academyProspect.ratingExact) || academyProspect.rating),
+    ratingExact: Math.round(Number(academyProspect.ratingExact) || academyProspect.rating),
+    potential: academyProspect.potential,
     form: 0,
     isUser: false,
-    nation: prospect.nation,
-    home: report.region,
+    nation: academyProspect.nation,
+    home: academyProspect.nation ? academyProspect.nation : null,
     retired: false,
     absence: null,
     morale: 70,
@@ -644,15 +829,21 @@ function signProspect(hub, engine, state, payload) {
     youthAcademy: true,
     youthAcademyStyleProfile: styleProfile
   };
-  if (Number(prospect.coachBonus) > 0) {
-    player.youthAcademyCoachBonusApplied = Number(prospect.coachBonus);
+  if (Number(academyProspect.coachBonus) > 0) {
+    player.youthAcademyCoachBonusApplied = Number(academyProspect.coachBonus);
   }
   if (!Array.isArray(state.players)) state.players = [];
   state.players.push(player);
   team.playerIds.push(id);
   academy.youthIds.push(id);
-  prospect.status = "signed";
-  prospect.playerId = id;
+  academy.academyProspects = academy.academyProspects.filter((item) =>
+    item && item.id !== academyProspect.id);
+  const report = academy.reports.find((item) => item && item.id === academyProspect.reportId);
+  const reportProspect = report && report.prospects.find((item) => item && item.id === academyProspect.id);
+  if (reportProspect) {
+    reportProspect.status = "signed";
+    reportProspect.playerId = id;
+  }
   if (!state.playstyles || typeof state.playstyles !== "object") state.playstyles = {};
   state.playstyles[id] = {
     main: styleProfile.main,
@@ -660,6 +851,20 @@ function signProspect(hub, engine, state, payload) {
     extra: styleProfile.extra.slice()
   };
   return { ok: true, player: { id, name: player.name, wage, contractSeasons: 1 } };
+}
+
+function removeAcademyProspect(hub, engine, state, payload) {
+  if (!isManager(engine, state)) return { ok: false, error: "Youth Academy is only available in Manager Career." };
+  const academy = academyData(hub, state);
+  const academyProspect = academy.academyProspects.find((item) =>
+    item && item.id === Number(payload.academyProspectId));
+  if (!academyProspect) return { ok: false, error: "This academy player is no longer available." };
+  academy.academyProspects = academy.academyProspects.filter((item) =>
+    item && item.id !== academyProspect.id);
+  const report = academy.reports.find((item) => item && item.id === academyProspect.reportId);
+  const reportProspect = report && report.prospects.find((item) => item && item.id === academyProspect.id);
+  if (reportProspect) reportProspect.status = "removed";
+  return { ok: true, academyProspect };
 }
 
 function passProspect(hub, engine, state, payload) {
@@ -678,10 +883,14 @@ function view(hub, engine, state) {
   const staffScouts = staffScoutsFor(hub, state);
   const capacity = CAPACITY_BY_TIER[academy.tier];
   const players = academy.youthIds.map((id) => findPlayer(state, engine, id)).filter(Boolean);
+  const placesUsed = academy.academyProspects.length;
   const reports = academy.reports.slice().reverse().map((report) => Object.assign({}, report, {
     prospects: (report.prospects || []).map((prospect) => {
       const visibleProspect = Object.assign({}, prospect);
-      if (visibleProspect.status !== "signed") delete visibleProspect.potential;
+      if (visibleProspect.status !== "signed") {
+        delete visibleProspect.potential;
+        delete visibleProspect.rating;
+      }
       return visibleProspect;
     })
   }));
@@ -690,7 +899,7 @@ function view(hub, engine, state) {
   return {
     tier: academy.tier,
     capacity,
-    placesUsed: players.length,
+    placesUsed,
     paid: academy.paid,
     monthlyRent: Math.round(baseMonthlyRent * (1 - discount)),
     engineerDiscount: discount,
@@ -727,6 +936,7 @@ function view(hub, engine, state) {
       });
     }),
     reports,
+    developmentReports: academy.developmentReports.slice().reverse(),
     players: players.map((player) => ({
       id: player.id,
       name: player.name,
@@ -737,6 +947,18 @@ function view(hub, engine, state) {
       nation: player.nation,
       wage: player.wage,
       contractSeasons: player.contractSeasons
+    })),
+    academyProspects: academy.academyProspects.map((prospect) => ({
+      id: prospect.id,
+      reportId: prospect.reportId,
+      name: prospect.name,
+      age: prospect.age,
+      rating: Math.round(Number(prospect.ratingExact) || prospect.rating),
+      potentialMin: prospect.potentialMin,
+      potentialMax: prospect.potentialMax,
+      nation: prospect.nation,
+      styleProfile: styleProfileForProspect(prospect),
+      style: prospect.style
     }))
   };
 }
@@ -787,6 +1009,11 @@ function install(hub) {
         hub.log("Youth Academy monthly report failed: " + error.stack);
       }
       try {
+        tickYouthDevelopment(hub, state);
+      } catch (error) {
+        hub.log("Youth Academy development failed: " + error.stack);
+      }
+      try {
         processMonthlyRent(hub, state);
       } catch (error) {
         hub.log("Youth Academy rent processing failed: " + error.stack);
@@ -794,6 +1021,22 @@ function install(hub) {
     }
     return result;
   };
+  const originalStartNextSeason = engine.startNextSeason;
+  if (typeof originalStartNextSeason === "function") {
+    engine.startNextSeason = function () {
+      const state = arguments[0];
+      const previousSeason = state && state.season;
+      const result = originalStartNextSeason.apply(this, arguments);
+      if (isManager(engine, state) && state.season !== previousSeason) {
+        try {
+          ageAcademyProspects(hub, state);
+        } catch (error) {
+          hub.log("Youth Academy prospect aging failed: " + error.stack);
+        }
+      }
+      return result;
+    };
+  }
 
   hub.onSnapshot((snapshot, state) => {
     if (isManager(engine, state)) {
@@ -822,6 +1065,8 @@ function install(hub) {
         payload.assignmentId == null ? payload.region : payload.assignmentId) };
     }
     if (payload.op === "sign") return { rlc: signProspect(hub, engine, state, payload) };
+    if (payload.op === "contract") return { rlc: signYouthContract(hub, engine, state, payload) };
+    if (payload.op === "remove") return { rlc: removeAcademyProspect(hub, engine, state, payload) };
     if (payload.op === "pass") return { rlc: passProspect(hub, engine, state, payload) };
     return { rlc: { ok: false, error: "Unknown Youth Academy action." } };
   });
@@ -831,11 +1076,14 @@ module.exports = {
   install,
   academyData,
   tickReports,
+  tickYouthDevelopment,
   buyOrUpgrade,
   assignScout,
   processMonthlyRent,
   monthlyRent,
   signProspect,
+  signYouthContract,
+  removeAcademyProspect,
   passProspect,
   view,
   STYLE_IDS,

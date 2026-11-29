@@ -119,6 +119,16 @@ test("Club Business, Transfers, and scout mail display Youth Academy content", (
       nextReportMonth: "2026-11"
     }],
     players: [],
+    developmentReports: [{
+      id: 5,
+      month: "2026-10",
+      prospects: [{
+        name: "Academy Prospect",
+        startingRating: 50,
+        currentRating: 51,
+        ratingGain: 1
+      }]
+    }],
     reports: [{
       id: 1,
       month: "2026-10",
@@ -247,6 +257,11 @@ test("Club Business, Transfers, and scout mail display Youth Academy content", (
   assert.match(transferHtml, /Youth Coach potential boost: \+2/);
   assert.match(transferHtml, /Anticipate\+ · Technical · Fury/);
   assert.match(context.mailBodyHtml({ data: { rlcYouthReport: 1 } }), /Anticipate\+ · Technical · Fury/);
+  const developmentMail = context.mailBodyHtml({ data: { rlcYouthDevelopmentReport: 5 } });
+  assert.match(developmentMail, /Monthly Academy roster development for 2026-10/);
+  assert.match(developmentMail, /Academy Prospect/);
+  assert.match(developmentMail, /Rating gained this month/);
+  assert.match(transferHtml, /Youth Development Coach gives Academy prospects a weekly chance to improve/);
 
   context.countryInput.value = "France";
   context.countryInput.closest = (selector) => selector === "[data-ya-country]" ? context.countryInput : null;
