@@ -10,7 +10,7 @@
   "ui": ["ui.js"],
   "default": false,
   "requires": ["club-business", "staff-rework"],
-  "conflicts": [],
+  "conflicts": ["modifier-academy"],
   "order": 120,
   "license": "MIT",
   "lang": {
@@ -110,6 +110,8 @@
       "This academy player is no longer available.": "Ce joueur de l'académie n'est plus disponible.",
       "If hired, the Youth Development Coach gives Academy prospects a weekly chance to improve.": "S'il est engagé, l'entraîneur des jeunes offre chaque semaine une chance de progresser aux jeunes de l'académie.",
       "Monthly Academy roster development for {month}.": "Progression mensuelle de l'effectif de l'académie pour {month}.",
+      "Rating history": "Historique des notes",
+      "Month": "Mois",
       "Starting rating": "Note initiale",
       "Current rating": "Note actuelle",
       "Rating gained this month": "Progression ce mois-ci",

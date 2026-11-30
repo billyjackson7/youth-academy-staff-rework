@@ -2,11 +2,13 @@ Youth Academy
 =============
 Career: Manager Career only
 Requires: Club Business and Staff Rework
+Conflicts: Modifier Academy
 
 The Youth Academy is a facility card in the Club Business window:
-- Build Tier I for 200,000; it accommodates 2 signed youth players.
+- Build Tier I for 200,000 before Engineer discounts; it accommodates 2 signed youth players.
 - Upgrade to Tier II for 500,000 (capacity 3), then Tier III for 1,000,000 (capacity 4).
 - Prices use the same real/legacy economy scaling as other Club Business facilities.
+- The Engineer discounts Academy build and upgrade prices by 5%/10%/20%, as well as rent.
 
 Once built, the Youth Academy option in Transfers becomes available. Its searchable,
 scrollable country list contains all 204 game countries; choosing a country automatically
@@ -30,9 +32,10 @@ difference of 30, 20, or 15 points respectively (subject to the player's rating 
 the 99 potential cap).
 Reports remain monthly at every tier.
 The Youth Development Coach adds +1/+2/+3 to the prospect's potential, and the bonus is
-preserved when the player signs. The Engineer discounts Academy rent by 5%/10%/20%.
+preserved when the player signs. The Engineer discounts Academy prices and rent by
+5%/10%/20%.
 Academy rent is charged monthly at 1.5% of the facility's total purchase and upgrade
-cost, recorded in the ledger, and included in Staff Rework's monthly expense mail.
+cost, recorded in the ledger. Staff Rework does not generate monthly expense mail.
 
 Reports can be filtered by scout and are displayed in a responsive list; the full
 Transfers page scrolls to fit the window. Passing a prospect removes it from the
@@ -45,18 +48,20 @@ shows only currently enrolled youth players against the facility's capacity. Rep
 prospects are generated deterministically from the assignment and report month, so
 advancing or loading a save does not reroll a report.
 The Youth Development Coach gives enrolled Academy players a weekly chance to improve:
-Tier I has a 35% chance of +0.5 rating, Tier II a 50% chance of +0.5, and Tier III a
-75% chance of +0.5. Displayed ratings are whole numbers. Growth stops once a player
+Tier I has a 10% chance of +0.5 rating, Tier II a 20% chance of +0.5, and Tier III a
+30% chance of +0.5. Growth cannot exceed the player's potential. Displayed ratings are
+whole numbers. Growth stops once a player
 receives a normal-squad contract. A monthly inbox report summarizes each Academy
-player's rating gain, and the Academy roster notes that its prospects receive weekly
-development chances. Academy prospects also age by one year when a new season starts;
+player's rating gain. The roster also provides a history of recent monthly starting
+ratings, current ratings, and gains. Academy prospects also age by one year when a new
+season starts;
 players signed into the main squad continue to age through the game's normal season
 rollover.
 
 After a prospect has entered the Academy roster, sign it into the club roster for a fixed
 100/week, one-year contract. The player leaves the Academy roster and the Academy place
-is freed. The game's seven-player club roster limit applies to the final first-team
-contract.
+is freed, and the player's current Academy age is preserved on promotion. The game's
+seven-player club roster limit applies to the final first-team contract.
 Scouting assignments can be changed or removed from the Transfers panel.
 
 Install the youth-academy folder in Documents\RLC Hub Addon Manager\addons, restart the

@@ -119,10 +119,19 @@ test("Club Business, Transfers, and scout mail display Youth Academy content", (
       nextReportMonth: "2026-11"
     }],
     players: [],
+    academyProspects: [{
+      id: 1,
+      name: "Academy Prospect",
+      age: 16,
+      rating: 51,
+      potentialMin: 70,
+      potentialMax: 80
+    }],
     developmentReports: [{
       id: 5,
       month: "2026-10",
       prospects: [{
+        prospectId: 1,
         name: "Academy Prospect",
         startingRating: 50,
         currentRating: 51,
@@ -261,6 +270,9 @@ test("Club Business, Transfers, and scout mail display Youth Academy content", (
   assert.match(developmentMail, /Monthly Academy roster development for 2026-10/);
   assert.match(developmentMail, /Academy Prospect/);
   assert.match(developmentMail, /Rating gained this month/);
+  assert.match(transferHtml, /<summary>Rating history<\/summary>/);
+  assert.match(transferHtml, /2026-10/);
+  assert.match(transferHtml, /\+1\.0/);
   assert.match(transferHtml, /Youth Development Coach gives Academy prospects a weekly chance to improve/);
 
   context.countryInput.value = "France";

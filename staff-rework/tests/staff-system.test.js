@@ -88,15 +88,24 @@ test("Scout role descriptions explain that youth-prospect estimates improve at h
   assert.match(scoutRole.tiers[2].desc, /most accurate youth-prospect potential estimates/);
 });
 
+test("Engineer role descriptions include facility purchase pricing", () => {
+  const env = environment();
+  const engineerRole = staff.reportFor(env.hub, env.state, env.engine).roles
+    .find((role) => role.key === "engineer");
+
+  assert.match(engineerRole.summary, /facility purchases, upgrades, and monthly upkeep/);
+  assert.match(engineerRole.tiers[0].desc, /facility purchases, upgrades, and rent/);
+});
+
 test("Youth Development Coach descriptions explain weekly Academy rating chances", () => {
   const env = environment();
   const coachRole = staff.reportFor(env.hub, env.state, env.engine).roles
     .find((role) => role.key === "youth_coach");
 
   assert.match(coachRole.summary, /weekly chances to improve their rating/);
-  assert.match(coachRole.tiers[0].desc, /35% weekly chance to gain 0.5 rating/);
-  assert.match(coachRole.tiers[1].desc, /50% weekly chance to gain 0.5 rating/);
-  assert.match(coachRole.tiers[2].desc, /75% weekly chance to gain 0.5 rating/);
+  assert.match(coachRole.tiers[0].desc, /10% weekly chance to gain 0.5 rating/);
+  assert.match(coachRole.tiers[1].desc, /20% weekly chance to gain 0.5 rating/);
+  assert.match(coachRole.tiers[2].desc, /30% weekly chance to gain 0.5 rating/);
 });
 
 test("Playstyle Coach tiers disclose the confirmed win and loss development odds", () => {
@@ -184,10 +193,56 @@ test("Playstyle Coach develops only participating matching players once per comp
   const report = env.state.inbox[0].data.staffReworkPlaystyleReport;
   assert.deepEqual(report.players.map((player) => player.match), ["main", "secondary", "tertiary", "main"]);
   assert.deepEqual(report.players.map((player) => player.developed), [true, true, true, false]);
+  assert.deepEqual(report.players.map((player) => player.reason), [
+    "developed", "developed", "developed", "at-ceiling"
+  ]);
+  assert.match(env.state.inbox[0].body, /already at the rating ceiling/);
 
   env.hub.engine.simulateFixture(env.state, fixture, () => 0);
   assert.equal(env.state.inbox.length, 1);
   assert.equal(players[0].ratingExact, 70.05);
+});
+
+test("Playstyle Coach reports missed rolls and draws as distinct outcomes", () => {
+  const env = environment();
+  const player = { id: 1, name: "Focused Player", rating: 80, ratingExact: 80, potential: 90 };
+  env.state.teams[0].playerIds = [player.id];
+  env.state.players = [player];
+  env.state.playstyles = { 1: { main: "anticipate", extra: [] } };
+  env.state.inbox = [];
+  staff.hire(env.hub, env.engine, env.state, { role: "playstyle_coach", tier: "mid" });
+  staff.addonData(env.hub, env.state).playstyleFocus = "anticipate";
+  installStaffAction(env, {
+    playerById: (state, id) => state.players.find((item) => item.id === id),
+    reachableCeiling: (item) => item.potential,
+    simulateFixture: (_state, fixture) => {
+      fixture.played = true;
+      return fixture;
+    }
+  });
+
+  const fixture = (id, homeWins, awayWins) => ({
+    id,
+    homeId: 1,
+    awayId: 2,
+    homeWins,
+    awayWins,
+    played: false,
+    games: [{ homeLines: [{ id: player.id }], awayLines: [{ id: 90 }] }]
+  });
+  const loss = fixture(89, 0, 1);
+  env.hub.engine.simulateFixture(env.state, loss, () => 0.99);
+  const missedReport = env.state.inbox[0].data.staffReworkPlaystyleReport;
+  assert.equal(missedReport.players[0].reason, "chance-missed");
+  assert.match(env.state.inbox[0].body, /development roll did not trigger an increase \(20% chance\)/);
+
+  const draw = fixture(90, 1, 1);
+  env.hub.engine.simulateFixture(env.state, draw, () => {
+    throw new Error("A draw should not roll for development.");
+  });
+  const drawReport = env.state.inbox[1].data.staffReworkPlaystyleReport;
+  assert.equal(drawReport.players[0].reason, "draw-no-roll");
+  assert.match(env.state.inbox[1].body, /no development roll because the series was a draw/);
 });
 
 test("Playstyle Coach reads built-in player profiles from the game snapshot", () => {

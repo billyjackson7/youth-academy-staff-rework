@@ -282,11 +282,36 @@
           ? String(prospect.potentialMin)
           : prospect.potentialMin + "-" + prospect.potentialMax)
         : "?";
+      var history = [];
+      (data.developmentReports || []).forEach(function (report) {
+        (report.prospects || []).forEach(function (entry) {
+          if (String(entry.prospectId) === String(prospect.id)) {
+            history.push({ month: report.month, entry: entry });
+          }
+        });
+      });
+      history = history.slice(0, 6);
+      var historyRows = history.map(function (item) {
+        var entry = item.entry;
+        var gain = Number(entry.ratingGain);
+        return "<tr><td>" + esc(item.month) + "</td><td>" +
+          esc(String(Math.round(Number(entry.startingRating) || 0))) + "</td><td>" +
+          esc(String(Math.round(Number(entry.currentRating) || 0))) + "</td><td>+" +
+          esc((Number.isFinite(gain) ? gain : 0).toFixed(1)) + "</td></tr>";
+      }).join("");
+      var historyHtml = historyRows
+        ? '<details class="ya-history"><summary>' + esc(tl("Rating history")) +
+          '</summary><table><thead><tr><th>' + esc(tl("Month")) + '</th><th>' +
+          esc(tl("Starting rating")) + '</th><th>' + esc(tl("Current rating")) + '</th><th>' +
+          esc(tl("Rating gained this month")) + "</th></tr></thead><tbody>" + historyRows +
+          "</tbody></table></details>"
+        : "";
       var canContract = data.rosterSpace > 0;
       return '<div class="ya-roster-row"><div><b>' + esc(prospect.name) + '</b><span>' +
         esc(tl("Age")) + " " + esc(prospect.age) + " · " + esc(tl("Rating")) + " " + esc(prospect.rating) +
         " · " + esc(tl("Potential")) + " " + esc(potential) + '</span><small>' +
-        esc(tl("Academy roster - no contract")) + '</small></div><div class="ya-prospect-actions">' +
+        esc(tl("Academy roster - no contract")) + "</small>" + historyHtml +
+        '</div><div class="ya-prospect-actions">' +
         '<button type="button" class="btn primary sm" data-ya-action="contract" data-academy-prospect="' +
         esc(prospect.id) + '"' + (canContract ? "" : " disabled") + ">" +
         esc(tl("Sign 1-year contract")) + '</button><button type="button" class="btn sm" data-ya-action="remove" data-academy-prospect="' +
@@ -592,5 +617,6 @@
   style.textContent +=
     ".ya-biz-pic{background:linear-gradient(135deg,#35c2ca 0%,#1d6fa5 52%,#1d1d1d 53%,#1d1d1d 100%)}";
   style.textContent += ".ya-roster-note{margin:-4px 0 8px;color:var(--text-dim);font-size:var(--f-tiny)}";
+  style.textContent += ".ya-roster-row>div:first-child{min-width:0;flex:1}.ya-history{margin-top:5px;color:var(--text-dim);font-size:var(--f-tiny)}.ya-history summary{cursor:pointer}.ya-history table{min-width:300px}.ya-history{overflow-x:auto}";
   document.head.appendChild(style);
 })();

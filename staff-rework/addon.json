@@ -15,7 +15,9 @@
     "rlc-staff",
     "scout-levels",
     "training-coach",
-    "media-warning"
+    "media-warning",
+    "modifier-club",
+    "modifier-club-engine"
   ],
   "menu": false,
   "legacyKeys": ["cpStaff"],
@@ -28,6 +30,8 @@
       "Training coach": "Coach d'entraînement",
       "Scouts": "Scouts",
       "Playstyle Coach": "Coach de style de jeu",
+      "Current effect: {effect}": "Effet actuel : {effect}",
+      "Selected tier effect": "Effet du niveau sélectionné",
       "Choose a playstyle focus. Players who match it and appear in a completed series can gain rating.": "Choisissez un style de jeu. Les joueurs correspondants qui participent à une série terminée peuvent progresser.",
       "Matching players who appear have a 25% chance to gain 0.05 rating after a win, or 12.5% after a loss.": "Les joueurs correspondants ayant participé ont 25 % de chances de gagner 0,05 de note après une victoire, ou 12,5 % après une défaite.",
       "Matching players who appear have a 40% chance to gain 0.05 rating after a win, or 20% after a loss.": "Les joueurs correspondants ayant participé ont 40 % de chances de gagner 0,05 de note après une victoire, ou 20 % après une défaite.",

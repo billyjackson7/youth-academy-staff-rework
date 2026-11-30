@@ -16,9 +16,9 @@ const SCOUT_RATING_RANGE_WIDTHS = { bad: 15, mid: 10, best: 5 };
 const SCOUT_PROSPECT_COUNTS = { bad: [1, 2], mid: [2, 3], best: [4, 5] };
 const YOUTH_COACH_BONUSES = { bad: 1, mid: 2, best: 3 };
 const YOUTH_COACH_WEEKLY_GROWTH = {
-  bad: { chance: 0.35, amount: 0.5 },
-  mid: { chance: 0.50, amount: 0.5 },
-  best: { chance: 0.75, amount: 0.5 }
+  bad: { chance: 0.10, amount: 0.5 },
+  mid: { chance: 0.20, amount: 0.5 },
+  best: { chance: 0.30, amount: 0.5 }
 };
 const ENGINEER_DISCOUNTS = { bad: 0.05, mid: 0.10, best: 0.20 };
 const countryRegions = require("./country-regions");
@@ -162,6 +162,17 @@ function priceScale(state) {
 
 function price(state, value) {
   return Math.round(value * priceScale(state));
+}
+
+function academyPrice(hub, state, value) {
+  return Math.round(price(state, value) * (1 - engineerDiscount(hub, state)));
+}
+
+function reachablePotential(prospect, rating) {
+  const potential = Number(prospect && prospect.potential);
+  return Number.isFinite(potential)
+    ? Math.min(99, Math.max(rating, potential))
+    : Math.min(99, Math.max(0, rating));
 }
 
 function monthOf(date) {
@@ -411,7 +422,8 @@ function generateReport(hub, academy, state, assignment, month) {
   const prospects = [];
   for (let i = 0; i < count; i++) {
     const rating = randomInt(random, 40, 69);
-    const potential = Math.min(99, randomInt(random, rating, 99) + coachBonus);
+    const potentialBase = randomInt(random, rating, 99);
+    const potential = Math.min(99, potentialBase + coachBonus);
     const style = assignment.playstyle === "any"
       ? STYLE_IDS[randomInt(random, 0, STYLE_IDS.length - 1)]
       : assignment.playstyle;
@@ -426,6 +438,7 @@ function generateReport(hub, academy, state, assignment, month) {
       ratingMin: Math.max(40, rating - ratingLowerSpread),
       ratingMax: Math.min(69, rating + ratingUpperSpread),
       ratingRangeWidth,
+      potentialBase,
       potential,
       potentialMin,
       potentialMax,
@@ -584,7 +597,8 @@ function tickYouthDevelopment(hub, state) {
         const rating = Number.isFinite(Number(prospect.ratingExact))
           ? Number(prospect.ratingExact)
           : Number(prospect.rating) || 0;
-        const increase = Math.min(growth.amount, Math.max(0, 99 - rating));
+        const ceiling = reachablePotential(prospect, rating);
+        const increase = Math.min(growth.amount, Math.max(0, ceiling - rating));
         prospect.ratingExact = rating + increase;
         prospect.rating = Math.round(prospect.ratingExact);
         entry.currentRating = prospect.ratingExact;
@@ -653,12 +667,12 @@ function buyOrUpgrade(hub, engine, state, operation) {
   let nextTier;
   if (operation === "buy") {
     if (academy.tier > 0) return { ok: false, error: "The Youth Academy has already been built." };
-    cost = price(state, INITIAL_COST);
+    cost = academyPrice(hub, state, INITIAL_COST);
     nextTier = 1;
   } else {
     if (academy.tier === 0) return { ok: false, error: "The Youth Academy must be built first." };
     if (academy.tier >= 3) return { ok: false, error: "The Youth Academy is already at its maximum tier." };
-    cost = price(state, UPGRADE_COSTS[academy.tier]);
+    cost = academyPrice(hub, state, UPGRADE_COSTS[academy.tier]);
     nextTier = academy.tier + 1;
   }
   if ((Number(team.budget) || 0) < cost) return { ok: false, error: "Not enough club budget." };
@@ -761,6 +775,7 @@ function signProspect(hub, engine, state, payload) {
     age: 15,
     rating: prospect.rating,
     ratingExact: prospect.rating,
+    potentialBase: prospect.potentialBase,
     potential: prospect.potential,
     potentialMin: prospect.potentialMin,
     potentialMax: prospect.potentialMax,
@@ -797,18 +812,27 @@ function signYouthContract(hub, engine, state, payload) {
   const styleProfile = academyProspect.styleProfile ||
     chooseStyleProfile(randomFor("youth-academy-player:" + id), academyProspect.style);
   if (!styleProfile) return { ok: false, error: "The prospect's playstyle could not be matched to a valid profile." };
+  const rating = Math.round(Number(academyProspect.ratingExact) || academyProspect.rating);
+  const potential = reachablePotential(academyProspect, rating);
+  const potentialBase = Number(academyProspect.potentialBase);
   const player = {
     id,
     name: academyProspect.name,
     teamId: state.userTeamId,
-    age: 15,
-    rating: Math.round(Number(academyProspect.ratingExact) || academyProspect.rating),
-    ratingExact: Math.round(Number(academyProspect.ratingExact) || academyProspect.rating),
-    potential: academyProspect.potential,
+    age: academyProspect.age != null && Number.isFinite(Number(academyProspect.age))
+      ? Number(academyProspect.age)
+      : 15,
+    rating,
+    ratingExact: rating,
+    potential,
+    potentialBase: Number.isFinite(potentialBase)
+      ? potentialBase
+      : Math.max(0, potential - (Number(academyProspect.coachBonus) || 0)),
     form: 0,
+    formLossCarry: 0,
     isUser: false,
     nation: academyProspect.nation,
-    home: academyProspect.nation ? academyProspect.nation : null,
+    home: countryRegions.regionForCountry(academyProspect.nation),
     retired: false,
     absence: null,
     morale: 70,
@@ -821,6 +845,8 @@ function signYouthContract(hub, engine, state, payload) {
     signedDate: state.currentDate,
     wage,
     followers: 0,
+    trainSeeded: false,
+    duels: [],
     real,
     econ: real ? "real" : "legacy",
     intl: { caps: 0, stats: emptyStats(), cups: [] },
@@ -890,6 +916,7 @@ function view(hub, engine, state) {
       const visibleProspect = Object.assign({}, prospect);
       if (visibleProspect.status !== "signed") {
         delete visibleProspect.potential;
+        delete visibleProspect.potentialBase;
         delete visibleProspect.rating;
       }
       return visibleProspect;
@@ -915,8 +942,10 @@ function view(hub, engine, state) {
     })),
     scoutTier: bestStaffTier(hub, state, "scout"),
     youthCoachTier: bestStaffTier(hub, state, "youth_coach"),
-    initialCost: price(state, INITIAL_COST),
-    nextUpgradeCost: academy.tier > 0 && academy.tier < 3 ? price(state, UPGRADE_COSTS[academy.tier]) : null,
+    initialCost: academyPrice(hub, state, INITIAL_COST),
+    nextUpgradeCost: academy.tier > 0 && academy.tier < 3
+      ? academyPrice(hub, state, UPGRADE_COSTS[academy.tier])
+      : null,
     budget: team ? Number(team.budget) || 0 : 0,
     rosterSpace: Math.max(0, ROSTER_MAX - (team && Array.isArray(team.playerIds) ? team.playerIds.length : 0)),
     regions: (state.regions || []).map((region) => ({ id: region.id, name: region.name || region.short || region.id })),

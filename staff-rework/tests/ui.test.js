@@ -91,7 +91,7 @@ test("a full scout roster renders one clean row per scout", () => {
   assert.match(html, /class="srw-count">3 \/ 3 hired</);
   assert.match(html, /Role capacity reached \(3\/3\)\./);
   assert.match(html, /value="best" selected/);
-  assert.match(html, /data-srw-effect="scout">Tier III effect\./);
+  assert.match(html, /data-srw-effect="scout"><b>Selected tier effect<\/b>Tier III effect\./);
   assert.doesNotMatch(html, /class="sr-card"/);
 });
 
@@ -162,7 +162,8 @@ test("a hired single-slot role suggests the next tier for an upgrade", () => {
   assert.match(html, /Change Engineer/);
   assert.match(html, /Upgrade \/ replace/);
   assert.match(html, /value="mid" selected/);
-  assert.match(html, /data-srw-effect="engineer">Tier II effect\./);
+  assert.match(html, /Current effect: Tier I effect\./);
+  assert.match(html, /data-srw-effect="engineer"><b>Selected tier effect<\/b>Tier II effect\./);
 });
 
 test("the hired Playstyle Coach exposes its saved focus selector", () => {

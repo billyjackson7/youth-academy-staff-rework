@@ -67,12 +67,12 @@ const ROLES = {
   engineer: {
     name: "Engineer",
     max: 1,
-    summary: "Discounts headquarters upgrades and monthly facility upkeep.",
+    summary: "Discounts facility purchases, upgrades, and monthly upkeep.",
     names: ["Pavel Rios", "Mira Stone", "Kenji Hale", "Amara Blake", "Dimitri Lane", "Nori Patel", "Sasha Quinn", "Felix Tan", "Ravi Mercer", "Yuna Park"],
     tiers: {
-      bad: { wage: 4500, realWage: 160, fee: 220000, realFee: 9000, discount: 0.05, desc: "5% discount on facility upgrades and rent." },
-      mid: { wage: 10000, realWage: 320, fee: 1100000, realFee: 50000, discount: 0.10, desc: "10% discount on facility upgrades and rent." },
-      best: { wage: 18500, realWage: 600, fee: 4800000, realFee: 220000, discount: 0.20, desc: "20% discount on facility upgrades and rent." }
+      bad: { wage: 4500, realWage: 160, fee: 220000, realFee: 9000, discount: 0.05, desc: "5% discount on facility purchases, upgrades, and rent." },
+      mid: { wage: 10000, realWage: 320, fee: 1100000, realFee: 50000, discount: 0.10, desc: "10% discount on facility purchases, upgrades, and rent." },
+      best: { wage: 18500, realWage: 600, fee: 4800000, realFee: 220000, discount: 0.20, desc: "20% discount on facility purchases, upgrades, and rent." }
     }
   },
   physio: {
@@ -92,9 +92,9 @@ const ROLES = {
     summary: "Boosts young-player potential and gives Academy prospects weekly chances to improve their rating.",
     names: ["Nia Okoye", "Tomas Vale", "Freya Sol", "Noah Idris", "Amara Keane", "Jae Moreno", "Kiana Brooks", "Tariq Bell", "Sana Wolfe", "Emil Park"],
     tiers: {
-      bad: { wage: 5500, realWage: 180, fee: 280000, realFee: 12000, potential: 1, decay: 0.15, desc: "+1 effective potential for young players; 15% less age-related decline; Academy prospects have a 35% weekly chance to gain 0.5 rating." },
-      mid: { wage: 11500, realWage: 370, fee: 1300000, realFee: 60000, potential: 2, decay: 0.30, desc: "+2 effective potential for young players; 30% less age-related decline; Academy prospects have a 50% weekly chance to gain 0.5 rating." },
-      best: { wage: 21500, realWage: 700, fee: 5500000, realFee: 250000, potential: 3, decay: 0.50, desc: "+3 effective potential for young players; 50% less age-related decline; Academy prospects have a 75% weekly chance to gain 0.5 rating." }
+      bad: { wage: 5500, realWage: 180, fee: 280000, realFee: 12000, potential: 1, decay: 0.15, desc: "+1 effective potential for young players; 15% less age-related decline; Academy prospects have a 10% weekly chance to gain 0.5 rating." },
+      mid: { wage: 11500, realWage: 370, fee: 1300000, realFee: 60000, potential: 2, decay: 0.30, desc: "+2 effective potential for young players; 30% less age-related decline; Academy prospects have a 20% weekly chance to gain 0.5 rating." },
+      best: { wage: 21500, realWage: 700, fee: 5500000, realFee: 250000, potential: 3, decay: 0.50, desc: "+3 effective potential for young players; 50% less age-related decline; Academy prospects have a 30% weekly chance to gain 0.5 rating." }
     }
   },
   playstyle_coach: {
@@ -496,9 +496,25 @@ function processPlaystyleFixture(hub, engine, state, fixture, random) {
       ratingBefore: current,
       ratingAfter: current,
       developed: false,
-      capped: false
+      capped: false,
+      reason: null
     };
-    if (!match || current == null || outcome === "draw" || Number(random()) >= chance) return row;
+    if (!match) {
+      row.reason = "no-match";
+      return row;
+    }
+    if (current == null) {
+      row.reason = "rating-unavailable";
+      return row;
+    }
+    if (outcome === "draw") {
+      row.reason = "draw-no-roll";
+      return row;
+    }
+    if (Number(random()) >= chance) {
+      row.reason = "chance-missed";
+      return row;
+    }
     const reachable = typeof engine.reachableCeiling === "function"
       ? Number(engine.reachableCeiling(player))
       : Number(player.potential);
@@ -506,10 +522,12 @@ function processPlaystyleFixture(hub, engine, state, fixture, random) {
     const next = Math.min(ceiling, Number((current + row.ratingGain).toFixed(10)));
     if (next <= current) {
       row.capped = true;
+      row.reason = "at-ceiling";
       return row;
     }
     row.ratingAfter = next;
     row.developed = true;
+    row.reason = "developed";
     updates.push({ player, rating: next });
     return row;
   });
@@ -526,9 +544,15 @@ function processPlaystyleFixture(hub, engine, state, fixture, random) {
         "% chance): gained +" + formatRating(row.ratingGain) + " rating (" + formatRating(row.ratingBefore) + " to " +
         formatRating(row.ratingAfter) + ").";
     }
+    if (row.reason === "draw-no-roll") {
+      return row.playerName + " (" + matchLabel + "): no development roll because the series was a draw.";
+    }
+    if (row.reason === "rating-unavailable") {
+      return row.playerName + " (" + matchLabel + "): rating unavailable; no development roll.";
+    }
     if (row.capped) return row.playerName + " (" + matchLabel + "): already at the rating ceiling.";
-    return row.playerName + " (" + matchLabel + ", " + (row.chance * 100) +
-      "% chance): no rating increase this time.";
+    return row.playerName + " (" + matchLabel + "): development roll did not trigger an increase (" +
+      (row.chance * 100) + "% chance).";
   });
   if (!lines.length) lines.push("No participating first-team players were recorded for this series.");
   const body = "Your " + focusName + " Playstyle Coach reviewed the " + outcomeText +
