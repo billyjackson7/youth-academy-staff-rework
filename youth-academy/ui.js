@@ -278,6 +278,14 @@
     }).join("");
   }
 
+  function successfulRollsLabel(entry) {
+    if (!Number.isInteger(entry.successfulRolls)) return "—";
+    if (entry.successfulRollsComplete === false) {
+      return entry.successfulRolls > 0 ? String(entry.successfulRolls) + "+" : "—";
+    }
+    return String(entry.successfulRolls);
+  }
+
   function rosterHtml(data) {
     var academyRows = (data.academyProspects || []).map(function (prospect) {
       var potential = Number.isFinite(Number(prospect.potentialMin)) && Number.isFinite(Number(prospect.potentialMax))
@@ -298,15 +306,17 @@
         var entry = item.entry;
         var gain = Number(entry.ratingGain);
         return "<tr><td>" + esc(item.month) + "</td><td>" +
-          esc(String(Math.round(Number(entry.startingRating) || 0))) + "</td><td>" +
-          esc(String(Math.round(Number(entry.currentRating) || 0))) + "</td><td>+" +
-          esc((Number.isFinite(gain) ? gain : 0).toFixed(1)) + "</td></tr>";
+          esc((Number(entry.startingRating) || 0).toFixed(2)) + "</td><td>" +
+          esc((Number(entry.currentRating) || 0).toFixed(2)) + "</td><td>+" +
+          esc((Number.isFinite(gain) ? gain : 0).toFixed(2)) + "</td><td>" +
+          esc(successfulRollsLabel(entry)) + "</td></tr>";
       }).join("");
       var historyHtml = historyRows
         ? '<details class="ya-history"><summary>' + esc(tl("Rating history")) +
           '</summary><table><thead><tr><th>' + esc(tl("Month")) + '</th><th>' +
           esc(tl("Starting rating")) + '</th><th>' + esc(tl("Current rating")) + '</th><th>' +
-          esc(tl("Rating gained this month")) + "</th></tr></thead><tbody>" + historyRows +
+          esc(tl("Rating gained this month")) + "</th><th>" + esc(tl("Successful rolls")) +
+          "</th></tr></thead><tbody>" + historyRows +
           "</tbody></table></details>"
         : "";
       var canContract = data.rosterSpace > 0;
@@ -681,15 +691,17 @@
         if (developmentReport) {
           var developmentRows = (developmentReport.prospects || []).map(function (prospect) {
             return "<tr><td>" + esc(prospect.name) + "</td><td>" +
-              esc(String(Math.round(Number(prospect.startingRating) || 0))) + "</td><td>" +
-              esc(String(Math.round(Number(prospect.currentRating) || 0))) + "</td><td>+" +
-              esc(Number(prospect.ratingGain).toFixed(1)) + "</td></tr>";
+              esc((Number(prospect.startingRating) || 0).toFixed(2)) + "</td><td>" +
+              esc((Number(prospect.currentRating) || 0).toFixed(2)) + "</td><td>+" +
+              esc((Number(prospect.ratingGain) || 0).toFixed(2)) + "</td><td>" +
+              esc(successfulRollsLabel(prospect)) + "</td></tr>";
           }).join("");
           return '<div class="ya-mail"><p>' + esc(tl("Monthly Academy roster development for {month}.", {
             month: developmentReport.month
           })) + '</p><table><thead><tr><th>' + esc(tl("Prospect")) + '</th><th>' +
             esc(tl("Starting rating")) + '</th><th>' + esc(tl("Current rating")) + '</th><th>' +
-            esc(tl("Rating gained this month")) + "</th></tr></thead><tbody>" + developmentRows +
+            esc(tl("Rating gained this month")) + "</th><th>" + esc(tl("Successful rolls")) +
+            "</th></tr></thead><tbody>" + developmentRows +
             '</tbody></table><p>' + esc(tl("Development is limited to prospects still in the Academy roster.")) +
             "</p></div>";
         }

@@ -103,7 +103,7 @@ function environment(options) {
       isManager: (save) => !!save && save.mode === "manager",
       teamFor: (save) => engine.teamById(save, save.userTeamId),
       engineerDiscount: (save) => save.staff.some((member) => member.role === "engineer") ? 0.15 : 0,
-      mediaBonus: (save) => save.staff.some((member) => member.role === "media_trainer") ? 0.05 : 0,
+      mediaBonus: (save) => save.staff.some((member) => member.role === "media_trainer") ? 0.10 : 0,
       dateAdd: addDays,
       dateDistance
     });
@@ -134,16 +134,16 @@ test("the Staff Rework installer reads real hired tiers for default Club Busines
   assert.equal(store.price, 7437500);
   assert.equal(engine.rlcBusiness.buy(state, "store").cost, 7437500);
   const estimate = engine.rlcBusiness.weekly(state, "studio", 1);
-  assert.equal(estimate.money, 73500);
-  assert.equal(estimate.club, 2888);
+  assert.equal(estimate.money, 77000);
+  assert.equal(estimate.club, 3025);
 
   state.staff.forEach((member) => { member.tier = "best"; });
   const tierThreeStore = engine.rlcBusiness.view(state).list.find((item) => item.key === "store");
   const tierThreeEstimate = engine.rlcBusiness.weekly(state, "studio", 0);
   assert.equal(tierThreeStore.price, 5250000);
-  assert.equal(tierThreeEstimate.money, 84000);
-  assert.equal(tierThreeEstimate.club, 3000);
-  assert.equal(tierThreeEstimate.player, 0.0048);
+  assert.equal(tierThreeEstimate.money, 91000);
+  assert.equal(tierThreeEstimate.club, 3250);
+  assert.ok(Math.abs(tierThreeEstimate.player - 0.0052) < 1e-12);
 });
 
 test("Media Trainer bonuses match the default Club Business weekly income and studio growth", () => {
@@ -170,19 +170,19 @@ test("Media Trainer bonuses match the default Club Business weekly income and st
   });
 
   const estimate = engine.rlcBusiness.weekly(state, "studio", 1);
-  assert.equal(estimate.money, 73500);
-  assert.equal(estimate.club, 2888);
-  assert.ok(Math.abs(estimate.player - 0.00462) < 1e-12);
+  assert.equal(estimate.money, 77000);
+  assert.equal(estimate.club, 3025);
+  assert.ok(Math.abs(estimate.player - 0.00484) < 1e-12);
 
   engine.advance(state);
 
-  assert.equal(state.teams[0].followers, 1002888);
-  assert.equal(state.players[0].followers, 10046);
-  assert.equal(state.rlcBiz.studio.followers, 2888);
-  assert.equal(state.rlcBiz.studio.playerFollowers, 46);
-  assert.equal(state.rlcBiz.studio.last.club, 2888);
-  assert.equal(state.rlcBiz.studio.earned, 73500);
-  assert.equal(state.ledger[0].amount, 73500);
+  assert.equal(state.teams[0].followers, 1003025);
+  assert.equal(state.players[0].followers, 10048);
+  assert.equal(state.rlcBiz.studio.followers, 3025);
+  assert.equal(state.rlcBiz.studio.playerFollowers, 48);
+  assert.equal(state.rlcBiz.studio.last.club, 3025);
+  assert.equal(state.rlcBiz.studio.earned, 77000);
+  assert.equal(state.ledger[0].amount, 77000);
   assert.equal(engine.rlcBusiness.BUILDINGS.studio.price, 120000);
 });
 
@@ -202,10 +202,10 @@ test("Media Trainer boosts new default Club Business bootcamp offers and their m
     bootcamp: { teamId: 1, since: "2026-09-01", offers: [], rentals: [], seen: {} }
   };
 
-  assert.equal(engine.rlcBusiness.bootcampPrice(state, 2), 1837500);
+  assert.equal(engine.rlcBusiness.bootcampPrice(state, 2), 1925000);
   engine.advance(state);
 
   assert.equal(state.rlcBiz.bootcamp.offers.length, 1);
-  assert.equal(state.rlcBiz.bootcamp.offers[0].price, 1837500);
-  assert.match(state.inbox[0].body, /\$1,837,500/);
+  assert.equal(state.rlcBiz.bootcamp.offers[0].price, 1925000);
+  assert.match(state.inbox[0].body, /\$1,925,000/);
 });

@@ -27,11 +27,11 @@ const SCOUT_RATING_RANGE_WIDTHS = { bad: 15, mid: 10, best: 5 };
 const SCOUT_PROSPECT_COUNTS = { bad: [1, 2], mid: [2, 3], best: [4, 5] };
 const YOUTH_COACH_BONUSES = { bad: 1, mid: 2, best: 3 };
 const YOUTH_COACH_WEEKLY_GROWTH = {
-  bad: { chance: 0.10, amount: 0.5 },
-  mid: { chance: 0.20, amount: 0.5 },
-  best: { chance: 0.30, amount: 0.5 }
+  bad: { chance: 0.20, amount: 0.2 },
+  mid: { chance: 0.30, amount: 0.2 },
+  best: { chance: 0.40, amount: 0.2 }
 };
-const ENGINEER_DISCOUNTS = { bad: 0.05, mid: 0.10, best: 0.20 };
+const ENGINEER_DISCOUNTS = { bad: 0.15, mid: 0.25, best: 0.40 };
 const countryRegions = require("./country-regions");
 const STYLE_IDS = ["bruiser", "relentless", "tiki_taka", "anticipate", "technical", "trickster"];
 const STYLE_NAMES = {
@@ -552,9 +552,16 @@ function developmentEntry(academy, prospect) {
       name: prospect.name,
       startingRating: rating,
       currentRating: rating,
-      ratingGain: 0
+      ratingGain: 0,
+      successfulRolls: 0,
+      successfulRollsComplete: true
     };
     academy.developmentProgress.push(entry);
+  } else if (!Number.isInteger(entry.successfulRolls)) {
+    entry.successfulRolls = 0;
+    entry.successfulRollsComplete = false;
+  } else if (typeof entry.successfulRollsComplete !== "boolean") {
+    entry.successfulRollsComplete = true;
   }
   return entry;
 }
@@ -630,16 +637,25 @@ function tickYouthDevelopment(hub, state) {
         const random = randomFor(
           "youth-academy-development:" + academy.randomSeed + ":" + prospect.id + ":" + weekDate
         );
-        if (random() >= growth.chance) continue;
         const rating = Number.isFinite(Number(prospect.ratingExact))
           ? Number(prospect.ratingExact)
           : Number(prospect.rating) || 0;
         const ceiling = reachablePotential(prospect, rating);
-        const increase = Math.min(growth.amount, Math.max(0, ceiling - rating));
-        prospect.ratingExact = rating + increase;
+        let currentRating = rating;
+        let increase = 0;
+        let successfulRolls = 0;
+        while (currentRating < ceiling && random() < growth.chance) {
+          const gain = Math.min(growth.amount, ceiling - currentRating);
+          currentRating += gain;
+          increase += gain;
+          successfulRolls++;
+        }
+        if (increase <= 0) continue;
+        prospect.ratingExact = currentRating;
         prospect.rating = Math.round(prospect.ratingExact);
         entry.currentRating = prospect.ratingExact;
         entry.ratingGain += increase;
+        entry.successfulRolls += successfulRolls;
       }
       academy.developmentLastDate = weekDate;
       weekDate = addDays(weekDate, 7);

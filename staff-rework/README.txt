@@ -80,9 +80,9 @@ after defeats by 10%/20%/30%. The form-loss reduction stacks multiplicatively
 with the club's facility effect and applies only to your club's players.
 
 Media Trainer: Increases club sponsorship income and follower growth by
-5%/10%/20%; reduces the cooldown after an accepted media offer by up to
-2/4/6 days. When Club Business is installed, supported income also receives
-the corresponding 5%/10%/20% boost.
+10%/20%/30%; reduces the cooldown after an accepted media offer by up to
+3/4/5 days. When Club Business is installed, supported income also receives
+the corresponding 10%/20%/30% boost.
 
 Assistant Coach: Reduces the training cooldown by 1/2/3 days and increases
 training gains by 5%/10%/15% at Tiers I/II/III. Every tier unlocks Auto-Train.
@@ -104,8 +104,9 @@ retroactively.
 Youth Development Coach: Adds +1/+2/+3 to the reachable potential of club
 players aged 22 or younger (up to 99). At season start, restores 15%/30%/50%
 of rating lost by players aged 24 or older. With Youth Academy, enrolled
-prospects also get a 10%/20%/30% weekly chance to gain +0.5 rating, capped at
-potential.
+prospects get a 20%/30%/40% chance per roll to gain +0.2 rating each week.
+After a successful roll, another roll is made for that prospect in the same
+week until one fails; growth is capped at potential.
 
 Playstyle Coach: Choose one of six playstyles. A player gets one roll per
 completed series only if that style is their main, secondary, or tertiary
@@ -144,7 +145,9 @@ player's reachable rating ceiling and the 99 cap. The coach sends an inbox
 report after each completed series, listing participating players, gains,
 missed rolls, playstyle mismatches, and players already at their rating ceiling.
 Draws are explicitly reported as having no development roll; unused substitutes
-are not eligible.
+are not eligible. The report hook also covers the series-progression callback
+used by Orgless competitions. Reports use an inbox category that is preserved
+by the Orgless cleanup.
 
 The Loan Manager supports Youth Academy and non-youth loans. Its capacity is
 shared across both types: Tier I allows 2 active loans total, Tier II allows 3,

@@ -68,9 +68,9 @@ const ROLES = {
     summary: "Boosts club sponsorship and follower growth, reduces player media-offer cooldowns, and improves supported Club Business income.",
     names: ["Kiko Monroe", "Vera Miles", "Rafi Bennett", "Talia Cruz", "Jules Park", "Zane Rivera", "Niko Salem", "Cleo Santos", "Rhea Morgan", "Davi Chen"],
     tiers: {
-      bad: { wage: 5000, realWage: 175, fee: 0, realFee: 0, sponsor: 0.05, followers: 0.05, cooldown: 1, desc: "5% more club sponsorship income and follower growth; reduces the cooldown after an accepted media offer by up to 2 days. With Club Business, supported income also receives a 5% boost." },
-      mid: { wage: 11000, realWage: 350, fee: 0, realFee: 0, sponsor: 0.10, followers: 0.10, cooldown: 2, desc: "10% more club sponsorship income and follower growth; reduces the cooldown after an accepted media offer by up to 4 days. With Club Business, supported income also receives a 10% boost." },
-      best: { wage: 21000, realWage: 680, fee: 4000000, realFee: 184000, sponsor: 0.20, followers: 0.20, cooldown: 3, desc: "20% more club sponsorship income and follower growth; reduces the cooldown after an accepted media offer by up to 6 days. With Club Business, supported income also receives a 20% boost." }
+      bad: { wage: 5000, realWage: 175, fee: 0, realFee: 0, sponsor: 0.10, followers: 0.10, cooldownDays: 3, desc: "10% more club sponsorship income and follower growth; reduces the cooldown after an accepted media offer by up to 3 days. With Club Business, supported income also receives a 10% boost." },
+      mid: { wage: 11000, realWage: 350, fee: 0, realFee: 0, sponsor: 0.20, followers: 0.20, cooldownDays: 4, desc: "20% more club sponsorship income and follower growth; reduces the cooldown after an accepted media offer by up to 4 days. With Club Business, supported income also receives a 20% boost." },
+      best: { wage: 21000, realWage: 680, fee: 4000000, realFee: 184000, sponsor: 0.30, followers: 0.30, cooldownDays: 5, desc: "30% more club sponsorship income and follower growth; reduces the cooldown after an accepted media offer by up to 5 days. With Club Business, supported income also receives a 30% boost." }
     }
   },
   assistant_coach: {
@@ -112,9 +112,9 @@ const ROLES = {
     summary: "Raises reachable potential for eligible young first-team players, cushions older players' season-start rating decline, and supports Youth Academy prospect growth.",
     names: ["Nia Okoye", "Tomas Vale", "Freya Sol", "Noah Idris", "Amara Keane", "Jae Moreno", "Kiana Brooks", "Tariq Bell", "Sana Wolfe", "Emil Park"],
     tiers: {
-      bad: { wage: 5500, realWage: 180, fee: 0, realFee: 0, potential: 1, decay: 0.15, desc: "Adds +1 to reachable potential for club players aged 22 or younger (up to 99); restores 15% of rating lost by players aged 24+ at season start. With Youth Academy, enrolled prospects have a 10% weekly chance to gain +0.5 rating, capped at potential." },
-      mid: { wage: 11500, realWage: 370, fee: 0, realFee: 0, potential: 2, decay: 0.30, desc: "Adds +2 to reachable potential for club players aged 22 or younger (up to 99); restores 30% of rating lost by players aged 24+ at season start. With Youth Academy, enrolled prospects have a 20% weekly chance to gain +0.5 rating, capped at potential." },
-      best: { wage: 21500, realWage: 700, fee: 4400000, realFee: 200000, potential: 3, decay: 0.50, desc: "Adds +3 to reachable potential for club players aged 22 or younger (up to 99); restores 50% of rating lost by players aged 24+ at season start. With Youth Academy, enrolled prospects have a 30% weekly chance to gain +0.5 rating, capped at potential." }
+      bad: { wage: 5500, realWage: 180, fee: 0, realFee: 0, potential: 1, decay: 0.15, desc: "Adds +1 to reachable potential for club players aged 22 or younger (up to 99); restores 15% of rating lost by players aged 24+ at season start. With Youth Academy, enrolled prospects have a 20% chance per roll to gain +0.2 rating each week; after a success, another roll is made that week until one fails. Growth is capped at potential." },
+      mid: { wage: 11500, realWage: 370, fee: 0, realFee: 0, potential: 2, decay: 0.30, desc: "Adds +2 to reachable potential for club players aged 22 or younger (up to 99); restores 30% of rating lost by players aged 24+ at season start. With Youth Academy, enrolled prospects have a 30% chance per roll to gain +0.2 rating each week; after a success, another roll is made that week until one fails. Growth is capped at potential." },
+      best: { wage: 21500, realWage: 700, fee: 4400000, realFee: 200000, potential: 3, decay: 0.50, desc: "Adds +3 to reachable potential for club players aged 22 or younger (up to 99); restores 50% of rating lost by players aged 24+ at season start. With Youth Academy, enrolled prospects have a 40% chance per roll to gain +0.2 rating each week; after a success, another roll is made that week until one fails. Growth is capped at potential." }
     }
   },
   playstyle_coach: {
@@ -576,13 +576,13 @@ function appendPlaystyleMail(state, mail) {
 
 function processPlaystyleFixture(hub, engine, state, fixture, random) {
   if (!fixture || !fixture.played || fixture.staffReworkPlaystyleProcessed) return;
-  const coach = isManager(engine, state) ? roleEffect(state, "playstyle_coach") : null;
-  if (!coach || !PLAYSTYLE_IDS.includes(addonData(hub, state).playstyleFocus)) return;
   const userTeamId = state.userTeamId;
   if (userTeamId == null) return;
   const userTeamKey = String(userTeamId);
   const userIsHome = String(fixture.homeId) === userTeamKey;
   if (!userIsHome && String(fixture.awayId) !== userTeamKey) return;
+  const coach = isManager(engine, state) ? roleEffect(state, "playstyle_coach") : null;
+  if (!coach || !PLAYSTYLE_IDS.includes(addonData(hub, state).playstyleFocus)) return;
 
   const focus = addonData(hub, state).playstyleFocus;
   const userWins = Number(userIsHome ? fixture.homeWins : fixture.awayWins) || 0;
@@ -669,6 +669,8 @@ function processPlaystyleFixture(hub, engine, state, fixture, random) {
   const body = "Your " + focusName + " Playstyle Coach reviewed the " + outcomeText +
     " series against " + opponentName + " (" + userScore + ").\n\n" + lines.join("\n");
   appendPlaystyleMail(state, {
+    type: isOrglessManagerCareer(engine, state) ? "info" : "board",
+    link: "inbox",
     title: "Playstyle Coach development report",
     body,
     data: {
@@ -1170,7 +1172,7 @@ function install(hub) {
     const trainer = isManager(engine, state) ? roleEffect(state, "media_trainer") : null;
     if (result && result.ok && trainer && player && player.mediaFreeOn && result.until) {
       const restDays = Math.max(1, dateDistance(engine, result.until, player.mediaFreeOn));
-      const shortened = Math.min(restDays - 1, trainer.tier.cooldown * 2);
+      const shortened = Math.min(restDays - 1, trainer.tier.cooldownDays);
       if (shortened > 0) player.mediaFreeOn = dateAdd(engine, player.mediaFreeOn, -shortened);
     }
     return result;
@@ -1241,7 +1243,7 @@ function install(hub) {
   }, true);
 
   function wrapAbsenceHook(name) {
-    wrap(name, function (original, args) {
+    const handler = function (original, args) {
       const state = args[0];
       restoreOrglessStaff(hub, engine, state);
       const before = state ? beforeAbsences(engine, state) : new Map();
@@ -1258,11 +1260,52 @@ function install(hub) {
         applyMoraleCoach(engine, state, moraleBefore);
       }
       return result;
-    }, false);
+    };
+    if (typeof hub.get === "function" && typeof hub.replace === "function" &&
+        typeof hub.get("league", name) === "function") {
+      replaceLeague(name, function (original, args) {
+        const state = args[0];
+        const fixture = args[1];
+        const previouslyPlayed = snapshotPlayedFixtures(state, fixture);
+        const randomIndex = name === "applyUserResult" ? 3 : 2;
+        const random = typeof args[randomIndex] === "function" ? args[randomIndex] : Math.random;
+        const result = original.apply(this, args);
+        if (isManager(engine, state)) {
+          restoreOrglessStaff(hub, engine, state);
+          processNewPlaystyleFixtures(hub, engine, state, previouslyPlayed, random, fixture);
+        }
+        return result;
+      });
+    }
+    wrap(name, handler, false);
   }
   wrapAbsenceHook("applyUserResult");
   wrapAbsenceHook("simulateFixture");
   wrapAbsenceHook("simulateNextGame");
+
+  for (const name of ["nextUserSeries", "progressEvents"]) {
+    wrap(name, function (original, args) {
+      const state = args[0];
+      if (!isManager(engine, state)) return original.apply(this, args);
+      restoreOrglessStaff(hub, engine, state);
+      const previouslyPlayed = snapshotPlayedFixtures(state);
+      const random = typeof args[1] === "function" ? args[1] : Math.random;
+      const fixtureId = name === "nextUserSeries" ? args[2] : null;
+      const fixtureBefore = fixtureId == null
+        ? null
+        : (Array.isArray(state.fixtures) ? state.fixtures : [])
+          .find((item) => item && String(item.id) === String(fixtureId));
+      const result = original.apply(this, args);
+      restoreOrglessStaff(hub, engine, state);
+      processNewPlaystyleFixtures(hub, engine, state, previouslyPlayed, random);
+      if (name === "nextUserSeries" && fixtureId != null) {
+        const fixture = (Array.isArray(state.fixtures) ? state.fixtures : [])
+          .find((item) => item && String(item.id) === String(fixtureId)) || fixtureBefore;
+        if (fixture && fixture.played) processPlaystyleFixture(hub, engine, state, fixture, random);
+      }
+      return result;
+    }, false);
+  }
 
   wrap("advance", function (original, args) {
     const state = args[0];

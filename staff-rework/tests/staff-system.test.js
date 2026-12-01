@@ -63,6 +63,20 @@ function installStaffAction(env, overrides) {
     trainingPlan: () => [],
     trainableIds: () => [],
     setTrainingSlot: () => {},
+    applyUserResult: (_state, fixture) => {
+      fixture.played = true;
+      return { seriesOver: true };
+    },
+    simulateFixture: (_state, fixture) => {
+      fixture.played = true;
+      return fixture;
+    },
+    simulateNextGame: (_state, fixture) => {
+      fixture.played = true;
+      return fixture;
+    },
+    nextUserSeries: () => null,
+    progressEvents: () => null,
     teamById: (state, id) => state.teams.find((team) => team.id === id),
     playerById: () => null,
     facilityUpgradeCost: () => 0,
@@ -70,6 +84,9 @@ function installStaffAction(env, overrides) {
     buyFacility: () => ({ ok: true })
   }, overrides || {});
   const leagueHooks = {
+    applyUserResult: engine.applyUserResult,
+    simulateFixture: engine.simulateFixture,
+    simulateNextGame: engine.simulateNextGame,
     applyFormLoss: (_state, player) => {
       player.form = Math.max(-5, Math.min(5, player.form - 1));
     }
@@ -80,6 +97,7 @@ function installStaffAction(env, overrides) {
     action: (name, handler) => { handlers[name] = handler; },
     log: () => {},
     get: (_category, name) => {
+      if (Object.prototype.hasOwnProperty.call(leagueHooks, name)) return leagueHooks[name];
       if (name === "applyFormLoss") return leagueHooks.applyFormLoss;
       if (name === "teamWages") return () => 0;
       if (name === "wageBill") return () => ({ players: 0, staff: 0, creators: 0, total: 0 });
@@ -87,7 +105,11 @@ function installStaffAction(env, overrides) {
       return () => {};
     },
     replace: (_category, name, createWrapper) => {
-      if (name === "applyFormLoss") {
+      if (Object.prototype.hasOwnProperty.call(leagueHooks, name)) {
+        const original = leagueHooks[name];
+        leagueHooks[name] = createWrapper(original);
+        if (engine[name] === original) engine[name] = leagueHooks[name];
+      } else if (name === "applyFormLoss") {
         leagueHooks.applyFormLoss = createWrapper(leagueHooks.applyFormLoss);
       }
       if (name === "teamWages") createWrapper(() => 0);
@@ -192,9 +214,9 @@ test("Youth Development Coach descriptions explain weekly Academy rating chances
     .find((role) => role.key === "youth_coach");
 
   assert.match(coachRole.summary, /reachable potential.*season-start rating decline.*Youth Academy prospect growth/);
-  assert.match(coachRole.tiers[0].desc, /aged 22 or younger.*15%.*aged 24\+.*10% weekly chance to gain \+0\.5/);
-  assert.match(coachRole.tiers[1].desc, /aged 22 or younger.*30%.*aged 24\+.*20% weekly chance to gain \+0\.5/);
-  assert.match(coachRole.tiers[2].desc, /aged 22 or younger.*50%.*aged 24\+.*30% weekly chance to gain \+0\.5/);
+  assert.match(coachRole.tiers[0].desc, /aged 22 or younger.*15%.*aged 24\+.*20% chance per roll to gain \+0\.2.*another roll is made that week until one fails/);
+  assert.match(coachRole.tiers[1].desc, /aged 22 or younger.*30%.*aged 24\+.*30% chance per roll to gain \+0\.2.*another roll is made that week until one fails/);
+  assert.match(coachRole.tiers[2].desc, /aged 22 or younger.*50%.*aged 24\+.*40% chance per roll to gain \+0\.2.*another roll is made that week until one fails/);
 });
 
 test("Playstyle Coach tiers disclose the confirmed win and loss development odds", () => {
@@ -332,10 +354,48 @@ test("Mental Coach, Media Trainer, and Physiotherapist descriptions explain thei
   assert.match(byKey.mental_coach.tiers[0].desc, /reduces form loss after defeats by 10%/);
   assert.match(byKey.mental_coach.tiers[1].desc, /reduces form loss after defeats by 20%/);
   assert.match(byKey.mental_coach.tiers[2].desc, /reduces form loss after defeats by 30%/);
-  assert.match(byKey.media_trainer.tiers[0].desc, /5% more club sponsorship income.*up to 2 days.*Club Business.*5% boost/);
-  assert.match(byKey.media_trainer.tiers[2].desc, /up to 6 days.*20% boost/);
+  assert.match(byKey.media_trainer.tiers[0].desc, /10% more club sponsorship income.*up to 3 days.*Club Business.*10% boost/);
+  assert.match(byKey.media_trainer.tiers[1].desc, /20% more club sponsorship income.*up to 4 days.*Club Business.*20% boost/);
+  assert.match(byKey.media_trainer.tiers[2].desc, /30% more club sponsorship income.*up to 5 days.*Club Business.*30% boost/);
   assert.match(byKey.physio.summary, /newly applied player absences.*not shortened retroactively/);
   assert.match(byKey.physio.tiers[2].desc, /up to 35%.*at least 1 day/);
+});
+
+test("Media Trainer cooldown reductions use their tier limits and leave at least one day", () => {
+  const expectedReductions = [
+    { tier: "bad", days: 3 },
+    { tier: "mid", days: 4 },
+    { tier: "best", days: 5 }
+  ];
+
+  for (const { tier, days } of expectedReductions) {
+    const env = environment();
+    const player = { id: 10, teamId: 1, mediaFreeOn: "2026-09-20" };
+    env.state.staff.push({ id: 1, role: "media_trainer", tier, name: "Media" });
+    env.state.players = [player];
+    env.state.mediaOffers = [{ id: 7, pid: player.id }];
+    installStaffAction(env, {
+      playerById: (state, id) => state.players.find((item) => item.id === id),
+      acceptMediaOffer: () => ({ ok: true, until: "2026-09-10" })
+    });
+
+    env.engine.acceptMediaOffer(env.state, 7);
+    const expectedDate = new Date(Date.UTC(2026, 8, 20 - days)).toISOString().slice(0, 10);
+    assert.equal(player.mediaFreeOn, expectedDate);
+  }
+
+  const env = environment();
+  const player = { id: 10, teamId: 1, mediaFreeOn: "2026-09-12" };
+  env.state.staff.push({ id: 1, role: "media_trainer", tier: "best", name: "Media" });
+  env.state.players = [player];
+  env.state.mediaOffers = [{ id: 7, pid: player.id }];
+  installStaffAction(env, {
+    playerById: (state, id) => state.players.find((item) => item.id === id),
+    acceptMediaOffer: () => ({ ok: true, until: "2026-09-10" })
+  });
+
+  env.engine.acceptMediaOffer(env.state, 7);
+  assert.equal(player.mediaFreeOn, "2026-09-11");
 });
 
 test("Mental Coach reduces user-team form loss by its tier percentage", () => {
@@ -562,6 +622,7 @@ test("Playstyle Coach develops only participating matching players once per comp
   assert.equal(players[3].ratingExact, 73);
   assert.equal(players[4].ratingExact, 99);
   assert.equal(env.state.inbox.length, 1);
+  assert.equal(env.state.inbox[0].type, "board");
   assert.equal(env.state.nextId, 13);
   assert.match(env.state.inbox[0].body, /gained \+0\.05 rating/);
   const report = env.state.inbox[0].data.staffReworkPlaystyleReport;
@@ -1164,6 +1225,88 @@ test("Staff Rework staff persist and Auto-Train runs for orgless teams", () => {
   assert.equal(state.staff[0].role, "assistant_coach");
 });
 
+test("Orgless Playstyle Coach reports and rolls on the internal league result path", () => {
+  const env = environment();
+  const state = env.state;
+  const player = { id: 1, name: "Orgless Player", rating: 70, ratingExact: 70, potential: 90 };
+  const fixture = {
+    id: 41,
+    homeId: 1,
+    awayId: 2,
+    homeWins: 2,
+    awayWins: 1,
+    played: false,
+    games: [{ homeLines: [{ id: player.id }], awayLines: [{ id: 2 }] }]
+  };
+  state.teams[0].orgless = true;
+  state.u64 = {};
+  state.teams[0].playerIds = [player.id];
+  state.players = [player];
+  state.playstyles = { 1: { main: "anticipate", extra: [] } };
+  state.fixtures = [fixture];
+  state.inbox = [];
+  installStaffAction(env, {
+    playerById: (save, id) => save.players.find((item) => item.id === id),
+    reachableCeiling: (item) => item.potential
+  });
+  staff.hire(env.hub, env.engine, state, { role: "playstyle_coach", tier: "bad" });
+  staff.addonData(env.hub, state).playstyleFocus = "anticipate";
+
+  state.staff = [];
+  env.engine.applyUserResult(state, fixture, { homeGoals: 2, oppGoals: 1 }, () => 0);
+
+  assert.equal(state.inbox.length, 1);
+  assert.equal(state.inbox[0].title, "Playstyle Coach development report");
+  assert.equal(state.inbox[0].data.staffReworkPlaystyleReport.fixtureId, fixture.id);
+  assert.equal(player.ratingExact, 70.05);
+  assert.equal(state.staff.length, 1);
+  assert.equal(state.staff[0].role, "playstyle_coach");
+});
+
+test("Orgless Playstyle Coach processes a completed fixture on nextUserSeries", () => {
+  const env = environment();
+  const state = env.state;
+  const player = { id: 1, name: "Orgless Player", rating: 70, ratingExact: 70, potential: 90 };
+  const fixture = {
+    id: 42,
+    homeId: 1,
+    awayId: 2,
+    homeWins: 2,
+    awayWins: 1,
+    played: true,
+    games: [{ homeLines: [{ id: player.id }], awayLines: [{ id: 2 }] }]
+  };
+  state.teams[0].orgless = true;
+  state.u64 = {};
+  state.teams[0].playerIds = [player.id];
+  state.players = [player];
+  state.playstyles = { 1: { main: "anticipate", extra: [] } };
+  state.fixtures = [fixture];
+  state.inbox = [];
+  installStaffAction(env, {
+    playerById: (save, id) => save.players.find((item) => item.id === id),
+    reachableCeiling: (item) => item.potential,
+    nextUserSeries: (save, _random, fixtureId) => {
+      save.fixtures = save.fixtures.filter((item) => item.id !== fixtureId);
+      return null;
+    }
+  });
+  staff.hire(env.hub, env.engine, state, { role: "playstyle_coach", tier: "bad" });
+  staff.addonData(env.hub, state).playstyleFocus = "anticipate";
+
+  state.staff = [];
+  env.engine.nextUserSeries(state, () => 0, fixture.id);
+  state.inbox = state.inbox.filter((message) => message.type !== "board");
+
+  assert.equal(state.inbox.length, 1);
+  assert.equal(state.inbox[0].type, "info");
+  assert.equal(state.inbox[0].title, "Playstyle Coach development report");
+  assert.equal(state.inbox[0].data.staffReworkPlaystyleReport.fixtureId, fixture.id);
+  assert.equal(player.ratingExact, 70.05);
+  assert.equal(state.staff.length, 1);
+  assert.equal(state.staff[0].role, "playstyle_coach");
+});
+
 test("orgless Staff Rework staff are restored when the club signs with an organization", () => {
   const env = environment();
   const state = env.state;
@@ -1311,8 +1454,8 @@ test("assistant coach cooldown and training gain apply through engine hooks", ()
   assert.equal(result.ok, true);
   assert.equal(state.training.lastDate, state.currentDate);
   assert.ok(state.players[0].ratingExact > 71);
-  assert.equal(env.engine.sponsorIncome(state, state.teams[0]), 1200);
-  assert.equal(env.engine.bumpFollowers(state, state.players[0], 100), 120);
+  assert.equal(env.engine.sponsorIncome(state, state.teams[0]), 1300);
+  assert.equal(env.engine.bumpFollowers(state, state.players[0], 100), 130);
 
   const data = env.hub.data(state);
   Object.assign(data, {

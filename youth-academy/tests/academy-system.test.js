@@ -165,9 +165,9 @@ test("facility purchase and upgrades unlock the three academy capacities", () =>
 
 test("the Engineer discounts Academy build and upgrade prices", () => {
   const expected = {
-    bad: [190000, 475000, 950000],
-    mid: [180000, 450000, 900000],
-    best: [160000, 400000, 800000]
+    bad: [170000, 425000, 850000],
+    mid: [150000, 375000, 750000],
+    best: [120000, 300000, 600000]
   };
 
   for (const [tier, costs] of Object.entries(expected)) {
@@ -450,12 +450,12 @@ test("academy monthly rent uses the Engineer discount and records unpaid rent", 
   const env = environment({ budget: 5000000 });
   academySystem.buyOrUpgrade(env.hub, env.engine, env.state, "buy");
   env.state.staff = [{ role: "engineer", tier: "best" }];
-  assert.equal(academySystem.view(env.hub, env.engine, env.state).monthlyRent, 2400);
+  assert.equal(academySystem.view(env.hub, env.engine, env.state).monthlyRent, 1800);
 
   env.state.currentDate = "2026-10-01";
   env.engine.advance(env.state);
-  assert.equal(env.state.teams[0].budget, 4797600);
-  assert.equal(env.state.ledger[1].amount, -2400);
+  assert.equal(env.state.teams[0].budget, 4798200);
+  assert.equal(env.state.ledger[1].amount, -1800);
   assert.equal(env.state.ledger[1].note, "Youth Academy rent and upkeep");
 
   const arrearsEnv = environment({ budget: 200000 });
@@ -657,10 +657,10 @@ test("academy coach makes weekly probabilistic rating gains only while players r
 
   env.state.currentDate = "2026-11-01";
   env.engine.advance(env.state);
-  let academyProspect = env.hub.data(env.state).youthAcademy.academyProspects[0];
+  const academyProspect = env.hub.data(env.state).youthAcademy.academyProspects[0];
   const gain = academyProspect.ratingExact - originalRating;
-  assert.ok(gain >= 0 && gain <= 2);
-  assert.equal(gain * 2, Math.round(gain * 2));
+  assert.ok(gain >= 0 && gain <= academyProspect.potential - originalRating);
+  assert.ok(Math.abs(gain / 0.2 - Math.round(gain / 0.2)) < 1e-8);
   assert.equal(academyProspect.rating, Math.round(academyProspect.ratingExact));
 
   const signed = academySystem.signYouthContract(env.hub, env.engine, env.state, {
@@ -691,20 +691,30 @@ test("weekly academy-coach growth follows each tier's chance and increase", () =
       env.state.currentDate = "2026-09-" + String(day).padStart(2, "0");
       academySystem.tickYouthDevelopment(env.hub, env.state);
     }
-    return academy.academyProspects;
+    return {
+      prospects: academy.academyProspects,
+      progress: academy.developmentProgress
+    };
   }
 
   const tierI = growthFor("bad");
   const tierII = growthFor("mid");
   const tierIII = growthFor("best");
-  const countGrowth = (prospects, amount) =>
-    prospects.filter((prospect) => prospect.ratingExact === 50 + amount).length;
-  assert.ok(countGrowth(tierI, 0.5) >= 20 && countGrowth(tierI, 0.5) <= 60);
-  assert.ok(countGrowth(tierII, 0.5) >= 60 && countGrowth(tierII, 0.5) <= 100);
-  assert.ok(countGrowth(tierIII, 0.5) >= 100 && countGrowth(tierIII, 0.5) <= 140);
-  assert.ok(tierI.every((prospect) => prospect.ratingExact === 50 || prospect.ratingExact === 50.5));
-  assert.ok(tierII.every((prospect) => prospect.ratingExact === 50 || prospect.ratingExact === 50.5));
-  assert.ok(tierIII.every((prospect) => prospect.ratingExact === 50 || prospect.ratingExact === 50.5));
+  const countGrowth = (academy) =>
+    academy.prospects.filter((prospect) => prospect.ratingExact > 50).length;
+  assert.ok(countGrowth(tierI) >= 60 && countGrowth(tierI) <= 100);
+  assert.ok(countGrowth(tierII) >= 90 && countGrowth(tierII) <= 150);
+  assert.ok(countGrowth(tierIII) >= 130 && countGrowth(tierIII) <= 190);
+  for (const academy of [tierI, tierII, tierIII]) {
+    const progressById = new Map(academy.progress.map((entry) => [entry.prospectId, entry]));
+    assert.ok(academy.prospects.some((prospect) =>
+      progressById.get(prospect.id).successfulRolls >= 2));
+    for (const prospect of academy.prospects) {
+      const progress = progressById.get(prospect.id);
+      assert.equal(progress.successfulRollsComplete, true);
+      assert.ok(Math.abs((prospect.ratingExact - 50) - progress.successfulRolls * 0.2) < 1e-8);
+    }
+  }
 });
 
 test("weekly Academy growth stops at potential and safely handles old records without potential", () => {
@@ -742,10 +752,16 @@ test("monthly Academy development reports list actual rating gains and create in
   const academy = academySystem.academyData(env.hub, env.state);
   academy.tier = 1;
   academy.academyProspects = [{
-    id: 1, name: "Academy Prospect", status: "academy", rating: 50, ratingExact: 50
+    id: 1, name: "Academy Prospect", status: "academy", rating: 50, ratingExact: 50, potential: 99
   }];
   academy.developmentProgress = [{
-    prospectId: 1, name: "Academy Prospect", startingRating: 50, currentRating: 50, ratingGain: 0
+    prospectId: 1,
+    name: "Academy Prospect",
+    startingRating: 50,
+    currentRating: 50,
+    ratingGain: 0,
+    successfulRolls: 0,
+    successfulRollsComplete: true
   }];
   academy.developmentMonth = "2026-09";
   academy.developmentLastDate = "2026-09-01";
@@ -759,9 +775,39 @@ test("monthly Academy development reports list actual rating gains and create in
   assert.equal(report.prospects[0].name, "Academy Prospect");
   assert.equal(report.prospects[0].startingRating, 50);
   assert.equal(report.prospects[0].currentRating, academy.academyProspects[0].ratingExact);
-  assert.equal(report.prospects[0].ratingGain, report.prospects[0].currentRating - 50);
+  assert.ok(Math.abs(report.prospects[0].ratingGain -
+    (report.prospects[0].currentRating - 50)) < 1e-8);
+  assert.ok(Number.isInteger(report.prospects[0].successfulRolls));
+  assert.ok(Math.abs(report.prospects[0].ratingGain -
+    report.prospects[0].successfulRolls * 0.2) < 1e-8);
   assert.equal(env.state.inbox[0].data.rlcYouthDevelopmentReport, report.id);
   assert.match(env.state.inbox[0].title, /2026-09/);
+});
+
+test("legacy Academy development progress keeps its unknown roll count safe", () => {
+  const env = environment();
+  const academy = academySystem.academyData(env.hub, env.state);
+  academy.tier = 1;
+  academy.academyProspects = [{
+    id: 1, name: "Legacy Prospect", status: "academy", rating: 50, ratingExact: 50, potential: 99
+  }];
+  academy.developmentProgress = [{
+    prospectId: 1,
+    name: "Legacy Prospect",
+    startingRating: 50,
+    currentRating: 50,
+    ratingGain: 0
+  }];
+  academy.developmentMonth = "2026-09";
+  academy.developmentLastDate = "2026-09-01";
+  env.state.staff = [{ role: "youth_coach", tier: "best" }];
+  env.state.currentDate = "2026-10-01";
+
+  academySystem.tickYouthDevelopment(env.hub, env.state);
+
+  const entry = academy.developmentReports[0].prospects[0];
+  assert.ok(Number.isInteger(entry.successfulRolls));
+  assert.equal(entry.successfulRollsComplete, false);
 });
 
 test("signing a youth contract removes it from the academy roster and frees academy capacity", () => {

@@ -8,7 +8,7 @@ The Youth Academy is a facility card in the Club Business window:
 - Build Tier I for 200,000 before Engineer discounts; it accommodates 2 signed youth players.
 - Upgrade to Tier II for 500,000 (capacity 3), then Tier III for 1,000,000 (capacity 4).
 - Prices use the same real/legacy economy scaling as other Club Business facilities.
-- The Engineer discounts Academy build and upgrade prices by 5%/10%/20%, as well as rent.
+- The Engineer discounts Academy build and upgrade prices and rent by 15%/25%/40% at Tiers I/II/III.
 
 Once built, the Youth Academy option in Transfers becomes available. Its searchable,
 scrollable country list contains all 204 game countries; choosing a country automatically
@@ -33,7 +33,7 @@ the 99 potential cap).
 Reports remain monthly at every tier.
 The Youth Development Coach adds +1/+2/+3 to the prospect's potential, and the bonus is
 preserved when the player signs. The Engineer discounts Academy prices and rent by
-5%/10%/20%.
+15%/25%/40% at Tiers I/II/III.
 Academy rent is charged monthly at 1.5% of the facility's total purchase and upgrade
 cost, recorded in the ledger. Staff Rework does not generate monthly expense mail.
 
@@ -47,13 +47,14 @@ two-year contract or remove it to free the Academy place. The Academy roster hea
 shows only currently enrolled youth players against the facility's capacity. Reports and
 prospects are generated deterministically from the assignment and report month, so
 advancing or loading a save does not reroll a report.
-The Youth Development Coach gives enrolled Academy players a weekly chance to improve:
-Tier I has a 10% chance of +0.5 rating, Tier II a 20% chance of +0.5, and Tier III a
-30% chance of +0.5. Growth cannot exceed the player's potential. Displayed ratings are
-whole numbers. Growth stops once a player
-receives a normal-squad contract. A monthly inbox report summarizes each Academy
-player's rating gain. The roster also provides a history of recent monthly starting
-ratings, current ratings, and gains. Academy prospects also age by one year when a new
+The Youth Development Coach gives enrolled Academy players weekly rating rolls:
+Tier I has a 20% chance per roll, Tier II a 30% chance, and Tier III a 40% chance
+to gain +0.2 rating. After each successful roll, that prospect rolls again for the
+same week until a roll fails. Growth cannot exceed the player's potential. Growth
+stops once a player receives a normal-squad contract. A monthly inbox report shows
+starting and current ratings to two decimals, rating gained, and successful roll count.
+The roster also provides a history of recent monthly starting ratings, current ratings,
+gains, and successful rolls. Academy prospects also age by one year when a new
 season starts;
 players signed into the main squad continue to age through the game's normal season
 rollover.
