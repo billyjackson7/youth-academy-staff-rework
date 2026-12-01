@@ -28,7 +28,9 @@ function environment(options) {
       if (!save.hubPlusData) save.hubPlusData = {};
       if (!save.hubPlusData["staff-rework"]) save.hubPlusData["staff-rework"] = {};
       return save.hubPlusData["staff-rework"];
-    }
+    },
+    has: (save, addon) => !!save && !!save.hubPlus && Array.isArray(save.hubPlus.on) &&
+      save.hubPlus.on.includes(addon)
   };
   return { state, engine, hub, snapshotHandlers };
 }
@@ -43,6 +45,15 @@ function installStaffAction(env, overrides) {
     FACILITIES: [],
     TRAIN_COOLDOWN_DAYS: 7,
     generateLeague: () => env.state,
+    seedStaff: (state) => {
+      if (!Array.isArray(state.staff)) state.staff = [];
+      if (state.staff.length) return;
+      state.staff.push(
+        { id: 1, role: "scout", name: "Scout One", wage: 300 },
+        { id: 2, role: "scout", name: "Scout Two", wage: 300 },
+        { id: 3, role: "scout", name: "Scout Three", wage: 300 }
+      );
+    },
     advance: () => ({ ok: true }),
     startScouting: () => ({ ok: true }),
     trainingReady: () => true,
@@ -92,6 +103,39 @@ function installStaffAction(env, overrides) {
   staff.install(env.hub);
   return handlers.staff;
 }
+
+test("Staff Rework keeps empty Manager staff empty during the base save migration", () => {
+  const env = environment();
+  const seedStaff = (state) => {
+    if (!Array.isArray(state.staff)) state.staff = [];
+    if (state.staff.length) return;
+    state.staff.push(
+      { id: 1, role: "scout", name: "Scout One", wage: 300 },
+      { id: 2, role: "scout", name: "Scout Two", wage: 300 },
+      { id: 3, role: "scout", name: "Scout Three", wage: 300 }
+    );
+  };
+  installStaffAction(env, {
+    seedStaff,
+    isPlayerCareer: (state) => state.mode === "player"
+  });
+
+  env.state.hubPlus = { on: ["staff-rework"] };
+  env.engine.seedStaff(env.state);
+  assert.deepEqual(env.state.staff, []);
+
+  env.state.hubPlus.on = [];
+  env.engine.seedStaff(env.state);
+  assert.equal(env.state.staff.length, 3);
+
+  const playerState = {
+    mode: "player",
+    staff: [],
+    hubPlus: { on: ["staff-rework"] }
+  };
+  env.engine.seedStaff(playerState);
+  assert.equal(playerState.staff.length, 3);
+});
 
 test("Tier II hiring has no signing fee and stores a staff wage", () => {
   const env = environment();

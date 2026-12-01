@@ -932,6 +932,16 @@ function install(hub) {
     dateDistance: (from, to) => dateDistance(engine, from, to)
   });
 
+  wrap("seedStaff", function (original, args) {
+    const state = args[0];
+    if (state && isManager(engine, state) &&
+        typeof hub.has === "function" && hub.has(state, "staff-rework")) {
+      staffFor(state);
+      return;
+    }
+    return original.apply(this, args);
+  });
+
   wrap("generateLeague", function (original, args) {
     const state = original.apply(this, args);
     if (state && isManager(engine, state) && state.currentDate === state.startDate) {

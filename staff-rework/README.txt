@@ -55,6 +55,10 @@ namespace. A legacy cpStaff settings object is read once when the add-on first
 initializes; the original save data is not deleted. If a save carries the
 legacy Career+ autoTrain flag, it is turned off so Auto-Train is controlled by
 the Assistant Coach instead of running twice.
+New Manager careers start with an empty staff roster. Staff Rework also
+prevents the game's load-time default Scout seeding from repopulating an empty
+roster in Manager saves where Staff Rework is active; other careers are
+unaffected.
 Finance bill rows identify each hired staff member by their Staff Rework role
 and tier. The Staff tab shows each hired member's current tier effect beside
 their weekly wage; the tier selector labels the effect of the selected tier.
