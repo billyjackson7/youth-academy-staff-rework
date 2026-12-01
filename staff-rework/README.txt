@@ -83,7 +83,7 @@ Tier II unlocks Auto-Fill and skip-ceiling; Tier III unlocks all slot-selection
 strategies as well.
 
 Engineer: Discounts facility purchase and upgrade costs, as well as monthly
-facility rent/upkeep, by 5%/10%/20% at Tiers I/II/III. This also applies to
+facility rent/upkeep, by 15%/25%/40% at Tiers I/II/III. This also applies to
 supported Club Business facility purchases and Youth Academy construction or
 upgrades.
 

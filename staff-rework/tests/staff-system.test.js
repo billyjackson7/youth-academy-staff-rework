@@ -130,13 +130,15 @@ test("Assistant Coach tier descriptions explain the Auto-Train preference unlock
   assert.match(coachRole.tiers[2].desc, /3 days.*15%.*all slot-selection strategies/);
 });
 
-test("Engineer role descriptions include facility purchase pricing", () => {
+test("Engineer tiers describe their facility purchase and upkeep discounts", () => {
   const env = environment();
   const engineerRole = staff.reportFor(env.hub, env.state, env.engine).roles
     .find((role) => role.key === "engineer");
 
   assert.match(engineerRole.summary, /facility purchase and upgrade costs.*monthly facility rent\/upkeep/);
-  assert.match(engineerRole.tiers[0].desc, /5% off facility purchase and upgrade costs.*5% off monthly facility rent\/upkeep/);
+  assert.match(engineerRole.tiers[0].desc, /15% off facility purchase and upgrade costs.*15% off monthly facility rent\/upkeep/);
+  assert.match(engineerRole.tiers[1].desc, /25% off facility purchase and upgrade costs.*25% off monthly facility rent\/upkeep/);
+  assert.match(engineerRole.tiers[2].desc, /40% off facility purchase and upgrade costs.*40% off monthly facility rent\/upkeep/);
 });
 
 test("Youth Development Coach descriptions explain weekly Academy rating chances", () => {

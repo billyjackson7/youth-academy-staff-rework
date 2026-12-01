@@ -102,7 +102,7 @@ function environment(options) {
     compatibility.install(hub, engine, {
       isManager: (save) => !!save && save.mode === "manager",
       teamFor: (save) => engine.teamById(save, save.userTeamId),
-      engineerDiscount: (save) => save.staff.some((member) => member.role === "engineer") ? 0.05 : 0,
+      engineerDiscount: (save) => save.staff.some((member) => member.role === "engineer") ? 0.15 : 0,
       mediaBonus: (save) => save.staff.some((member) => member.role === "media_trainer") ? 0.05 : 0,
       dateAdd: addDays,
       dateDistance
@@ -116,14 +116,14 @@ test("Staff Rework applies Engineer discounts to default Club Business prices an
   const { state, engine } = env;
   const store = engine.rlcBusiness.view(state).list.find((item) => item.key === "store");
 
-  assert.equal(store.price, 8312500);
+  assert.equal(store.price, 7437500);
   assert.equal(store.affordable, true);
 
   const result = engine.rlcBusiness.buy(state, "store");
   assert.equal(result.ok, true);
-  assert.equal(result.cost, 8312500);
-  assert.equal(state.teams[0].budget, 187500);
-  assert.equal(state.ledger[0].amount, -8312500);
+  assert.equal(result.cost, 7437500);
+  assert.equal(state.teams[0].budget, 1062500);
+  assert.equal(state.ledger[0].amount, -7437500);
   assert.equal(engine.rlcBusiness.BUILDINGS.store.price, 250000);
 });
 
@@ -131,8 +131,8 @@ test("the Staff Rework installer reads real hired tiers for default Club Busines
   const { state, engine } = environment({ installStaff: true });
 
   const store = engine.rlcBusiness.view(state).list.find((item) => item.key === "store");
-  assert.equal(store.price, 8312500);
-  assert.equal(engine.rlcBusiness.buy(state, "store").cost, 8312500);
+  assert.equal(store.price, 7437500);
+  assert.equal(engine.rlcBusiness.buy(state, "store").cost, 7437500);
   const estimate = engine.rlcBusiness.weekly(state, "studio", 1);
   assert.equal(estimate.money, 73500);
   assert.equal(estimate.club, 2888);
@@ -140,7 +140,7 @@ test("the Staff Rework installer reads real hired tiers for default Club Busines
   state.staff.forEach((member) => { member.tier = "best"; });
   const tierThreeStore = engine.rlcBusiness.view(state).list.find((item) => item.key === "store");
   const tierThreeEstimate = engine.rlcBusiness.weekly(state, "studio", 0);
-  assert.equal(tierThreeStore.price, 7000000);
+  assert.equal(tierThreeStore.price, 5250000);
   assert.equal(tierThreeEstimate.money, 84000);
   assert.equal(tierThreeEstimate.club, 3000);
   assert.equal(tierThreeEstimate.player, 0.0048);

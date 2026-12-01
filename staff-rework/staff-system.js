@@ -90,9 +90,9 @@ const ROLES = {
     summary: "Discounts your club's facility purchase and upgrade costs, plus monthly facility rent/upkeep. Engineer tiers can be hired without an HQ unlock.",
     names: ["Pavel Rios", "Mira Stone", "Kenji Hale", "Amara Blake", "Dimitri Lane", "Nori Patel", "Sasha Quinn", "Felix Tan", "Ravi Mercer", "Yuna Park"],
     tiers: {
-      bad: { wage: 4500, realWage: 160, fee: 0, realFee: 0, discount: 0.05, desc: "5% off facility purchase and upgrade costs, and 5% off monthly facility rent/upkeep." },
-      mid: { wage: 10000, realWage: 320, fee: 0, realFee: 0, discount: 0.10, desc: "10% off facility purchase and upgrade costs, and 10% off monthly facility rent/upkeep." },
-      best: { wage: 18500, realWage: 600, fee: 0, realFee: 0, discount: 0.20, desc: "20% off facility purchase and upgrade costs, and 20% off monthly facility rent/upkeep." }
+      bad: { wage: 4500, realWage: 160, fee: 0, realFee: 0, discount: 0.15, desc: "15% off facility purchase and upgrade costs, and 15% off monthly facility rent/upkeep." },
+      mid: { wage: 10000, realWage: 320, fee: 0, realFee: 0, discount: 0.25, desc: "25% off facility purchase and upgrade costs, and 25% off monthly facility rent/upkeep." },
+      best: { wage: 18500, realWage: 600, fee: 0, realFee: 0, discount: 0.40, desc: "40% off facility purchase and upgrade costs, and 40% off monthly facility rent/upkeep." }
     }
   },
   physio: {
