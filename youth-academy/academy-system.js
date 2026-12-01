@@ -10,7 +10,18 @@ const ROSTER_MAX = 7;
 const REPORTS_PER_SCOUT = 28;
 const RENT_RATE = 0.015;
 const MAX_RENT_MONTHS = 60;
+const LOAN_FIXTURE_OPTIONS = [10, 15, 20, 25, 30, 35, 40, 45, 50];
+const LEGACY_LOAN_FIXTURE_OPTIONS = [3, 5, 7];
+const HAPPY_MORALE_THRESHOLD = 70;
+const LOAN_IMPORT_LIMIT = 1;
 const STAFF_TIERS = ["bad", "mid", "best"];
+const loanSchedule = require("../staff-rework/loan-schedule");
+const loanSystem = require("../staff-rework/loan-system");
+const LOAN_DEVELOPMENT_ODDS = {
+  bad: { win: 0.30, loss: 0.15 },
+  mid: { win: 0.40, loss: 0.20 },
+  best: { win: 0.50, loss: 0.25 }
+};
 const SCOUT_RANGE_WIDTHS = { bad: 30, mid: 20, best: 15 };
 const SCOUT_RATING_RANGE_WIDTHS = { bad: 15, mid: 10, best: 5 };
 const SCOUT_PROSPECT_COUNTS = { bad: [1, 2], mid: [2, 3], best: [4, 5] };
@@ -85,6 +96,14 @@ function academyData(hub, state) {
       developmentProgress: [],
       developmentReports: [],
       youthIds: [],
+      youthContractSeasons: {},
+      loanOffers: [],
+      loans: [],
+      loanHistory: [],
+      loanOfferWindow: null,
+      loanOffersSeen: [],
+      nextLoanOfferId: 1,
+      nextLoanId: 1,
       nextScoutId: 1,
       nextReportId: 1,
       nextProspectId: 1
@@ -100,6 +119,19 @@ function academyData(hub, state) {
   if (!Array.isArray(academy.developmentProgress)) academy.developmentProgress = [];
   if (!Array.isArray(academy.developmentReports)) academy.developmentReports = [];
   if (!Array.isArray(academy.youthIds)) academy.youthIds = [];
+  if (!academy.youthContractSeasons || typeof academy.youthContractSeasons !== "object" ||
+      Array.isArray(academy.youthContractSeasons)) {
+    academy.youthContractSeasons = {};
+  }
+  if (!Array.isArray(academy.loanOffers)) academy.loanOffers = [];
+  if (!Array.isArray(academy.loans)) academy.loans = [];
+  if (!Array.isArray(academy.loanHistory)) academy.loanHistory = [];
+  if (!Array.isArray(academy.loanOffersSeen)) academy.loanOffersSeen = [];
+  if (academy.loanOfferWindow !== null && typeof academy.loanOfferWindow !== "string") {
+    academy.loanOfferWindow = null;
+  }
+  if (!Number.isInteger(academy.nextLoanOfferId) || academy.nextLoanOfferId < 1) academy.nextLoanOfferId = 1;
+  if (!Number.isInteger(academy.nextLoanId) || academy.nextLoanId < 1) academy.nextLoanId = 1;
   if (!Number.isInteger(academy.tier) || academy.tier < 0 || academy.tier > 3) academy.tier = 0;
   if (!Number.isInteger(academy.nextScoutId) || academy.nextScoutId < 1) academy.nextScoutId = 1;
   const maxScoutId = academy.assignments.reduce((max, assignment) =>
@@ -115,7 +147,7 @@ function academyData(hub, state) {
     academy.rentMonth = monthOf(state.currentDate);
   }
   linkAssignmentsToStaffScouts(hub, state, academy);
-  academy.schemaVersion = 4;
+  academy.schemaVersion = 5;
   return academy;
 }
 
@@ -263,6 +295,11 @@ function randomFor(seed) {
 
 function randomInt(random, min, max) {
   return min + Math.floor(random() * (max - min + 1));
+}
+
+function isValidLoanOfferLength(fixtures) {
+  const count = Number(fixtures);
+  return LOAN_FIXTURE_OPTIONS.includes(count) || LEGACY_LOAN_FIXTURE_OPTIONS.includes(count);
 }
 
 function makeHandle(random, usedNames) {
@@ -757,6 +794,888 @@ function nextPlayerId(state) {
   return Math.max(maxPlayerId, maxTeamId) + 1;
 }
 
+function findTeam(engine, state, id) {
+  if (typeof engine.teamById === "function") return engine.teamById(state, id);
+  return (state.teams || []).find((team) => team && String(team.id) === String(id)) || null;
+}
+
+function hasId(ids, id) {
+  return Array.isArray(ids) && ids.some((item) => String(item) === String(id));
+}
+
+function activeLoanForPlayer(academy, playerId) {
+  return academy.loans.find((loan) => loan && String(loan.playerId) === String(playerId)) || null;
+}
+
+function reservedLoanSlots(state, teamId) {
+  return loanSystem.parentLoanReservations(state, teamId).length;
+}
+
+function reservedLoanImports(engine, state, team) {
+  return loanSystem.parentLoanImportReservations(engine, state, team.id);
+}
+
+function loanManagerCapacity(state) {
+  return loanSystem.loanManagerCapacity(state);
+}
+
+function loanManagerTier(state) {
+  return loanSystem.loanManagerTier(state) || STAFF_TIERS[0];
+}
+
+function regionKey(region) {
+  return String(region || "").toLowerCase().replace(/_b$/, "");
+}
+
+function isImportForTeam(player, team) {
+  const home = regionKey(player && player.home);
+  const region = regionKey(team && team.region);
+  return !!home && !!region && home !== region;
+}
+
+function importCount(engine, state, team) {
+  return (Array.isArray(team && team.playerIds) ? team.playerIds : [])
+    .map((id) => findPlayer(state, engine, id))
+    .filter((player) => player && !player.retired && isImportForTeam(player, team))
+    .length;
+}
+
+function warnInvalidSeasonDates(hub, academy, state) {
+  const season = String(state && state.season || "unknown");
+  if (academy.loanSeasonDateWarning === season) return;
+  academy.loanSeasonDateWarning = season;
+  if (typeof hub.log === "function") {
+    hub.log("Youth Academy could not determine the season dates for loan scheduling; a valid startDate and season are required.");
+  }
+}
+
+function seasonOfferOptions(remainingFixtures) {
+  return loanSchedule.seasonOfferOptions(remainingFixtures);
+}
+
+function appendLoanInboxMessage(state, title, body, data) {
+  if (!Array.isArray(state.inbox)) state.inbox = [];
+  const maxInboxId = state.inbox.reduce((max, message) =>
+    Math.max(max, Number(message && message.id) || 0), 0);
+  const id = Math.max(Number(state.nextId) || 1, maxInboxId + 1);
+  state.nextId = id + 1;
+  state.inbox.push({
+    id,
+    date: state.currentDate || null,
+    unread: true,
+    resolved: false,
+    type: "board",
+    title,
+    body,
+    data: data || {}
+  });
+}
+
+function appendLoanOfferMail(state, offer) {
+  const split = offer.wageSplit || loanSystem.loanWageSplit(null);
+  appendLoanInboxMessage(state, "Loan offer for " + offer.playerName,
+    offer.clubName + " have offered to loan " + offer.playerName + " for " +
+      offer.fixtures + " fixtures with a weekly wage split of " + split.parentPercent +
+      "% for your club and " + split.hostPercent + "% for the host. Review the offer in Transfers > Youth Academy.",
+    { rlcYouthLoanOffer: offer.id });
+}
+
+function monthlyLoanStats(loan, month) {
+  if (!loan.monthlyReportData || typeof loan.monthlyReportData !== "object") {
+    loan.monthlyReportData = {};
+  }
+  if (!loan.monthlyReportData[month]) {
+    loan.monthlyReportData[month] = {
+      fixtures: 0,
+      wins: 0,
+      losses: 0,
+      aggregateSwiss: 0,
+      ratingBefore: null,
+      ratingAfter: null,
+      ratingGain: 0,
+      returnMessage: null,
+      rollsByTier: {}
+    };
+  }
+  return loan.monthlyReportData[month];
+}
+
+function recordLoanMonthlyProgress(hub, state, loan, development, fixture, returnMessage, aggregateSwiss) {
+  const month = monthOf((aggregateSwiss ? null : fixture.date) || state.currentDate);
+  if (!month) return;
+  if (!loan.reportMonth) loan.reportMonth = month;
+  const stats = monthlyLoanStats(loan, month);
+  stats.fixtures++;
+  if (development.outcome === "win") stats.wins++;
+  else stats.losses++;
+  if (aggregateSwiss) stats.aggregateSwiss++;
+  const tierRolls = stats.rollsByTier[development.managerTier] ||
+    (stats.rollsByTier[development.managerTier] = { wins: 0, losses: 0 });
+  if (development.outcome === "win") tierRolls.wins++;
+  else tierRolls.losses++;
+  if (stats.ratingBefore == null) stats.ratingBefore = development.ratingBefore;
+  stats.ratingAfter = development.ratingAfter;
+  stats.ratingGain += Number(development.ratingGain) || 0;
+  stats.returnMessage = returnMessage || stats.returnMessage;
+  if (loan.fixturesRemaining <= 0 && loan.returnReason === "completed" && !loan.finalReportSent) {
+    let reportMonth = loan.reportMonth || month;
+    let monthsSent = 0;
+    while (reportMonth < month && monthsSent < 36) {
+      const previousStats = monthlyLoanStats(loan, reportMonth);
+      appendLoanMonthlyMail(state, loan, reportMonth, previousStats);
+      delete loan.monthlyReportData[reportMonth];
+      reportMonth = nextMonth(reportMonth);
+      monthsSent++;
+    }
+    appendLoanMonthlyMail(state, loan, month, stats, true);
+    delete loan.monthlyReportData[month];
+    loan.reportMonth = nextMonth(month);
+    loan.finalReportSent = true;
+  }
+  if (loan.status === "returned") {
+    const academy = academyData(hub, state);
+    const archivedLoan = academy && academy.loanHistory.find((item) =>
+      item && Number(item.id) === Number(loan.id));
+    if (archivedLoan) Object.assign(archivedLoan, loan);
+  }
+}
+
+function appendLoanMonthlyMail(state, loan, month, stats, finalReport) {
+  stats = stats || monthlyLoanStats(loan, month);
+  const summary = stats.fixtures
+    ? loan.hostClubName + " completed " + stats.fixtures +
+      (stats.fixtures === 1 ? " host-club fixture in " : " host-club fixtures in ") + month +
+      ": " + stats.wins + (stats.wins === 1 ? " win, " : " wins, ") +
+      stats.losses + (stats.losses === 1 ? " loss." : " losses.")
+    : "No host-club fixtures were recorded for " + month + ".";
+  const rollSummary = Object.entries(stats.rollsByTier).map(([tier, counts]) => {
+    const tierIndex = STAFF_TIERS.indexOf(tier);
+    const tierName = tierIndex >= 0 ? ["I", "II", "III"][tierIndex] : "I";
+    const odds = LOAN_DEVELOPMENT_ODDS[tier] || LOAN_DEVELOPMENT_ODDS.bad;
+    const rolls = [];
+    if (counts.wins) rolls.push(counts.wins + (counts.wins === 1 ? " win roll" : " win rolls") +
+      " at " + Math.round(odds.win * 100) + "%");
+    if (counts.losses) rolls.push(counts.losses + (counts.losses === 1 ? " loss roll" : " loss rolls") +
+      " at " + Math.round(odds.loss * 100) + "%");
+    return rolls.length ? "Tier " + tierName + ": " + rolls.join(", ") + "." : null;
+  }).filter(Boolean);
+  const ratingBefore = stats.ratingBefore == null ? NaN : Number(stats.ratingBefore);
+  const ratingAfter = stats.ratingAfter == null ? NaN : Number(stats.ratingAfter);
+  const ratingSummary = Number.isFinite(ratingBefore) && Number.isFinite(ratingAfter)
+    ? "Rating: " + ratingBefore.toFixed(2) + " to " + ratingAfter.toFixed(2) + "."
+    : null;
+  const developmentSummary = stats.ratingGain > 0
+    ? "Development this month: +" + Number(stats.ratingGain).toFixed(2) + " rating."
+    : "No rating gain this month.";
+  const wageSplit = loanSystem.loanWageSplit(loan);
+  let endStatus = stats.returnMessage;
+  if (!endStatus && loan.returnPending) {
+    endStatus = "The loan term is complete; return is pending.";
+  } else if (!endStatus && loan.status === "returned") {
+    endStatus = loan.returnReason === "recalled"
+      ? "The player was recalled and has returned to your club."
+      : "The loan has ended and the player has returned to your club.";
+  } else if (!endStatus) {
+    endStatus = loan.fixturesRemaining + " host-club fixtures remain.";
+  }
+  const body = [
+    summary,
+    ...rollSummary,
+    developmentSummary,
+    "Weekly wage split (parent club / host club): " + wageSplit.parentPercent +
+      "% / " + wageSplit.hostPercent + "%.",
+    ratingSummary,
+    endStatus
+  ].filter(Boolean).join(" ");
+  const title = finalReport ? "Loan Manager final report: " : "Loan Manager monthly report: ";
+  appendLoanInboxMessage(state, title + loan.playerName + " (" + month + ")", body, {
+    rlcYouthLoanId: loan.id,
+    rlcYouthLoanMonth: month,
+    rlcYouthLoanFinal: finalReport === true
+  });
+}
+
+function tickLoanMonthlyReports(hub, state) {
+  const currentMonth = monthOf(state.currentDate);
+  if (!currentMonth) return;
+  const academy = academyData(hub, state);
+  for (const loan of academy.loans.concat(academy.loanHistory)) {
+    if (!loan || loan.finalReportSent) continue;
+    if (!loan.reportMonth) {
+      loan.reportMonth = loan.status === "returned"
+        ? monthOf(loan.returnedDate) || currentMonth
+        : currentMonth;
+    }
+    const returnedMonth = loan.status === "returned"
+      ? monthOf(loan.returnedDate) || loan.reportMonth
+      : null;
+    let reportMonth = loan.reportMonth;
+    let monthsSent = 0;
+    while (reportMonth < currentMonth &&
+        (!returnedMonth || reportMonth <= returnedMonth) && monthsSent < 36) {
+      const stats = monthlyLoanStats(loan, reportMonth);
+      appendLoanMonthlyMail(state, loan, reportMonth, stats);
+      delete loan.monthlyReportData[reportMonth];
+      reportMonth = nextMonth(reportMonth);
+      monthsSent++;
+    }
+    loan.reportMonth = reportMonth;
+  }
+}
+
+function loanHostCandidates(engine, state, player) {
+  return (state.teams || []).filter((team) => {
+    if (!team || String(team.id) === String(state.userTeamId) || team.national || !team.region) return false;
+    if (!Array.isArray(team.playerIds) || team.playerIds.length >= ROSTER_MAX) return false;
+    return importCount(engine, state, team) + (isImportForTeam(player, team) ? 1 : 0) <= LOAN_IMPORT_LIMIT;
+  });
+}
+
+function refreshLoanOffers(hub, engine, state) {
+  if (!isManager(engine, state)) return;
+  const academy = academyData(hub, state);
+  if (!loanManagerCapacity(state)) return;
+  const window = loanSchedule.transferWindowFor(hub, engine, state);
+  if (!window || typeof window.open !== "boolean") return;
+  if (!window.open) {
+    if (academy.loanOfferWindow) {
+      academy.loanOffers = academy.loanOffers.filter((offer) =>
+        offer && offer.windowKey !== academy.loanOfferWindow);
+      academy.loanOfferWindow = null;
+      academy.loanOffersSeen = [];
+    }
+    return;
+  }
+
+  const windowKey = String(state.season || 0) + ":" + String(window.kind || "transfer");
+  if (academy.loanOfferWindow !== windowKey) {
+    academy.loanOffers = [];
+    academy.loanOfferWindow = windowKey;
+    academy.loanOffersSeen = [];
+  }
+  const team = currentTeam(engine, state);
+  if (!team) return;
+  academy.loanOffers = academy.loanOffers.filter((offer) => {
+    if (!offer) return false;
+    const offeredPlayer = findPlayer(state, engine, offer.playerId);
+    return offeredPlayer && Number(offeredPlayer.contractSeasons) > 1;
+  });
+  const players = (Array.isArray(team.playerIds) ? team.playerIds : [])
+    .map((id) => findPlayer(state, engine, id))
+    .filter((player) => player && player.youthAcademy === true &&
+      Number(player.contractSeasons) > 1 &&
+      player.youthAcademyLoanListed === true && !activeLoanForPlayer(academy, player.id));
+  if (!players.length) return;
+  const dates = loanSchedule.seasonDates(state);
+  if (!dates) {
+    warnInvalidSeasonDates(hub, academy, state);
+    academy.loanOffers = [];
+    return;
+  }
+  academy.loanSeasonDateWarning = null;
+  if (String(state.currentDate || "").slice(0, 10) >= dates.recallDate) {
+    academy.loanOffers = [];
+    return;
+  }
+  for (const player of players) {
+    const seenKey = windowKey + ":" + String(player.id);
+    if (academy.loanOffersSeen.includes(seenKey)) continue;
+    const candidates = loanHostCandidates(engine, state, player).filter((host) =>
+      seasonOfferOptions(loanSchedule.bestCaseRemainingFixtures(hub, state, host, dates)).length > 0);
+    if (!candidates.length) continue;
+    const random = randomFor("youth-academy-loan-offer:" + academy.randomSeed + ":" +
+      windowKey + ":" + player.id);
+    const host = candidates[randomInt(random, 0, candidates.length - 1)];
+    const availableLengths = seasonOfferOptions(
+      loanSchedule.bestCaseRemainingFixtures(hub, state, host, dates)
+    );
+    const offer = {
+      id: academy.nextLoanOfferId++,
+      playerId: player.id,
+      playerName: player.name,
+      clubId: host.id,
+      clubName: host.name || host.tag || "Club",
+      region: host.region,
+      fixtures: availableLengths[randomInt(random, 0, availableLengths.length - 1)],
+      wageSplit: loanSystem.wageSplitForSeed("youth-academy-loan-wages:" +
+        academy.randomSeed + ":" + windowKey + ":" + player.id),
+      windowKey,
+      date: state.currentDate || null
+    };
+    academy.loanOffers.push(offer);
+    academy.loanOffersSeen.push(seenKey);
+    appendLoanOfferMail(state, offer);
+  }
+}
+
+function listYouthPlayerForLoan(hub, engine, state, payload) {
+  if (!isManager(engine, state)) return { ok: false, error: "Youth loans are only available in Manager Career." };
+  if (!loanManagerCapacity(state)) return { ok: false, error: "Hire a Loan Manager before listing youth players." };
+  const academy = academyData(hub, state);
+  const team = currentTeam(engine, state);
+  const player = findPlayer(state, engine, Number(payload.playerId));
+  if (!team || !player || player.youthAcademy !== true ||
+      String(player.teamId) !== String(team.id) || !hasId(team.playerIds, player.id)) {
+    return { ok: false, error: "Only a signed Youth Academy prospect in your club can be listed for loan." };
+  }
+  if (!Number.isFinite(Number(player.contractSeasons)) || Number(player.contractSeasons) <= 1) {
+    return { ok: false, error: "Signed Youth Academy players with one or fewer contract seasons cannot be listed for loan." };
+  }
+  if (activeLoanForPlayer(academy, player.id)) {
+    return { ok: false, error: "This player is already out on loan." };
+  }
+  player.youthAcademyLoanListed = true;
+  refreshLoanOffers(hub, engine, state);
+  return { ok: true, playerId: player.id };
+}
+
+function unlistYouthPlayerForLoan(hub, engine, state, payload) {
+  if (!isManager(engine, state)) return { ok: false, error: "Youth loans are only available in Manager Career." };
+  const academy = academyData(hub, state);
+  const player = findPlayer(state, engine, Number(payload.playerId));
+  if (!player || player.youthAcademy !== true) {
+    return { ok: false, error: "This signed Youth Academy player could not be found." };
+  }
+  if (activeLoanForPlayer(academy, player.id)) {
+    return { ok: false, error: "Recall the player before removing them from the loan list." };
+  }
+  player.youthAcademyLoanListed = false;
+  academy.loanOffers = academy.loanOffers.filter((offer) =>
+    offer && String(offer.playerId) !== String(player.id));
+  return { ok: true, playerId: player.id };
+}
+
+function acceptYouthLoanOffer(hub, engine, state, payload) {
+  if (!isManager(engine, state)) return { ok: false, error: "Youth loans are only available in Manager Career." };
+  if (state.pendingMatch != null) return { ok: false, error: "Finish the current match first." };
+  const academy = academyData(hub, state);
+  const managerCapacity = loanManagerCapacity(state);
+  if (!managerCapacity) return { ok: false, error: "Hire a Loan Manager before accepting a loan offer." };
+  const activeLoans = loanSystem.sharedActiveLoanCount(state);
+  if (activeLoans >= managerCapacity) {
+    return { ok: false, error: "Your Loan Manager has reached the active-loan capacity for this tier." };
+  }
+  const dates = loanSchedule.seasonDates(state);
+  if (!dates) {
+    warnInvalidSeasonDates(hub, academy, state);
+    return { ok: false, error: "The season dates are unavailable, so this loan cannot be accepted safely." };
+  }
+  if (String(state.currentDate || "").slice(0, 10) >= dates.recallDate) {
+    return { ok: false, error: "New loans cannot be accepted within seven days of the next season." };
+  }
+  refreshLoanOffers(hub, engine, state);
+  const offer = academy.loanOffers.find((item) => item && Number(item.id) === Number(payload.loanOfferId));
+  if (!offer || !isValidLoanOfferLength(offer.fixtures)) {
+    return { ok: false, error: "This loan offer is no longer available." };
+  }
+  const parent = currentTeam(engine, state);
+  const host = findTeam(engine, state, offer.clubId);
+  const player = findPlayer(state, engine, offer.playerId);
+  if (!parent || !host || !player || player.youthAcademy !== true ||
+      player.youthAcademyLoanListed !== true || String(player.teamId) !== String(parent.id) ||
+      !hasId(parent.playerIds, player.id) || !hasId((state.players || []).map((item) => item && item.id), player.id)) {
+    return { ok: false, error: "The player or club for this loan offer is no longer available." };
+  }
+  if (Number(offer.fixtures) > loanSchedule.bestCaseRemainingFixtures(hub, state, host, dates)) {
+    return { ok: false, error: "The host club no longer has enough best-case fixtures remaining this season." };
+  }
+  if (!Number.isFinite(Number(player.contractSeasons)) || Number(player.contractSeasons) <= 1) {
+    return { ok: false, error: "This player has one or fewer contract seasons remaining." };
+  }
+  if (!Array.isArray(host.playerIds) || host.playerIds.length >= ROSTER_MAX) {
+    return { ok: false, error: "The offering club no longer has roster space." };
+  }
+  if (importCount(engine, state, host) + (isImportForTeam(player, host) ? 1 : 0) > LOAN_IMPORT_LIMIT) {
+    return { ok: false, error: "The offering club has reached its import limit." };
+  }
+  const parentOccupancy = parent.playerIds.length + reservedLoanSlots(state, parent.id);
+  if (parentOccupancy > ROSTER_MAX) {
+    return { ok: false, error: "The club's roster and reserved loan-return places exceed the roster limit." };
+  }
+  if (importCount(engine, state, parent) +
+      reservedLoanImports(engine, state, parent) > LOAN_IMPORT_LIMIT) {
+    return { ok: false, error: "The club's import limit is already exceeded." };
+  }
+
+  const offerSplit = loanSystem.ensureOfferWageSplit(
+    offer, "youth-academy-loan-offer:" + academy.randomSeed + ":" + offer.id
+  );
+  parent.playerIds = parent.playerIds.filter((id) => String(id) !== String(player.id));
+  if (!hasId(host.playerIds, player.id)) host.playerIds.push(player.id);
+  player.teamId = host.id;
+  player.youthAcademyLoanListed = false;
+  const loan = {
+    id: academy.nextLoanId++,
+    playerId: player.id,
+    playerName: player.name,
+    parentTeamId: parent.id,
+    hostTeamId: host.id,
+    hostClubName: host.name || host.tag || "Club",
+    region: host.region,
+    fixturesTotal: Number(offer.fixtures),
+    fixturesRemaining: Number(offer.fixtures),
+    wageSplit: Object.assign({}, offerSplit),
+    startedDate: state.currentDate || null,
+    reportMonth: monthOf(state.currentDate),
+    monthlyReportData: {},
+    processedSeries: [],
+    swissProgress: swissRecordsForTeam(snapshotSwissRecords(state), host.id),
+    lastDevelopment: null
+  };
+  academy.loans.push(loan);
+  academy.loanOffers = academy.loanOffers.filter((item) =>
+    item && String(item.playerId) !== String(player.id));
+  return { ok: true, loan };
+}
+
+function returnYouthLoan(engine, state, academy, loan, reason) {
+  const parent = findTeam(engine, state, loan.parentTeamId);
+  const host = findTeam(engine, state, loan.hostTeamId);
+  const player = findPlayer(state, engine, loan.playerId);
+  if (!parent || !host || !player || !Array.isArray(parent.playerIds) || !Array.isArray(host.playerIds)) {
+    return { ok: false, error: "The loaned player or one of its clubs could not be found." };
+  }
+  const contractExpired = reason === "contract-season-ending" &&
+    Number(player.contractSeasons) <= 0;
+  const occupancy = parent.playerIds.length + reservedLoanSlots(state, parent.id);
+  if (occupancy > ROSTER_MAX) {
+    return { ok: false, error: "Free a roster place before recalling this player." };
+  }
+  if (importCount(engine, state, parent) +
+      reservedLoanImports(engine, state, parent) > LOAN_IMPORT_LIMIT) {
+    return { ok: false, error: "Free an import place before recalling this player." };
+  }
+  if (String(player.teamId) !== String(host.id) && !hasId(host.playerIds, player.id) &&
+      !contractExpired) {
+    return { ok: false, error: "The player is no longer registered with the loan club." };
+  }
+  host.playerIds = host.playerIds.filter((id) => String(id) !== String(player.id));
+  if (!hasId(parent.playerIds, player.id)) parent.playerIds.push(player.id);
+  player.teamId = parent.id;
+  const morale = Number(player.morale);
+  if (player.moraleStage !== "happy" || !Number.isFinite(morale) || morale < HAPPY_MORALE_THRESHOLD) {
+    player.morale = Math.min(100, Math.max(HAPPY_MORALE_THRESHOLD,
+      Number.isFinite(morale) ? morale : HAPPY_MORALE_THRESHOLD));
+    player.moraleStage = "happy";
+    player.wantsOut = false;
+    player.refusing = false;
+  }
+  if (reason === "contract-season-ending") {
+    player.contractSeasons = 1;
+  }
+  player.youthAcademyLoanListed = false;
+  academy.loans = academy.loans.filter((item) => item !== loan);
+  loan.status = "returned";
+  loan.returnedDate = state.currentDate || null;
+  loan.returnReason = reason;
+  academy.loanHistory.unshift(Object.assign({}, loan));
+  if (academy.loanHistory.length > 20) academy.loanHistory.length = 20;
+  return { ok: true, playerId: player.id, playerName: player.name };
+}
+
+function recallYouthLoan(hub, engine, state, payload) {
+  if (!isManager(engine, state)) return { ok: false, error: "Youth loans are only available in Manager Career." };
+  if (state.pendingMatch != null) return { ok: false, error: "Finish the current match first." };
+  const academy = academyData(hub, state);
+  const loan = academy.loans.find((item) => item && Number(item.id) === Number(payload.loanId) &&
+    String(item.parentTeamId) === String(state.userTeamId));
+  if (!loan) return { ok: false, error: "This youth loan is no longer active for your club." };
+  return returnYouthLoan(engine, state, academy, loan, "recalled");
+}
+
+function swissGroupIdentity(event, group) {
+  return String(event && event.id) + ":" + String(group && group.key);
+}
+
+function snapshotSwissRecords(state) {
+  const snapshot = {};
+  const events = state && state.uxMajors && Array.isArray(state.uxMajors.events)
+    ? state.uxMajors.events : [];
+  for (const event of events) {
+    if (!event || !event.swiss || !Array.isArray(event.sw)) continue;
+    for (const group of event.sw) {
+      const records = group && group.sw && group.sw.rec;
+      if (!records || typeof records !== "object") continue;
+      const teamRecords = {};
+      for (const [teamId, record] of Object.entries(records)) {
+        if (!record) continue;
+        teamRecords[String(teamId)] = {
+          wins: Math.max(0, Number(record.w) || 0),
+          losses: Math.max(0, Number(record.l) || 0)
+        };
+      }
+      snapshot[swissGroupIdentity(event, group)] = teamRecords;
+    }
+  }
+  return snapshot;
+}
+
+function swissRecordsForTeam(snapshot, teamId) {
+  const records = {};
+  for (const [groupId, teams] of Object.entries(snapshot || {})) {
+    const record = teams && teams[String(teamId)];
+    if (record) records[groupId] = { wins: record.wins, losses: record.losses };
+  }
+  return records;
+}
+
+function sampleSwissOutcomes(wins, losses, limit, seed) {
+  const outcomes = [];
+  for (let index = 1; index <= wins; index++) outcomes.push({ result: "win", index });
+  for (let index = 1; index <= losses; index++) outcomes.push({ result: "loss", index });
+  if (limit < outcomes.length) {
+    const random = randomFor(seed);
+    for (let index = outcomes.length - 1; index > 0; index--) {
+      const other = Math.floor(random() * (index + 1));
+      const value = outcomes[index];
+      outcomes[index] = outcomes[other];
+      outcomes[other] = value;
+    }
+  }
+  return outcomes.slice(0, limit);
+}
+
+function fixtureIdentity(fixture) {
+  return fixture && fixture.id != null ? "id:" + String(fixture.id) : fixture;
+}
+
+function snapshotPlayedFixtures(state, extraFixture) {
+  const played = new Set();
+  const fixtures = (state && Array.isArray(state.fixtures) ? state.fixtures : []).slice();
+  if (extraFixture) fixtures.push(extraFixture);
+  for (const fixture of fixtures) {
+    if (fixture && fixture.played) played.add(fixtureIdentity(fixture));
+  }
+  return played;
+}
+
+function fixtureSeriesKey(state, fixture, index) {
+  if (fixture.id != null) return String(fixture.id);
+  return [
+    state.currentDate || "",
+    fixture.homeId,
+    fixture.awayId,
+    fixture.homeWins,
+    fixture.awayWins,
+    index
+  ].join(":");
+}
+
+function processLoanFixture(hub, engine, state, fixture, index, options) {
+  if (!fixture || !fixture.played) return;
+  options = options || {};
+  const academy = academyData(hub, state);
+  const fixtureKey = fixtureSeriesKey(state, fixture, index);
+  const loans = academy.loans.slice();
+  const processed = [];
+  for (const loan of loans) {
+    if (!loan || loan.fixturesRemaining <= 0 ||
+        (String(fixture.homeId) !== String(loan.hostTeamId) &&
+          String(fixture.awayId) !== String(loan.hostTeamId))) continue;
+    if (options.loanId != null && String(options.loanId) !== String(loan.id)) continue;
+    if (!Array.isArray(loan.processedSeries)) loan.processedSeries = [];
+    if (loan.processedSeries.includes(fixtureKey)) continue;
+    loan.processedSeries.push(fixtureKey);
+    const player = findPlayer(state, engine, loan.playerId);
+    const aggregateSwiss = options.aggregateSwiss === true;
+    const hostWon = String(fixture.homeId) === String(loan.hostTeamId)
+      ? Number(fixture.homeWins) > Number(fixture.awayWins)
+      : Number(fixture.awayWins) > Number(fixture.homeWins);
+    const managerTier = loanManagerTier(state);
+    const odds = LOAN_DEVELOPMENT_ODDS[managerTier];
+    const chance = hostWon ? odds.win : odds.loss;
+    const amount = 0.05;
+    const current = player
+      ? Number(player.ratingExact == null ? player.rating : player.ratingExact)
+      : NaN;
+    const outcome = hostWon ? "win" : "loss";
+    let ratingAfter = current;
+    let developed = false;
+    let reason = "chance-missed";
+    if (player && Number.isFinite(current) && chance > 0) {
+      const random = randomFor("youth-academy-loan-development:" + academy.randomSeed +
+        ":" + loan.id + ":" + fixtureKey);
+      if (random() < chance) {
+        const reachable = typeof engine.reachableCeiling === "function"
+          ? Number(engine.reachableCeiling(player))
+          : Number(player.potential);
+        const ceiling = Math.min(99, Number.isFinite(reachable) ? reachable : 99);
+        ratingAfter = Math.min(ceiling, Number((current + amount).toFixed(10)));
+        developed = ratingAfter > current;
+        reason = developed ? "developed" : "at-ceiling";
+        if (developed) {
+          player.ratingExact = ratingAfter;
+          player.rating = Math.floor(ratingAfter + 1e-9);
+        }
+      }
+    }
+    loan.lastDevelopment = {
+      seriesId: fixtureKey,
+      managerTier,
+      outcome,
+      chance,
+      ratingGain: developed ? ratingAfter - current : 0,
+      ratingBefore: current,
+      ratingAfter: developed ? ratingAfter : current,
+      reason
+    };
+    loan.fixturesRemaining = Math.max(0, Number(loan.fixturesRemaining) - 1);
+    let returnMessage = null;
+    if (loan.fixturesRemaining === 0) {
+      const returned = returnYouthLoan(engine, state, academy, loan, "completed");
+      if (!returned.ok) {
+        loan.returnPending = true;
+        loan.returnReason = "completed";
+        returnMessage = "The loan term is complete; return pending: " + returned.error;
+        if (typeof hub.log === "function") hub.log("Youth Academy loan return failed: " + returned.error);
+      } else {
+        returnMessage = "The loan term is complete and the player has returned to your club.";
+      }
+    }
+    recordLoanMonthlyProgress(hub, state, loan, loan.lastDevelopment, fixture, returnMessage, aggregateSwiss);
+    processed.push({ loan, development: loan.lastDevelopment, returnMessage });
+  }
+  return processed;
+}
+
+function processNewLoanFixtures(hub, engine, state, previouslyPlayed, extraFixture) {
+  const fixtures = (state && Array.isArray(state.fixtures) ? state.fixtures : []).slice();
+  if (extraFixture) fixtures.push(extraFixture);
+  const seen = new Set();
+  for (let index = 0; index < fixtures.length; index++) {
+    const fixture = fixtures[index];
+    if (!fixture || !fixture.played) continue;
+    const identity = fixtureIdentity(fixture);
+    if (seen.has(identity)) continue;
+    seen.add(identity);
+    if (!previouslyPlayed.has(identity)) processLoanFixture(hub, engine, state, fixture, index);
+  }
+}
+
+function processNewSwissLoanResults(hub, engine, state, previousRecords) {
+  const academy = academyData(hub, state);
+  if (!academy.loans.length) return;
+  const currentRecords = snapshotSwissRecords(state);
+  for (const loan of academy.loans.slice()) {
+    if (!loan || loan.fixturesRemaining <= 0) continue;
+    if (!loan.swissProgress || typeof loan.swissProgress !== "object") {
+      loan.swissProgress = swissRecordsForTeam(previousRecords, loan.hostTeamId);
+    }
+    const progress = loan.swissProgress;
+    for (const [groupId, teams] of Object.entries(currentRecords)) {
+      const current = teams && teams[String(loan.hostTeamId)];
+      if (!current) continue;
+      const previous = progress[groupId] ||
+        (previousRecords[groupId] && previousRecords[groupId][String(loan.hostTeamId)]) ||
+        { wins: 0, losses: 0 };
+      const wins = Math.max(0, current.wins - previous.wins);
+      const losses = Math.max(0, current.losses - previous.losses);
+      const total = wins + losses;
+      if (!total) {
+        progress[groupId] = { wins: current.wins, losses: current.losses };
+        continue;
+      }
+      const countedFixtures = Math.min(total, Number(loan.fixturesRemaining));
+      const batchId = "swiss:" + groupId + ":" + String(loan.hostTeamId) + ":" +
+        current.wins + ":" + current.losses;
+      const outcomes = sampleSwissOutcomes(wins, losses, countedFixtures,
+        "youth-academy-loan-swiss-selection:" + academy.randomSeed + ":" + loan.id + ":" + batchId);
+      for (const outcome of outcomes) {
+        const fixtureKey = "ux-swiss:" + groupId + ":" + String(loan.hostTeamId) +
+          ":" + outcome.result + ":" + outcome.index;
+        const fixture = {
+          id: fixtureKey,
+          homeId: loan.hostTeamId,
+          awayId: "__aggregate_swiss__",
+          homeWins: outcome.result === "win" ? 1 : 0,
+          awayWins: outcome.result === "loss" ? 1 : 0,
+          played: true,
+          games: []
+        };
+        processLoanFixture(hub, engine, state, fixture, 0, {
+          aggregateSwiss: true,
+          loanId: loan.id
+        });
+      }
+      progress[groupId] = { wins: current.wins, losses: current.losses };
+    }
+    loan.swissProgress = Object.assign(
+      progress,
+      swissRecordsForTeam(currentRecords, loan.hostTeamId)
+    );
+  }
+}
+
+function returnPendingLoans(hub, engine, state) {
+  const academy = academyData(hub, state);
+  for (const loan of academy.loans.slice()) {
+    if (!loan || !loan.returnPending) continue;
+    const result = returnYouthLoan(engine, state, academy, loan, loan.returnReason || "completed");
+    if (!result.ok && typeof hub.log === "function") {
+      hub.log("Youth Academy loan return failed: " + result.error);
+    }
+  }
+}
+
+function expiringYouthLoans(hub, engine, state) {
+  const academy = academyData(hub, state);
+  return academy.loans.filter((loan) => {
+    const player = findPlayer(state, engine, loan.playerId);
+    return player && Number(player.contractSeasons) <= 1;
+  }).map((loan) => loan.id);
+}
+
+function trackYouthContractRenewals(hub, engine, state, beforeAdvance) {
+  if (!isManager(engine, state)) return;
+  const academy = academyData(hub, state);
+  const roster = currentTeam(engine, state);
+  const snapshots = academy.youthContractSeasons;
+
+  for (const player of Array.isArray(state.players) ? state.players : []) {
+    if (!player || player.id == null || player.youthAcademy !== true) continue;
+    const id = String(player.id);
+    const seasons = Number(player.contractSeasons);
+    if (!Number.isFinite(seasons)) {
+      delete snapshots[id];
+      continue;
+    }
+
+    const previousSeasons = Number(snapshots[id]);
+    if (beforeAdvance) {
+      if (!Number.isFinite(previousSeasons) || seasons < previousSeasons) {
+        snapshots[id] = seasons;
+      }
+      continue;
+    }
+
+    const mainSquadPlayer = roster &&
+      String(player.teamId) === String(roster.id) &&
+      hasId(roster.playerIds, player.id);
+    const alreadyOnLoan = !!activeLoanForPlayer(academy, player.id);
+    if (Number.isFinite(previousSeasons) && previousSeasons <= 1 &&
+        seasons > previousSeasons && mainSquadPlayer && !alreadyOnLoan) {
+      player.youthAcademy = false;
+      player.youthAcademyLoanListed = false;
+      academy.loanOffers = academy.loanOffers.filter((offer) =>
+        offer && String(offer.playerId) !== String(player.id));
+      delete snapshots[id];
+      continue;
+    }
+    snapshots[id] = seasons;
+  }
+}
+
+function returnYouthLoans(hub, engine, state, reason, expiringLoanIds) {
+  const academy = academyData(hub, state);
+  const expiring = new Set((expiringLoanIds || []).map(String));
+  for (const loan of academy.loans.slice()) {
+    if (!loan) continue;
+    const loanReason = expiring.has(String(loan.id)) ? "contract-season-ending" : reason;
+    const result = returnYouthLoan(engine, state, academy, loan, loanReason);
+    if (!result.ok) {
+      loan.returnPending = true;
+      loan.returnReason = loanReason;
+      if (typeof hub.log === "function") {
+        hub.log("Youth Academy loan return failed: " + result.error);
+      }
+    }
+  }
+}
+
+function recallSeasonEndingLoans(hub, engine, state) {
+  const academy = academyData(hub, state);
+  if (!academy.loans.length) return;
+  const dates = loanSchedule.seasonDates(state);
+  if (!dates) {
+    warnInvalidSeasonDates(hub, academy, state);
+    return;
+  }
+  academy.loanSeasonDateWarning = null;
+  const currentDate = String(state.currentDate || "").slice(0, 10);
+  const crossedSeason = academy.loans.some((loan) =>
+    loan && loan.startedDate && String(loan.startedDate).slice(0, 10) < dates.currentStart);
+  if (currentDate >= dates.recallDate || crossedSeason) {
+    returnYouthLoans(hub, engine, state, "season-ending");
+  }
+}
+
+function installTransferGuards(hub, engine) {
+    if (typeof hub.get !== "function" || typeof hub.replace !== "function") {
+      if (typeof hub.log === "function") {
+        hub.log("Youth Academy could not install roster/import transfer guards: Hub league replacement API is unavailable.");
+      }
+      return;
+    }
+    if (typeof hub.get("league", "completeTransfer") !== "function") {
+      throw new Error("Youth Academy requires the beta.35 league completeTransfer hook.");
+    }
+    const replaced = hub.replace("league", "completeTransfer", (original) => {
+      if (typeof original !== "function") {
+        throw new Error("Youth Academy could not wrap the beta.35 completeTransfer hook.");
+      }
+      return function () {
+        const state = arguments[0];
+        const player = arguments[1];
+        const toTeam = arguments[3];
+        if (!isManager(engine, state) ||
+            (typeof hub.has === "function" && !hub.has(state, "youth-academy"))) {
+          return original.apply(this, arguments);
+        }
+
+        const academy = academyData(hub, state);
+        const loan = player && activeLoanForPlayer(academy, player.id);
+        if (loan) {
+          if (toTeam && String(toTeam.id) === String(loan.parentTeamId)) {
+            const result = returnYouthLoan(engine, state, academy, loan, "recalled");
+            if (!result.ok && typeof hub.log === "function") {
+              hub.log("Youth Academy loan return failed: " + result.error);
+            }
+            return result.ok;
+          }
+          if (toTeam && String(toTeam.id) === String(loan.hostTeamId)) {
+            return original.apply(this, arguments);
+          }
+          if (!toTeam && Number(player.contractSeasons) <= 0) {
+            const result = returnYouthLoan(engine, state, academy, loan, "contract-season-ending");
+            if (!result.ok) {
+              loan.returnPending = true;
+              loan.returnReason = "contract-season-ending";
+              if (typeof hub.log === "function") {
+                hub.log("Youth Academy loan return failed: " + result.error);
+              }
+            }
+            return result.ok;
+          }
+          appendLoanInboxMessage(state, "Youth loan transfer blocked",
+            "A player on an active Youth Academy loan cannot be transferred until the loan ends or is recalled.",
+            { rlcYouthLoanPlayer: player.id });
+          return false;
+        }
+
+        const parent = toTeam && String(toTeam.id) === String(state.userTeamId) ? toTeam : null;
+        if (parent && !hasId(parent.playerIds, player && player.id)) {
+          const occupancy = parent.playerIds.length + reservedLoanSlots(state, parent.id);
+          const importOverflow = importCount(engine, state, parent) +
+            reservedLoanImports(engine, state, parent) +
+            (isImportForTeam(player, parent) ? 1 : 0) > LOAN_IMPORT_LIMIT;
+          if (occupancy >= ROSTER_MAX || importOverflow) {
+            appendLoanInboxMessage(state, "Youth Academy transfer blocked",
+              occupancy >= ROSTER_MAX
+                ? "The transfer was blocked because a youth loan has reserved the club's final roster place."
+                : "The transfer was blocked because a youth loan has reserved the club's import place.",
+              { rlcYouthLoanTransferBlocked: player && player.id });
+            if (typeof hub.log === "function") {
+              hub.log("Youth Academy blocked a transfer that would exceed reserved roster or import capacity.");
+            }
+            return false;
+          }
+        }
+        return original.apply(this, arguments);
+      };
+    });
+    if (replaced === false) throw new Error("Youth Academy failed to install its transfer guards.");
+}
+
 function signProspect(hub, engine, state, payload) {
   if (!isManager(engine, state)) return { ok: false, error: "Youth Academy is only available in Manager Career." };
   const academy = academyData(hub, state);
@@ -801,10 +1720,18 @@ function signYouthContract(hub, engine, state, payload) {
   const team = currentTeam(engine, state);
   if (!team) return { ok: false, error: "No club found." };
   if (!Array.isArray(team.playerIds)) team.playerIds = [];
-  if (team.playerIds.length >= ROSTER_MAX) return { ok: false, error: "The club's normal roster is full." };
+  if (team.playerIds.length + reservedLoanSlots(state, team.id) >= ROSTER_MAX) {
+    return { ok: false, error: "The club's normal roster is full, including reserved loan-return places." };
+  }
   const academyProspect = academy.academyProspects.find((item) =>
     item && item.id === Number(payload.academyProspectId));
   if (!academyProspect) return { ok: false, error: "This academy player is no longer available." };
+  const home = countryRegions.regionForCountry(academyProspect.nation);
+  const isNewImport = home && team.region && regionKey(home) !== regionKey(team.region);
+  if (importCount(engine, state, team) + reservedLoanImports(engine, state, team) +
+      (isNewImport ? 1 : 0) > LOAN_IMPORT_LIMIT) {
+    return { ok: false, error: "The club's import limit is full." };
+  }
 
   const wage = 100;
   const id = nextPlayerId(state);
@@ -832,7 +1759,7 @@ function signYouthContract(hub, engine, state, payload) {
     formLossCarry: 0,
     isUser: false,
     nation: academyProspect.nation,
-    home: countryRegions.regionForCountry(academyProspect.nation),
+    home,
     retired: false,
     absence: null,
     morale: 70,
@@ -841,7 +1768,7 @@ function signYouthContract(hub, engine, state, payload) {
     refusing: false,
     benchedRun: 0,
     peakAge: 25,
-    contractSeasons: 1,
+    contractSeasons: 2,
     signedDate: state.currentDate,
     wage,
     followers: 0,
@@ -854,6 +1781,7 @@ function signYouthContract(hub, engine, state, payload) {
     career: emptyStats(),
     titles: [],
     youthAcademy: true,
+    youthAcademyLoanListed: false,
     youthAcademyStyleProfile: styleProfile
   };
   if (Number(academyProspect.coachBonus) > 0) {
@@ -877,7 +1805,7 @@ function signYouthContract(hub, engine, state, payload) {
     plus: styleProfile.plus,
     extra: styleProfile.extra.slice()
   };
-  return { ok: true, player: { id, name: player.name, wage, contractSeasons: 1 } };
+  return { ok: true, player: { id, name: player.name, wage, contractSeasons: 2 } };
 }
 
 function removeAcademyProspect(hub, engine, state, payload) {
@@ -909,8 +1837,16 @@ function view(hub, engine, state) {
   const team = currentTeam(engine, state);
   const staffScouts = staffScoutsFor(hub, state);
   const capacity = CAPACITY_BY_TIER[academy.tier];
-  const players = academy.youthIds.map((id) => findPlayer(state, engine, id)).filter(Boolean);
+  const players = academy.youthIds.map((id) => findPlayer(state, engine, id)).filter((player) => {
+    if (!player || player.retired || player.youthAcademy !== true) return false;
+    const loan = activeLoanForPlayer(academy, player.id);
+    return String(player.teamId) === String(state.userTeamId) ||
+      loan && String(loan.parentTeamId) === String(state.userTeamId);
+  });
   const placesUsed = academy.academyProspects.length;
+  const managerCapacity = loanManagerCapacity(state);
+  const clubLoans = academy.loans.filter((loan) =>
+    loan && team && String(loan.parentTeamId) === String(team.id));
   const reports = academy.reports.slice().reverse().map((report) => Object.assign({}, report, {
     prospects: (report.prospects || []).map((prospect) => {
       const visibleProspect = Object.assign({}, prospect);
@@ -947,7 +1883,32 @@ function view(hub, engine, state) {
       ? academyPrice(hub, state, UPGRADE_COSTS[academy.tier])
       : null,
     budget: team ? Number(team.budget) || 0 : 0,
-    rosterSpace: Math.max(0, ROSTER_MAX - (team && Array.isArray(team.playerIds) ? team.playerIds.length : 0)),
+    rosterSpace: Math.max(0, ROSTER_MAX -
+      (team && Array.isArray(team.playerIds) ? team.playerIds.length : 0) -
+      (team ? reservedLoanSlots(state, team.id) : 0)),
+    loanManager: {
+      hired: managerCapacity > 0,
+      capacity: managerCapacity,
+      activeCount: loanSystem.sharedActiveLoanCount(state)
+    },
+    loanOffers: academy.loanOffers.filter((offer) =>
+      offer && clubLoans.every((loan) => String(loan.playerId) !== String(offer.playerId)))
+      .map((offer) => {
+        loanSystem.ensureOfferWageSplit(
+          offer, "youth-academy-loan-offer:" + academy.randomSeed + ":" + offer.id
+        );
+        return Object.assign({}, offer);
+      }),
+    loans: clubLoans.map((loan) => {
+      const host = findTeam(engine, state, loan.hostTeamId);
+      const player = findPlayer(state, engine, loan.playerId);
+      return Object.assign({}, loan, {
+        wageSplit: loanSystem.loanWageSplit(loan),
+        hostClubName: host && (host.name || host.tag) || loan.hostClubName,
+        playerWage: loanSystem.weeklyWage(player),
+        parentWeeklyWage: loanSystem.parentWeeklyWage(loan, player)
+      });
+    }),
     regions: (state.regions || []).map((region) => ({ id: region.id, name: region.name || region.short || region.id })),
     countries: countryRegions.COUNTRIES.map((name) => ({
       name,
@@ -967,17 +1928,31 @@ function view(hub, engine, state) {
     }),
     reports,
     developmentReports: academy.developmentReports.slice().reverse(),
-    players: players.map((player) => ({
-      id: player.id,
-      name: player.name,
-      age: player.age,
-      rating: player.rating,
-      potential: player.potential,
-      styleProfile: styleProfileForPlayer(state, player),
-      nation: player.nation,
-      wage: player.wage,
-      contractSeasons: player.contractSeasons
-    })),
+    players: players.map((player) => {
+      const loan = activeLoanForPlayer(academy, player.id);
+      const host = loan ? findTeam(engine, state, loan.hostTeamId) : null;
+      const hostRegion = host && host.region || loan && loan.region;
+      return {
+        id: player.id,
+        name: player.name,
+        age: player.age,
+        rating: player.rating,
+        potential: player.potential,
+        styleProfile: styleProfileForPlayer(state, player),
+        nation: player.nation,
+        wage: player.wage,
+        contractSeasons: player.contractSeasons,
+        eligible: Number(player.contractSeasons) > 1,
+        loanListed: player.youthAcademyLoanListed === true,
+        loan: loan
+          ? Object.assign({}, loan, {
+            wageSplit: loanSystem.loanWageSplit(loan),
+            hostClubName: host && (host.name || host.tag) || loan.hostClubName,
+            hostRegion: hostRegion ? regionName(state, hostRegion) : ""
+          })
+          : null
+      };
+    }),
     academyProspects: academy.academyProspects.map((prospect) => ({
       id: prospect.id,
       reportId: prospect.reportId,
@@ -1030,9 +2005,37 @@ function install(hub) {
   };
   const originalAdvance = engine.advance;
   engine.advance = function () {
-    const result = originalAdvance.apply(this, arguments);
     const state = arguments[0];
     if (isManager(engine, state)) {
+      try {
+        trackYouthContractRenewals(hub, engine, state, true);
+      } catch (error) {
+        hub.log("Youth Academy contract renewal tracking failed: " + error.stack);
+      }
+    }
+    const previouslyPlayed = snapshotPlayedFixtures(state);
+    const previousSwissRecords = snapshotSwissRecords(state);
+    const result = originalAdvance.apply(this, arguments);
+    if (isManager(engine, state)) {
+      try {
+        trackYouthContractRenewals(hub, engine, state, false);
+      } catch (error) {
+        hub.log("Youth Academy contract renewal tracking failed: " + error.stack);
+      }
+      try {
+        processNewLoanFixtures(hub, engine, state, previouslyPlayed);
+        processNewSwissLoanResults(hub, engine, state, previousSwissRecords);
+        returnPendingLoans(hub, engine, state);
+        recallSeasonEndingLoans(hub, engine, state);
+        refreshLoanOffers(hub, engine, state);
+      } catch (error) {
+        hub.log("Youth Academy loan processing failed: " + error.stack);
+      }
+      try {
+        tickLoanMonthlyReports(hub, state);
+      } catch (error) {
+        hub.log("Youth Academy monthly loan reporting failed: " + error.stack);
+      }
       try {
         tickReports(hub, state);
       } catch (error) {
@@ -1051,13 +2054,83 @@ function install(hub) {
     }
     return result;
   };
+  for (const hookName of ["applyUserResult", "simulateFixture", "simulateNextGame"]) {
+    const originalHook = engine[hookName];
+    if (typeof originalHook !== "function") continue;
+    engine[hookName] = function () {
+      const state = arguments[0];
+      const fixture = arguments[1];
+      const previouslyPlayed = snapshotPlayedFixtures(state, fixture);
+      const previousSwissRecords = snapshotSwissRecords(state);
+      const result = originalHook.apply(this, arguments);
+      if (isManager(engine, state)) {
+        try {
+          processNewLoanFixtures(hub, engine, state, previouslyPlayed, fixture);
+          processNewSwissLoanResults(hub, engine, state, previousSwissRecords);
+          returnPendingLoans(hub, engine, state);
+          recallSeasonEndingLoans(hub, engine, state);
+          refreshLoanOffers(hub, engine, state);
+        } catch (error) {
+          hub.log("Youth Academy loan processing failed: " + error.stack);
+        }
+      }
+      return result;
+    };
+  }
+  for (const hookName of ["nextUserSeries", "progressEvents"]) {
+    const originalHook = engine[hookName];
+    if (typeof originalHook !== "function") continue;
+    engine[hookName] = function () {
+      const state = arguments[0];
+      const previousSwissRecords = snapshotSwissRecords(state);
+      const result = originalHook.apply(this, arguments);
+      if (isManager(engine, state)) {
+        try {
+          processNewSwissLoanResults(hub, engine, state, previousSwissRecords);
+          returnPendingLoans(hub, engine, state);
+          recallSeasonEndingLoans(hub, engine, state);
+          refreshLoanOffers(hub, engine, state);
+        } catch (error) {
+          hub.log("Youth Academy loan processing failed: " + error.stack);
+        }
+      }
+      return result;
+    };
+  }
+  installTransferGuards(hub, engine);
   const originalStartNextSeason = engine.startNextSeason;
   if (typeof originalStartNextSeason === "function") {
     engine.startNextSeason = function () {
       const state = arguments[0];
+      if (isManager(engine, state)) {
+        try {
+          trackYouthContractRenewals(hub, engine, state, true);
+        } catch (error) {
+          hub.log("Youth Academy contract renewal tracking failed: " + error.stack);
+        }
+      }
       const previousSeason = state && state.season;
+      const expiringLoans = isManager(engine, state)
+        ? expiringYouthLoans(hub, engine, state)
+        : [];
       const result = originalStartNextSeason.apply(this, arguments);
-      if (isManager(engine, state) && state.season !== previousSeason) {
+      const rolloverCompleted = isManager(engine, state) &&
+        state.season !== previousSeason && !(result && result.ok === false);
+      if (isManager(engine, state) && !(result && result.ok === false)) {
+        try {
+          trackYouthContractRenewals(hub, engine, state, false);
+        } catch (error) {
+          hub.log("Youth Academy contract renewal tracking failed: " + error.stack);
+        }
+      }
+      if (rolloverCompleted) {
+        try {
+          returnYouthLoans(hub, engine, state, "season-ending", expiringLoans);
+        } catch (error) {
+          hub.log("Youth Academy loan return failed: " + error.stack);
+        }
+      }
+      if (rolloverCompleted) {
         try {
           ageAcademyProspects(hub, state);
         } catch (error) {
@@ -1096,6 +2169,16 @@ function install(hub) {
     }
     if (payload.op === "sign") return { rlc: signProspect(hub, engine, state, payload) };
     if (payload.op === "contract") return { rlc: signYouthContract(hub, engine, state, payload) };
+    if (payload.op === "loan-list") return { rlc: listYouthPlayerForLoan(hub, engine, state, payload) };
+    if (payload.op === "loan-unlist") return { rlc: unlistYouthPlayerForLoan(hub, engine, state, payload) };
+    if (payload.op === "loan-accept") return { rlc: acceptYouthLoanOffer(hub, engine, state, payload) };
+    if (payload.op === "loan-decline") {
+      const academy = academyData(hub, state);
+      academy.loanOffers = academy.loanOffers.filter((offer) =>
+        offer && Number(offer.id) !== Number(payload.loanOfferId));
+      return { rlc: { ok: true } };
+    }
+    if (payload.op === "loan-recall") return { rlc: recallYouthLoan(hub, engine, state, payload) };
     if (payload.op === "remove") return { rlc: removeAcademyProspect(hub, engine, state, payload) };
     if (payload.op === "pass") return { rlc: passProspect(hub, engine, state, payload) };
     return { rlc: { ok: false, error: "Unknown Youth Academy action." } };

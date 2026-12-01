@@ -3,13 +3,16 @@ Staff Rework
 
 For manager careers in RL Career Hub 0.2.0-beta.35.
 
-The add-on provides eight roles, each with three tiers: Scout, Mental Coach,
+The add-on provides nine roles, each with three tiers: Scout, Mental Coach,
 Media Trainer, Assistant Coach, Engineer, Physiotherapist, Youth Development
-Coach, and Playstyle Coach. It adds tiered hiring costs and wages, scouting
+Coach, Playstyle Coach, and Loan Manager. It adds tiered hiring costs and wages, scouting
 upgrades, training bonuses and optional Auto-Train, sponsor/follower bonuses,
 facility discounts, monthly rent with arrears and a three-missed-payment
 eviction rule (followed by a 180-day facility ban), and staff management in a
 new Staff tab.
+Every Tier I role has no signing fee in either economy mode; its weekly wage
+still applies. Tier II and Tier III signing fees and all weekly wages are
+unchanged.
 
 The add-on conflicts with rlc-staff, scout-levels, training-coach,
 media-warning, modifier-club, and modifier-club-engine. Staff Rework displays
@@ -24,10 +27,67 @@ and scouting systems. Add-on settings are stored in the manager's own save
 namespace. A legacy cpStaff settings object is read once when the add-on first
 initializes; the original save data is not deleted. If a save carries the
 legacy Career+ autoTrain flag, it is turned off so Auto-Train is controlled by
-the Tier III Assistant Coach instead of running twice.
+the Assistant Coach instead of running twice.
 Finance bill rows identify each hired staff member by their Staff Rework role
 and tier. The Staff tab shows each hired member's current tier effect beside
 their weekly wage; the tier selector labels the effect of the selected tier.
+
+Role effects by tier
+--------------------
+
+Scout (up to three): Tier I uses standard player-scouting speed and ±3-point
+potential estimates; Tier II is 1.3x speed (about 23% shorter) and ±2 points;
+Tier III is 1.8x speed (about 44% shorter) and ±1 point. With Youth Academy,
+prospect potential ranges are up to 30/20/15 points wide at Tiers I/II/III.
+A Scout assigned to Youth Academy improves prospect estimates but cannot take
+regular scouting jobs.
+
+Mental Coach: On game advance, restores 5%/10%/15% of morale lost and adds
+3%/6%/10% to morale gained at Tiers I/II/III. It also restores 5%/10%/20% of
+morale losses caused by player-chat replies or refusals.
+
+Media Trainer: Increases club sponsorship income and follower growth by
+5%/10%/20%; reduces the cooldown after an accepted media offer by up to
+2/4/6 days. When Club Business is installed, supported income also receives
+the corresponding 5%/10%/20% boost.
+
+Assistant Coach: Reduces the training cooldown by 1/2/3 days and increases
+training gains by 5%/10%/15% at Tiers I/II/III. Every tier unlocks Auto-Train.
+Tier I keeps Auto-Fill, skip-ceiling, and slot-selection preferences locked;
+Tier II unlocks Auto-Fill and skip-ceiling; Tier III unlocks all slot-selection
+strategies as well.
+
+Engineer: Discounts facility purchase and upgrade costs, as well as monthly
+facility rent/upkeep, by 5%/10%/20% at Tiers I/II/III. This also applies to
+supported Club Business facility purchases and Youth Academy construction or
+upgrades.
+
+Physiotherapist: Shortens each newly applied player absence by up to
+10%/20%/35% at Tiers I/II/III. The reduction is rounded down to whole days,
+leaves at least one day of absence, and does not change existing absences
+retroactively.
+
+Youth Development Coach: Adds +1/+2/+3 to the reachable potential of club
+players aged 22 or younger (up to 99). At season start, restores 15%/30%/50%
+of rating lost by players aged 24 or older. With Youth Academy, enrolled
+prospects also get a 10%/20%/30% weekly chance to gain +0.5 rating, capped at
+potential.
+
+Playstyle Coach: Choose one of six playstyles. A player gets one roll per
+completed series only if that style is their main, secondary, or tertiary
+style and they appeared. At Tiers I/II/III, a win gives a 25%/40%/40% chance
+of +0.05/+0.05/+0.1 rating; a loss halves that chance. A draw produces no
+roll, and gains stop at reachable potential and 99.
+
+Loan Manager: Shared active-loan capacity for youth and non-youth is 2/3/5
+players at Tiers I/II/III. For each completed host fixture, youth have a
+30%/40%/50% chance of +0.05 rating after a win, half that chance after a loss;
+non-youth players have a 20%/30%/40% chance of +0.02 after a win, half after a
+loss. Appearance is not required; gains stop at reachable potential and 99.
+The role enables incoming loan offers and monthly reports (including quiet
+months), plus immediate completion reports. Loans are recalled seven days
+before the next season. Returned players' morale is restored to Happy (70),
+and wants-out/refusal flags are cleared.
 
 The Youth Development Coach raises young players' effective potential and
 reduces age-related rating decline. When the Youth Academy add-on is enabled,
@@ -51,6 +111,55 @@ report after each completed series, listing participating players, gains,
 missed rolls, playstyle mismatches, and players already at their rating ceiling.
 Draws are explicitly reported as having no development roll; unused substitutes
 are not eligible.
+
+The Loan Manager supports Youth Academy and non-youth loans. Its capacity is
+shared across both types: Tier I allows 2 active loans total, Tier II allows 3,
+and Tier III allows 5. Each completed youth-loan fixture gives a development
+roll regardless of appearance. A host-club win gives a 30%/40%/50% chance of
++0.05 rating and a loss gives a 15%/20%/25% chance at Loan Manager Tier I/II/III.
+Youth growth stops at reachable potential and 99. Youth Academy sends monthly
+inbox reports, with a final report immediately when the agreed fixture count
+is completed.
+
+With Staff Rework enabled, contracted non-youth first-team players can also be
+listed for loan from Squad or Transfers. This flow works without Youth Academy.
+The Transfers loan list presents each player's name, contract seasons, status,
+and available action in aligned columns, adapting to narrow screens.
+Signed Academy players use the Youth Academy loan flow until they renew their
+main-squad contract; after renewal they are reclassified as non-youth players.
+Players currently loaned out remain visible but disabled in Squad with an
+"On Loan" status. Incoming offers
+arrive during transfer windows. At most one offer per player is pending at a
+time; after a decline, another offer can arrive on a later game advance, with
+no per-window cap. Offer alerts appear in the inbox but not in Staff Reports.
+Terms are 10-50 host-club fixtures in increments of five, capped by the host's
+estimated best-case fixtures remaining before the seven-day season recall.
+Every completed host fixture counts, whether or not the player appears.
+Non-youth players with one or fewer contract seasons cannot be loaned. Their
+parent roster/import place is reserved alongside any Youth Academy loan
+reservations, host clubs must have roster/import space, and transfers are
+blocked while a loan is active. The parent club can
+recall a player at any time without penalty. Non-youth loans are recalled seven
+days before the next season and receive monthly reports, including quiet
+months, plus immediate reports on completion or recall. This first version
+does not change non-youth players' contracts or stored contract wages. Offers
+include a uniformly random parent/host wage split in 10-point increments from
+0/100 through 100/0. The parent club pays its share and the host club pays the
+remainder while the loan is active; payroll and wage-bill calculations reflect
+those shares without changing the player's stored wage. When the loan ends, the
+parent club again carries the full wage. Legacy active loans without split data
+retain the previous behavior: 0% parent / 100% host. The offered split is shown
+on the offer and active-loan panels and included in loan reports. Finance also
+lists each loaned player as "On Loan" with the parent's exact weekly payment.
+For each completed
+host-club fixture, a non-youth player gets a development roll: wins give a
+20%/30%/40% chance of +0.02 rating at Loan Manager Tier I/II/III, and losses
+give half those chances (10%/15%/20%). Growth stops at reachable potential and
+99. Monthly and final reports include the odds, rating gains, and before/after
+ratings. When a non-youth loan ends or is recalled, low morale is restored to
+Happy (70), and wants-out/refusal flags are cleared. If the Loan Manager is
+downgraded, existing loans continue; new offers cannot be accepted until the
+active total is below the new capacity.
 
 Names may be entered when hiring. This independent implementation does not
 bundle Career+'s coach database or its original source files.

@@ -8,9 +8,15 @@ const vm = require("node:vm");
 
 const source = fs.readFileSync(path.join(__dirname, "..", "ui.js"), "utf8");
 
-function render(model, facilities) {
+function render(model, facilities, inbox) {
   let html = "";
   const styles = [];
+  const listeners = {};
+  const career = {
+    inbox: Array.isArray(inbox) ? inbox : [],
+    userTeamId: 1,
+    startDate: "2026-09-01"
+  };
   const sandbox = {
     console,
     tl: (text, vars) => String(text).replace(/\{(\w+)\}/g, (match, key) => (
@@ -23,14 +29,28 @@ function render(model, facilities) {
     tab: "staff-rework",
     tabInnerHtml: () => "",
     topbarHtml: () => "",
+    transfersHtml: () => "<main>Transfers</main>",
+    squadHtml: () => '<div class="player-row" data-action="player-detail" data-pid="11"><span>First Player</span></div>',
+    financesViewHtml: () => '<div class="ec-block">Wages</div><div class="fin-slider"></div>',
+    C: () => career,
+    inboxPaneHtml: () => '<div class="ib-split">' +
+      career.inbox.map((message) => message.title).join("|") +
+      '</div><div class="ib-read-body">Body</div>',
+    inboxRowsHtml: () => "",
     mailBodyHtml: () => "default mail",
+    msgNeedsYou: () => false,
+    isPlayerMode: () => false,
+    localStorage: { getItem: () => null, setItem: () => {} },
     hubPlus: { call: () => Promise.resolve({ ok: true }) },
-    S: { staffRework: model, facilities },
+    S: { staffRework: model, youthAcademy: model.youthAcademy, facilities },
     facilitiesWindowHtml: () => '<div class="fac-card-foot"></div>',
     document: {
       createElement: () => ({ textContent: "" }),
       head: { appendChild: (style) => styles.push(style.textContent) },
-      addEventListener() {},
+      addEventListener: (type, handler) => {
+        if (!listeners[type]) listeners[type] = [];
+        listeners[type].push(handler);
+      },
       querySelector: () => null
     }
   };
@@ -40,8 +60,14 @@ function render(model, facilities) {
   return {
     html,
     css: styles.join(""),
+    transfersHtml: sandbox.transfersHtml,
+    squadHtml: sandbox.squadHtml,
+    financesViewHtml: sandbox.financesViewHtml,
     mailBodyHtml: sandbox.mailBodyHtml,
-    facilitiesWindowHtml: sandbox.facilitiesWindowHtml
+    facilitiesWindowHtml: sandbox.facilitiesWindowHtml,
+    inboxPaneHtml: sandbox.inboxPaneHtml,
+    career,
+    listeners
   };
 }
 
@@ -140,6 +166,30 @@ test("an empty single-slot role shows the hire form", () => {
   assert.match(html, /data-srw-name="mental_coach"/);
   assert.match(html, /value="bad" selected/);
   assert.doesNotMatch(html, /srw-limit/);
+});
+
+test("the hire selector clearly labels a zero signing fee", () => {
+  const tiers = [
+    { key: "bad", label: "Tier I", fee: 0, wage: 150, desc: "Tier I effect." },
+    { key: "mid", label: "Tier II", fee: 45000, wage: 300, desc: "Tier II effect." },
+    { key: "best", label: "Tier III", fee: 180000, wage: 550, desc: "Tier III effect." }
+  ];
+  const html = render({
+    budget: 0,
+    totalWage: 0,
+    monthlyRent: 0,
+    rentArrears: 0,
+    facilityBanUntil: null,
+    autoTrainUnlocked: false,
+    autoTrainEnabled: false,
+    autoFill: true,
+    skipCapped: false,
+    trainingStrategy: "random",
+    roles: [role("scout", "Scout", 3, [], tiers)]
+  }).html;
+
+  assert.match(html, /Tier I - No signing fee \/ \$150 weekly/);
+  assert.match(html, /Tier II - \$45,000 signing fee \/ \$300 weekly/);
 });
 
 test("a hired single-slot role suggests the next tier for an upgrade", () => {
@@ -250,4 +300,267 @@ test("Staff Rework displays facility rent without the incompatible Facility Rent
 
   assert.match(facilitiesWindowHtml(), /Rent: \$1,500/);
   assert.match(facilitiesWindowHtml(), /<div class="fac-card-foot">/);
+});
+
+test("Notifications Staff Reports tab filters Staff Rework, Youth Academy, and expense reports", () => {
+  const rendered = render({ roles: [] }, null, [
+    { id: 1, title: "Playstyle report", data: { staffReworkPlaystyleReport: {} } },
+    { id: 2, title: "Youth scouting report", data: { rlcYouthReport: 1 } },
+    { id: 3, title: "Academy development report", data: { rlcYouthDevelopmentReport: 1 } },
+    { id: 4, title: "Loan monthly report", data: { rlcYouthLoanId: 1, rlcYouthLoanMonth: "2026-11" } },
+    { id: 5, title: "Monthly expense report", data: { rlcExpenses: {} } },
+    { id: 6, title: "Non-youth loan report", data: { rlcStaffLoanId: 1, rlcStaffLoanMonth: "2026-11" } },
+    { id: 7, title: "Loan offer", data: { rlcYouthLoanOffer: 1 } },
+    { id: 8, title: "Non-youth loan offer", data: { rlcStaffLoanOffer: 1 } },
+    { id: 9, title: "Ordinary message", type: "news" }
+  ]);
+  const allHtml = rendered.inboxPaneHtml();
+  assert.match(allHtml, /data-srw-inbox-tab="all">All<span class="n">9<\/span>/);
+  assert.match(allHtml, /data-srw-inbox-tab="staff-reports">Staff Reports<span class="n">6<\/span>/);
+
+  const button = {
+    getAttribute: () => "staff-reports",
+    closest: (selector) => selector === "[data-srw-inbox-tab]" ? button : null
+  };
+  rendered.listeners.click[0]({
+    target: button,
+    preventDefault: () => {},
+    stopPropagation: () => {}
+  });
+
+  const reportsHtml = rendered.inboxPaneHtml();
+  for (const title of [
+    "Playstyle report",
+    "Youth scouting report",
+    "Academy development report",
+    "Loan monthly report",
+    "Monthly expense report",
+    "Non-youth loan report"
+  ]) {
+    assert.match(reportsHtml, new RegExp(title));
+  }
+  assert.doesNotMatch(reportsHtml, /Loan offer|Ordinary message/);
+  assert.equal(rendered.career.inbox.length, 9);
+});
+
+test("non-youth loans render in Transfers and Squad, with shared capacity gating acceptance", () => {
+  const rendered = render({
+    nonYouthLoans: {
+      available: true,
+      manager: { hired: true, capacity: 2, activeCount: 2 },
+      players: [{
+        id: 11,
+        name: "First Player",
+        contractSeasons: 3,
+        eligible: true,
+        loanListed: true,
+        loan: null
+      }, {
+        id: 15,
+        name: "Custom User Name",
+        contractSeasons: 3,
+        eligible: false,
+        isUserPlayer: true,
+        loanListed: false,
+        loan: null
+      }],
+      offers: [{
+        id: 4,
+        playerName: "First Player",
+        clubName: "Host Club",
+        fixtures: 15,
+        wageSplit: { parentPercent: 20, hostPercent: 80 }
+      }],
+      loans: [{
+        id: 8,
+        playerName: "Another Player",
+        hostClubName: "Second Host",
+        fixturesRemaining: 10,
+        wageSplit: { parentPercent: 60, hostPercent: 40 }
+      }],
+      history: []
+    },
+    roles: []
+  });
+  const transfers = rendered.transfersHtml();
+  assert.match(transfers, /Non-youth loans/);
+  assert.match(transfers, /Shared Loan Manager capacity: 2\/2 youth and non-youth loans/);
+  assert.match(transfers, /class="srw-loan-player-header"><span>Player<\/span><span>Contract<\/span><span>Status<\/span><span>Action<\/span>/);
+  assert.match(transfers, /class="srw-loan-row srw-loan-player-row"/);
+  assert.match(transfers, /class="srw-loan-player-cell"><span class="srw-loan-mobile-label">Contract<\/span><span>3 seasons<\/span>/);
+  assert.match(rendered.css, /\.srw-loan-player-header,\.srw-loan-player-row\{display:grid;grid-template-columns:/);
+  assert.match(transfers, /data-srw-loan-action="loan-unlist"/);
+  assert.match(transfers, /data-srw-loan-action="loan-accept"[^>]*disabled/);
+  assert.match(transfers, /Wage split \(you\/host\): 20% \/ 80%/);
+  assert.match(transfers, /Wage split \(you\/host\): 60% \/ 40%/);
+  assert.match(transfers, /Your player-manager character cannot be loaned/);
+  assert.doesNotMatch(transfers, /data-srw-loan-player="15"/);
+  assert.match(transfers, /class="btn sm srw-loan-accept" data-srw-loan-action="loan-accept"/);
+  assert.match(transfers, /class="btn sm srw-loan-decline" data-srw-loan-action="loan-decline"/);
+  assert.match(rendered.css, /\.srw-loan-accept\{background:#2563eb/);
+  assert.match(rendered.css, /\.srw-loan-decline\{background:#b91c1c/);
+
+  const squad = rendered.squadHtml();
+  assert.match(squad, /data-srw-loan-action="loan-unlist"/);
+});
+
+test("Finance lists the parent club's weekly share for youth and non-youth loans", () => {
+  const noLoans = render({ roles: [] }).financesViewHtml();
+  assert.equal(noLoans, '<div class="ec-block">Wages</div><div class="fin-slider"></div>');
+
+  const rendered = render({
+    nonYouthLoans: {
+      loans: [{
+        playerId: 11,
+        playerName: "Loaned Pro",
+        hostClubName: "Host Club",
+        wageSplit: { parentPercent: 90, hostPercent: 10 },
+        parentWeeklyWage: 5220
+      }]
+    },
+    youthAcademy: {
+      loans: [{
+        playerId: 22,
+        playerName: "Loaned Prospect",
+        hostClubName: "Youth Host",
+        wageSplit: { parentPercent: 30, hostPercent: 70 },
+        parentWeeklyWage: 30
+      }]
+    },
+    roles: []
+  });
+  const finance = rendered.financesViewHtml();
+
+  assert.match(finance, /Players out on loan/);
+  assert.match(finance, /Loaned Pro/);
+  assert.match(finance, /On Loan at Host Club; your club pays 90% of wages/);
+  assert.match(finance, /\$5,220 \/ wk/);
+  assert.match(finance, /Loaned Prospect/);
+  assert.match(finance, /On Loan at Youth Host; your club pays 30% of wages/);
+  assert.match(finance, /\$30 \/ wk/);
+  assert.ok(finance.indexOf("Players out on loan") < finance.indexOf('class="fin-slider"'));
+});
+
+test("Assistant Coach training controls unlock progressively by tier", () => {
+  const tierOne = render({
+    autoTrainUnlocked: true,
+    autoFillUnlocked: false,
+    trainingStrategyUnlocked: false,
+    autoTrainEnabled: true,
+    autoFill: true,
+    skipCapped: false,
+    trainingStrategy: "random",
+    roles: []
+  }).html;
+  assert.match(tierOne, /data-srw-setting="autoTrainEnabled" checked/);
+  assert.match(tierOne, /data-srw-setting="autoFill" disabled checked/);
+  assert.match(tierOne, /data-srw-setting="skipCapped" disabled/);
+  assert.match(tierOne, /data-srw-training-strategy disabled/);
+
+  const tierTwo = render({
+    autoTrainUnlocked: true,
+    autoFillUnlocked: true,
+    trainingStrategyUnlocked: false,
+    autoTrainEnabled: true,
+    autoFill: true,
+    skipCapped: false,
+    trainingStrategy: "random",
+    roles: []
+  }).html;
+  assert.match(tierTwo, /data-srw-setting="autoFill" checked/);
+  assert.match(tierTwo, /data-srw-setting="skipCapped"/);
+  assert.match(tierTwo, /data-srw-training-strategy disabled/);
+
+  const tierThree = render({
+    autoTrainUnlocked: true,
+    autoFillUnlocked: true,
+    trainingStrategyUnlocked: true,
+    autoTrainEnabled: true,
+    autoFill: true,
+    skipCapped: false,
+    trainingStrategy: "random",
+    roles: []
+  }).html;
+  assert.match(tierThree, /data-srw-training-strategy>/);
+  assert.doesNotMatch(tierThree, /data-srw-training-strategy disabled/);
+});
+
+test("non-youth loan listing is not offered when transfer protection is unavailable", () => {
+  const rendered = render({
+    nonYouthLoans: {
+      available: false,
+      manager: { hired: true, capacity: 2, activeCount: 0 },
+      players: [{
+        id: 11,
+        name: "First Player",
+        contractSeasons: 3,
+        eligible: true,
+        loanListed: false,
+        loan: null
+      }],
+      offers: [],
+      loans: [],
+      history: []
+    },
+    roles: []
+  });
+
+  assert.doesNotMatch(rendered.transfersHtml(), /data-srw-loan-action="loan-list"/);
+  assert.doesNotMatch(rendered.squadHtml(), /data-srw-loan-action="loan-list"/);
+});
+
+test("loaned non-youth players are greyed out and unselectable in Squad", () => {
+  const rendered = render({
+    nonYouthLoans: {
+      available: false,
+      manager: { hired: false, capacity: 0, activeCount: 1 },
+      players: [
+        {
+          id: 11,
+          name: "First Player",
+          contractSeasons: 3,
+          eligible: false,
+          loanListed: false,
+          loan: { id: 7, fixturesRemaining: 8 }
+        },
+        {
+          id: 22,
+          name: "Away Player",
+          contractSeasons: 2,
+          eligible: false,
+          loanListed: false,
+          loan: { id: 8, fixturesRemaining: 6 }
+        }
+      ],
+      offers: [],
+      loans: [],
+      history: []
+    },
+    roles: []
+  });
+  const squad = rendered.squadHtml();
+
+  assert.match(squad, /class="player-row srw-squad-loaned-player"[^>]*aria-disabled="true" tabindex="-1"/);
+  assert.doesNotMatch(squad, /data-action="player-detail"/);
+  assert.match(squad, /class="srw-squad-loan-status">On Loan<\/span>/);
+  assert.match(squad, /class="srw-squad-loaned-list"/);
+  assert.match(squad, /data-srw-loaned-player="22" aria-disabled="true" tabindex="-1"/);
+  assert.match(rendered.css, /\.srw-squad-loaned-player\{[^}]*pointer-events:none/);
+});
+
+test("Notifications Staff Reports tab displays an empty state without reports", () => {
+  const rendered = render({ roles: [] }, null, [
+    { id: 1, title: "Loan offer", data: { rlcYouthLoanOffer: 1 } }
+  ]);
+  const button = {
+    getAttribute: () => "staff-reports",
+    closest: (selector) => selector === "[data-srw-inbox-tab]" ? button : null
+  };
+  rendered.listeners.click[0]({
+    target: button,
+    preventDefault: () => {},
+    stopPropagation: () => {}
+  });
+
+  assert.match(rendered.inboxPaneHtml(), /No staff reports yet\./);
 });

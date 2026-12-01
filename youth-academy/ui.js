@@ -21,7 +21,10 @@
   function styleLabel(id) {
     if (id === "any") return tl("Any playstyle");
     try {
-      if (typeof playstyleName === "function") return playstyleName(id) || id;
+      if (typeof playstyleName === "function") {
+        var name = playstyleName(id);
+        if (name && name !== id) return name;
+      }
     } catch (error) {
       console.error("[hub+] youth academy playstyle label", error);
     }
@@ -310,14 +313,94 @@
       return '<div class="ya-roster-row"><div><b>' + esc(prospect.name) + '</b><span>' +
         esc(tl("Age")) + " " + esc(prospect.age) + " · " + esc(tl("Rating")) + " " + esc(prospect.rating) +
         " · " + esc(tl("Potential")) + " " + esc(potential) + '</span><small>' +
-        esc(tl("Academy roster - no contract")) + "</small>" + historyHtml +
+        esc(tl("Playstyle: {style}", {
+          style: styleProfileLabel(prospect.styleProfile, prospect.style)
+        })) + "</small><small>" + esc(tl("Academy roster - no contract")) + "</small>" + historyHtml +
         '</div><div class="ya-prospect-actions">' +
         '<button type="button" class="btn primary sm" data-ya-action="contract" data-academy-prospect="' +
         esc(prospect.id) + '"' + (canContract ? "" : " disabled") + ">" +
-        esc(tl("Sign 1-year contract")) + '</button><button type="button" class="btn sm" data-ya-action="remove" data-academy-prospect="' +
+        esc(tl("Sign 2-year contract")) + '</button><button type="button" class="btn sm" data-ya-action="remove" data-academy-prospect="' +
         esc(prospect.id) + '">' + esc(tl("Remove")) + "</button></div></div>";
     }).join("");
     return academyRows || '<div class="ya-empty">' + esc(tl("No youth players signed yet.")) + "</div>";
+  }
+
+  function loanManagementHtml(data) {
+    var manager = data.loanManager || { hired: false, capacity: 0, activeCount: 0 };
+    var players = (data.players || []).map(function (player) {
+      var actions = "";
+      var status = tl("Hire a Loan Manager to list this player.");
+      if (player.loan) {
+        status = player.loan.returnPending
+          ? tl("Loan return pending: free a roster or import slot.")
+          : tl("On loan at {club}: {n} fixtures remaining.", {
+            club: player.loan.hostClubName,
+            n: player.loan.fixturesRemaining
+          });
+        status += " " + tl("Wage split (you/host): {parent}% / {host}%.", {
+          parent: player.loan.wageSplit && player.loan.wageSplit.parentPercent,
+          host: player.loan.wageSplit && player.loan.wageSplit.hostPercent
+        });
+        var last = player.loan.lastDevelopment;
+        if (last) {
+          status += " " + (last.ratingGain > 0
+            ? tl("Last series: +{rating} rating.", { rating: Number(last.ratingGain).toFixed(2) })
+            : tl("Last series: no rating gain."));
+        }
+        actions = '<button type="button" class="btn sm" data-ya-action="loan-recall" data-loan="' +
+          esc(player.loan.id) + '">' + esc(tl("Recall player")) + "</button>";
+      } else if (player.loanListed) {
+        status = tl("Listed for loan; offers arrive during transfer windows.");
+        actions = '<button type="button" class="btn sm" data-ya-action="loan-unlist" data-player="' +
+          esc(player.id) + '">' + esc(tl("Remove from loan list")) + "</button>";
+      } else if (manager.hired && player.eligible !== false) {
+        status = tl("Signed Youth Academy prospect.");
+        actions = '<button type="button" class="btn primary sm" data-ya-action="loan-list" data-player="' +
+          esc(player.id) + '">' + esc(tl("List for loan")) + "</button>";
+      } else if (manager.hired) {
+        status = tl("Cannot be loaned with one or fewer contract seasons.");
+      }
+      var loanDetails = player.loan
+        ? '<small>' + esc(tl("Region: {region}", { region: player.loan.hostRegion || "?" })) +
+          " · " + esc(tl("Playstyle: {style}", {
+            style: styleProfileLabel(player.styleProfile, player.style)
+          })) + "</small>"
+        : "";
+      return '<div class="ya-loan-row"><div><b>' + esc(player.name) + '</b><span>' +
+        esc(tl("Age")) + " " + esc(player.age) + " · " + esc(tl("Rating")) + " " +
+        esc(player.rating) + " · " + esc(tl("Potential")) + " " + esc(player.potential) +
+        '</span><small>' + esc(status) + "</small>" + loanDetails +
+        '</div><div class="ya-prospect-actions">' +
+        actions + "</div></div>";
+    }).join("");
+    var offers = (data.loanOffers || []).map(function (offer) {
+      var canAccept = manager.hired && manager.activeCount < manager.capacity;
+      return '<div class="ya-loan-row"><div><b>' + esc(offer.playerName) + " · " +
+        esc(offer.clubName) + '</b><span>' + esc(tl("Region: {region}", { region: offer.region })) +
+        " · " + esc(tl("Loan length: {n} fixtures", { n: offer.fixtures })) +
+        " · " + esc(tl("Wage split (you/host): {parent}% / {host}%.", {
+          parent: offer.wageSplit && offer.wageSplit.parentPercent,
+          host: offer.wageSplit && offer.wageSplit.hostPercent
+        })) +
+        '</span></div><div class="ya-prospect-actions"><button type="button" class="btn primary sm" data-ya-action="loan-accept" data-loan-offer="' +
+        esc(offer.id) + '"' + (canAccept ? "" : " disabled") + ">" +
+        esc(tl("Accept")) + '</button><button type="button" class="btn sm" data-ya-action="loan-decline" data-loan-offer="' +
+        esc(offer.id) + '">' + esc(tl("Decline")) + "</button></div></div>";
+    }).join("");
+    var managerStatus = manager.hired
+      ? tl("Shared Loan Manager capacity: {active}/{capacity} youth and non-youth loans.", {
+        active: manager.activeCount, capacity: manager.capacity
+      })
+      : tl("Hire a Loan Manager in Staff Rework to unlock youth loans.");
+    return '<section class="ya-loan-management"><h3>' + esc(tl("Youth loans")) +
+      '</h3><p class="ya-roster-note">' + esc(managerStatus) + " " +
+      esc(tl("New offers are 10-50 fixtures in steps of 5, capped to the host club's best-case fixtures remaining this season. Active loans are recalled seven days before the next season. Each completed host-club fixture counts, whether or not the player appears.")) +
+      " " + esc(tl("Youth-loan development odds after a host-club win/loss: Tier I 30%/15%, Tier II 40%/20%, Tier III 50%/25%. Each successful roll adds +0.05 rating; appearances do not affect development.")) +
+      '</p><div class="ya-loan-roster">' + (players.length ? players : '<div class="ya-empty">' +
+        esc(tl("No signed Youth Academy players are available for loan.")) + "</div>") +
+      '</div><h4>' + esc(tl("Incoming loan offers")) + '</h4><div class="ya-loan-offers">' +
+      (offers.length ? offers : '<div class="ya-empty">' + esc(tl("No loan offers are available.")) + "</div>") +
+      "</div></section>";
   }
 
   function transfersOption(data) {
@@ -408,10 +491,114 @@
       '</p><div class="ya-roster">' +
       rosterHtml(data) + '</div></div><div><header class="ya-reports-header"><h3>' + esc(tl("Monthly reports")) +
       '</h3><label>' + esc(tl("Filter reports by scout")) + '<select data-ya-report-filter>' +
-      reportFilterOptions(data) + '</select></label></header><div class="ya-reports">' + reports + "</div></div></div>";
+      reportFilterOptions(data) + '</select></label></header><div class="ya-reports">' + reports + "</div></div></div>" +
+      loanManagementHtml(data);
     if (data.placesUsed >= data.capacity) panel += '<div class="ya-notice">' + esc(tl("Academy capacity reached. Upgrade the facility to sign more players.")) + "</div>";
     if (!data.rosterSpace) panel += '<div class="ya-notice">' + esc(tl("The club's normal roster is full.")) + "</div>";
     return panel + "</section>";
+  }
+
+  function addSquadLoanButtons(html) {
+    var data = academy();
+    if (!data) return html;
+    var players = data.players || [];
+    var canListPlayers = !!(data.loanManager && data.loanManager.hired);
+    var openings = /<(div|tr|li)\b[^>]*>/gi;
+    var edits = [];
+    var visibleLoanedPlayers = {};
+    var opening;
+    while ((opening = openings.exec(html))) {
+      var tag = opening[1].toLowerCase();
+      var attributes = opening[0];
+      var action = attributes.match(/\bdata-action\s*=\s*(["'])player-detail\1/i);
+      var playerId = attributes.match(/\bdata-pid\s*=\s*(["'])(\d+)\1/i);
+      if (!playerId) continue;
+      var player = players.find(function (item) {
+        return item && String(item.id) === playerId[2];
+      });
+      if (!player) continue;
+
+      if (player.loan) {
+        visibleLoanedPlayers[String(player.id)] = true;
+        var disabledOpening = attributes
+          .replace(/\sdata-action\s*=\s*(["'])player-detail\1/i, "")
+          .replace(/\saria-disabled\s*=\s*(["'])[^"']*\1/i, "")
+          .replace(/\stabindex\s*=\s*(["'])[^"']*\1/i, "");
+        if (/\bclass\s*=\s*(["'])[^"']*\1/i.test(disabledOpening)) {
+          disabledOpening = disabledOpening.replace(/\bclass\s*=\s*(["'])(.*?)\1/i, function (_match, quote, classNames) {
+            return 'class=' + quote + classNames + " ya-squad-loaned-player" + quote;
+          });
+        } else {
+          disabledOpening = disabledOpening.replace(/>$/, ' class="ya-squad-loaned-player">');
+        }
+        disabledOpening = disabledOpening.replace(/>$/, ' aria-disabled="true" tabindex="-1">');
+        edits.push({ index: opening.index, length: attributes.length, html: disabledOpening });
+
+        var remaining = Math.max(0, Number(player.loan.fixturesRemaining) || 0);
+        var status = esc(tl("On Loan")) + " · " +
+          esc(tl("{n} fixtures remaining", { n: remaining }));
+        var statusHtml = tag === "tr"
+          ? '<td class="ya-squad-loan-status">' + status + "</td>"
+          : '<span class="ya-squad-loan-status">' + status + "</span>";
+        var tags = new RegExp("</?" + tag + "\\b[^>]*>", "gi");
+        tags.lastIndex = opening.index + attributes.length;
+        var depth = 1;
+        var closing;
+        while ((closing = tags.exec(html))) {
+          if (closing[0].slice(0, 2) === "</") depth--;
+          else if (!/\/>$/.test(closing[0])) depth++;
+          if (depth === 0) {
+            edits.push({ index: closing.index, length: 0, html: statusHtml });
+            break;
+          }
+        }
+        continue;
+      }
+      if (!canListPlayers || !action || player.eligible === false) continue;
+
+      var buttonAction = player.loanListed ? "loan-unlist" : "loan-list";
+      var buttonLabel = player.loanListed ? "Remove from loan list" : "Add to Loan List";
+      var button = '<button type="button" class="btn ghost sm" data-ya-action="' +
+        buttonAction + '" data-player="' + esc(player.id) + '">' +
+        esc(tl(buttonLabel)) + "</button>";
+      var tags = new RegExp("</?" + tag + "\\b[^>]*>", "gi");
+      tags.lastIndex = opening.index + opening[0].length;
+      var depth = 1;
+      var closing;
+      while ((closing = tags.exec(html))) {
+        if (closing[0].slice(0, 2) === "</") depth--;
+        else if (!/\/>$/.test(closing[0])) depth++;
+        if (depth === 0) {
+          edits.push({
+            index: closing.index,
+            length: 0,
+            html: tag === "tr" ? '<td class="ya-loan-cell">' + button + "</td>"
+              : '<div class="ya-squad-loan-action">' + button + "</div>"
+          });
+          break;
+        }
+      }
+    }
+    for (var index = edits.length - 1; index >= 0; index--) {
+      var edit = edits[index];
+      html = html.slice(0, edit.index) + edit.html + html.slice(edit.index + edit.length);
+    }
+
+    var missingLoanedPlayers = players.filter(function (player) {
+      return player && player.loan && !visibleLoanedPlayers[String(player.id)];
+    });
+    if (missingLoanedPlayers.length) {
+      var loanRows = missingLoanedPlayers.map(function (player) {
+        var remaining = Math.max(0, Number(player.loan.fixturesRemaining) || 0);
+        return '<div class="ya-squad-loaned-player" data-ya-loaned-player="' + esc(player.id) +
+          '" aria-disabled="true" tabindex="-1"><span class="ya-squad-loaned-name">' +
+          esc(player.name) + '</span><span class="ya-squad-loan-status">' + esc(tl("On Loan")) +
+          " · " + esc(tl("{n} fixtures remaining", { n: remaining })) + "</span></div>";
+      }).join("");
+      html += '<section class="ya-squad-loaned-list"><h3>' + esc(tl("Players On Loan")) +
+        "</h3>" + loanRows + "</section>";
+    }
+    return html;
   }
 
   function runAction(payload) {
@@ -428,6 +615,10 @@
       if (response.snapshot) S = response.snapshot;
       if (payload.op === "sign" && result.player) {
         showToast(tl("Youth player signed: {name}.", { name: result.player.name }));
+      } else if (payload.op === "loan-accept" && result.loan) {
+        showToast(tl("Loan accepted for {name}.", { name: result.loan.playerName }));
+      } else if (payload.op === "loan-recall" && result.playerName) {
+        showToast(tl("Loan ended; {name} has returned.", { name: result.playerName }));
       }
       render();
     }).catch(function (error) {
@@ -462,6 +653,20 @@
     }
   } catch (error) {
     console.error("[hub+] youth academy Transfers UI", error);
+  }
+
+  try {
+    if (typeof squadHtml === "function") {
+      var originalSquad = squadHtml;
+      squadHtml = function () {
+        return '<div class="ya-squad-page">' +
+          addSquadLoanButtons(originalSquad.apply(this, arguments)) + "</div>";
+      };
+    } else {
+      console.error("[hub+] youth academy could not find the Squad screen");
+    }
+  } catch (error) {
+    console.error("[hub+] youth academy Squad UI", error);
   }
 
   try {
@@ -578,6 +783,18 @@
     } else if (action === "contract" || action === "remove") {
       var academyProspect = button.getAttribute("data-academy-prospect");
       runAction({ op: action, academyProspectId: Number(academyProspect) });
+    } else if (action === "loan-list" || action === "loan-unlist") {
+      runAction({
+        op: action,
+        playerId: Number(button.getAttribute("data-player"))
+      });
+    } else if (action === "loan-accept" || action === "loan-decline") {
+      runAction({
+        op: action,
+        loanOfferId: Number(button.getAttribute("data-loan-offer"))
+      });
+    } else if (action === "loan-recall") {
+      runAction({ op: action, loanId: Number(button.getAttribute("data-loan")) });
     }
   }, true);
 
@@ -618,5 +835,9 @@
     ".ya-biz-pic{background:linear-gradient(135deg,#35c2ca 0%,#1d6fa5 52%,#1d1d1d 53%,#1d1d1d 100%)}";
   style.textContent += ".ya-roster-note{margin:-4px 0 8px;color:var(--text-dim);font-size:var(--f-tiny)}";
   style.textContent += ".ya-roster-row>div:first-child{min-width:0;flex:1}.ya-history{margin-top:5px;color:var(--text-dim);font-size:var(--f-tiny)}.ya-history summary{cursor:pointer}.ya-history table{min-width:300px}.ya-history{overflow-x:auto}";
+  style.textContent +=
+    ".ya-squad-loaned-list{margin-top:12px;padding-top:10px;border-top:1px solid var(--rule)}.ya-squad-loaned-list h3{margin:0 0 8px;color:var(--text-dim);font-size:var(--f-small)}.ya-squad-loaned-player{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 12px;border:1px solid var(--rule);border-radius:8px;background:var(--panel-2);opacity:.5;color:var(--text-dim);pointer-events:none;user-select:none;cursor:not-allowed}.ya-squad-loaned-name{font-weight:600}.ya-squad-loan-status{display:block;font-size:var(--f-tiny)}";
+  style.textContent += ".ya-squad-page{height:100%;min-height:0;overflow-y:auto;overscroll-behavior:contain;box-sizing:border-box;padding-bottom:18px}";
+  style.textContent += ".ya-loan-management{margin-top:18px;padding-top:12px;border-top:1px solid var(--rule)}.ya-loan-management h3,.ya-loan-management h4{margin:8px 0}.ya-loan-roster,.ya-loan-offers{display:flex;flex-direction:column;gap:7px}.ya-loan-row{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:9px 10px;border:1px solid var(--rule);border-radius:8px;background:var(--panel)}.ya-loan-row>div:first-child{min-width:0}.ya-loan-row span,.ya-loan-row small{display:block;margin-top:3px;color:var(--text-dim);font-size:var(--f-tiny)}@media(max-width:560px){.ya-loan-row{align-items:flex-start;flex-direction:column}.ya-loan-row .ya-prospect-actions{align-items:flex-start}}";
   document.head.appendChild(style);
 })();

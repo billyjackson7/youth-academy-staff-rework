@@ -16,6 +16,12 @@ function renderWithAcademy(data) {
   const styleSelect = { value: "bruiser" };
   const actionCalls = [];
   const styles = [];
+  const context = {
+    squadMarkup: '<div class="player-row" data-action="player-detail" data-pid="22">' +
+      "<span>Loan Prospect</span></div>" +
+      '<div class="player-row" data-action="player-detail" data-pid="23">' +
+      "<span>Regular Player</span></div>"
+  };
   const document = {
     addEventListener: (type, handler) => {
       if (!listeners[type]) listeners[type] = [];
@@ -32,7 +38,7 @@ function renderWithAcademy(data) {
       "[data-ya-style]": styleSelect
     })[selector] || null
   };
-  const context = {
+  Object.assign(context, {
     S: { youthAcademy: data },
     BIG_LISTS: {
       "rlc-biz": { render: () =>
@@ -43,6 +49,7 @@ function renderWithAcademy(data) {
       }
     },
     transfersHtml: () => "<main><div>Transfers</div></main>",
+    squadHtml: () => context.squadMarkup,
     mailBodyHtml: () => "<div>Existing mail</div>",
     document,
     console,
@@ -59,7 +66,7 @@ function renderWithAcademy(data) {
     } },
     showToast: () => {},
     render: () => {}
-  };
+  });
   const source = fs.readFileSync(path.join(__dirname, "..", "ui.js"), "utf8");
   vm.runInNewContext(source, context);
   context.listeners = listeners;
@@ -125,7 +132,14 @@ test("Club Business, Transfers, and scout mail display Youth Academy content", (
       age: 16,
       rating: 51,
       potentialMin: 70,
-      potentialMax: 80
+      potentialMax: 80,
+      style: "bruiser",
+      styleProfile: {
+        main: "bruiser",
+        plus: false,
+        extra: [],
+        botName: "Ripple 1.0"
+      }
     }],
     developmentReports: [{
       id: 5,
@@ -258,6 +272,8 @@ test("Club Business, Transfers, and scout mail display Youth Academy content", (
   assert.match(transferHtml, /data-assignment="1"/);
   assert.match(transferHtml, /data-assignment="2"/);
   assert.match(transferHtml, /Academy roster \(0\/2\)/);
+  assert.match(transferHtml, /Playstyle: Bruiser · Ripple 1\.0/);
+  assert.match(transferHtml, /Sign 2-year contract/);
   assert.match(transferHtml, /Multiple scouts can search the same country or region/);
   assert.match(transferHtml, /Filter reports by scout/);
   assert.match(transferHtml, /Second Prospect/);
@@ -341,4 +357,125 @@ test("Club Business, Transfers, and scout mail display Youth Academy content", (
   assert.match(transferHtml, /Second Prospect/);
   data.reports[1].prospects[0].status = "passed";
   assert.match(context.transfersHtml(), /No prospects to review\./);
+
+  data.loanManager = { hired: true, capacity: 2, activeCount: 0 };
+  data.players = [{
+    id: 22,
+    name: "Loan Prospect",
+    age: 17,
+    rating: 60,
+    potential: 85,
+    style: "bruiser",
+    styleProfile: {
+      main: "bruiser",
+      plus: false,
+      extra: [],
+      botName: "Ripple 1.0"
+    },
+    loanListed: true,
+    loan: null
+  }];
+  data.loanOffers = [{
+    id: 7,
+    playerName: "Loan Prospect",
+    clubName: "Host Club",
+    region: "na",
+    fixtures: 5,
+    wageSplit: { parentPercent: 30, hostPercent: 70 }
+  }];
+  transferHtml = context.transfersHtml();
+  assert.match(transferHtml, /Youth loans/);
+  assert.match(transferHtml, /Shared Loan Manager capacity: 0\/2 youth and non-youth loans/);
+  assert.match(transferHtml, /Listed for loan/);
+  assert.match(transferHtml, /Loan length: 5 fixtures/);
+  assert.match(transferHtml, /Wage split \(you\/host\): 30% \/ 70%\./);
+  assert.match(transferHtml, /capped to the host club&#39;s best-case fixtures remaining this season/);
+  assert.match(transferHtml, /recalled seven days before the next season/);
+  assert.match(transferHtml, /Youth-loan development odds after a host-club win\/loss.*Tier I 30%\/15%, Tier II 40%\/20%, Tier III 50%\/25%/);
+  assert.match(transferHtml, /appearances do not affect development/);
+  assert.match(transferHtml, /data-ya-action="loan-accept"/);
+  assert.match(transferHtml, /data-ya-action="loan-unlist"/);
+
+  data.players[0].loan = {
+    id: 9,
+    hostClubName: "Host Club",
+    hostRegion: "North America",
+    fixturesRemaining: 7,
+    wageSplit: { parentPercent: 40, hostPercent: 60 }
+  };
+  data.loanOffers = [];
+  transferHtml = context.transfersHtml();
+  assert.match(transferHtml, /Region: North America · Playstyle: Bruiser · Ripple 1\.0/);
+  assert.match(transferHtml, /On loan at Host Club: 7 fixtures remaining/);
+  assert.match(transferHtml, /Wage split \(you\/host\): 40% \/ 60%\./);
+});
+
+test("Squad rows let signed Youth Academy players be added to or removed from the loan list", () => {
+  const data = {
+    loanManager: { hired: true, capacity: 2, activeCount: 0 },
+    players: [{
+      id: 22,
+      name: "Loan Prospect",
+      loanListed: false,
+      loan: null
+    }]
+  };
+  const context = renderWithAcademy(data);
+  let html = context.squadHtml();
+  assert.match(html, /class="ya-squad-page"/);
+  assert.match(html, /data-ya-action="loan-list" data-player="22">Add to Loan List/);
+  assert.equal((html.match(/data-ya-action="loan-list"/g) || []).length, 1);
+  assert.doesNotMatch(html, /data-player="23"/);
+
+  const addButton = {
+    disabled: false,
+    getAttribute: (name) => ({
+      "data-ya-action": "loan-list",
+      "data-player": "22"
+    })[name],
+    closest: (selector) => selector === "[data-ya-action]" ? addButton : null
+  };
+  context.listeners.click[0]({
+    target: addButton,
+    preventDefault: () => {},
+    stopPropagation: () => {}
+  });
+  assert.equal(context.actionCalls[0].op, "loan-list");
+  assert.equal(context.actionCalls[0].playerId, 22);
+
+  data.players[0].loanListed = true;
+  html = context.squadHtml();
+  assert.match(html, /data-ya-action="loan-unlist" data-player="22">Remove from loan list/);
+});
+
+test("loaned Youth Academy players stay visible but disabled with fixtures remaining", () => {
+  const data = {
+    loanManager: { hired: false, capacity: 0, activeCount: 1 },
+    players: [{
+      id: 22,
+      name: "Loan Prospect",
+      loan: { fixturesRemaining: 7 }
+    }]
+  };
+  const context = renderWithAcademy(data);
+
+  context.squadMarkup = '<div class="player-row" data-action="player-detail" data-pid="22">' +
+    "<span>Loan Prospect</span></div>";
+  let html = context.squadHtml();
+  assert.match(html, /class="player-row ya-squad-loaned-player"/);
+  assert.match(html, /aria-disabled="true" tabindex="-1"/);
+  assert.doesNotMatch(html, /data-action="player-detail" data-pid="22"/);
+  assert.match(html, /On Loan · 7 fixtures remaining/);
+  assert.doesNotMatch(html, /data-ya-action="loan-list"/);
+  assert.doesNotMatch(html, /ya-squad-loaned-list/);
+
+  context.squadMarkup = "<main>Squad roster</main>";
+  html = context.squadHtml();
+  assert.match(html, /class="ya-squad-loaned-list"/);
+  assert.match(html, /data-ya-loaned-player="22" aria-disabled="true" tabindex="-1"/);
+  assert.match(html, /Loan Prospect/);
+  assert.match(html, /On Loan · 7 fixtures remaining/);
+  assert.match(context.styles.map((style) => style.textContent).join(""), /pointer-events:none/);
+  assert.match(context.styles.map((style) => style.textContent).join(""),
+    /ya-squad-page\{height:100%;min-height:0;overflow-y:auto/);
 });

@@ -10,23 +10,34 @@ const REGIONS = ["eu", "na", "sam", "oce", "mena", "apac", "ssa"];
 function environment(options) {
   const state = {
     currentDate: "2026-09-01",
+    startDate: "2026-09-01",
     season: 1,
     real: true,
     userTeamId: 1,
     regions: REGIONS.map((id) => ({ id, name: id.toUpperCase() })),
     teams: [{
       id: 1,
+      region: "eu",
       budget: options && options.budget != null ? options.budget : 5000000,
       playerIds: []
     }],
     players: [],
+    fixtures: [],
     inbox: [],
     ledger: []
   };
   const handlers = {};
   const snapshotHandlers = [];
   const engine = {
-    advance: () => ({ ok: true }),
+    advance: (save) => options && typeof options.simulateAdvance === "function"
+      ? options.simulateAdvance(save)
+      : ({ ok: true }),
+    applyUserResult: (save, fixture) => {
+      fixture.played = true;
+      save.fixtures.push(fixture);
+      return { ok: true };
+    },
+    transferWindow: () => ({ open: false, kind: "closed" }),
     startNextSeason: (save) => {
       if (save.holdSeason) return { ok: false };
       save.season += 1;
@@ -64,6 +75,36 @@ function addScouts(env, count, tier) {
       name: "Hired Scout " + (index + 1)
     });
   }
+}
+
+function addSignedYouthPlayer(env, options) {
+  const academy = academySystem.academyData(env.hub, env.state);
+  const id = 100 + env.state.players.length;
+  academy.academyProspects.push({
+    id,
+    reportId: id,
+    name: "Youth Prospect " + id,
+    age: 17,
+    rating: 60,
+    ratingExact: 60,
+    potentialBase: 85,
+    potential: 85,
+    nation: options && options.nation || "France",
+    style: "bruiser",
+    signedDate: env.state.currentDate,
+    status: "academy"
+  });
+  const result = academySystem.signYouthContract(env.hub, env.engine, env.state, {
+    academyProspectId: id
+  });
+  assert.equal(result.ok, true);
+  return env.state.players[env.state.players.length - 1];
+}
+
+function assertNewLoanLength(fixtures) {
+  assert.ok(Number.isInteger(fixtures));
+  assert.ok(fixtures >= 10 && fixtures <= 50);
+  assert.equal(fixtures % 5, 0);
 }
 
 test("each save gets a unique, persistent prospect random seed", () => {
@@ -522,7 +563,7 @@ test("prospects enter the academy roster without contracts before receiving a 10
   });
   assert.equal(signed.ok, true);
   assert.equal(signed.player.wage, 100);
-  assert.equal(signed.player.contractSeasons, 1);
+  assert.equal(signed.player.contractSeasons, 2);
   assert.equal(env.state.players[0].age, 15);
   assert.deepEqual(env.state.teams[0].playerIds, [signed.player.id]);
   assert.equal(env.state.hubPlusData["youth-academy"].youthAcademy.youthIds.length, 1);
@@ -542,6 +583,37 @@ test("prospects enter the academy roster without contracts before receiving a 10
   assert.equal(snapshot.playstyles[signed.player.id].plus, prospect.styleProfile.plus);
   assert.deepEqual(snapshot.playstyles[signed.player.id].extra, prospect.styleProfile.extra);
   assert.equal(snapshot.playstyles.other.main, "technical");
+});
+
+test("renewing a signed Academy player's main-squad contract reclassifies them as non-youth", () => {
+  const options = { renewYouthContract: false };
+  const env = environment(options);
+  let player;
+  options.simulateAdvance = () => {
+    if (options.renewYouthContract) {
+      player.contractSeasons = 2;
+      options.renewYouthContract = false;
+    }
+    return { ok: true };
+  };
+  player = addSignedYouthPlayer(env);
+  const academy = academySystem.academyData(env.hub, env.state);
+
+  env.engine.advance(env.state);
+  player.contractSeasons = 1;
+  env.engine.advance(env.state);
+  assert.equal(player.youthAcademy, true);
+
+  player.youthAcademyLoanListed = true;
+  academy.loanOffers.push({ id: 1, playerId: player.id });
+  options.renewYouthContract = true;
+  env.engine.advance(env.state);
+
+  assert.equal(player.youthAcademy, false);
+  assert.equal(player.youthAcademyLoanListed, false);
+  assert.deepEqual(academy.loanOffers, []);
+  assert.equal(academySystem.view(env.hub, env.engine, env.state).players
+    .some((item) => item.id === player.id), false);
 });
 
 test("academy prospects age only when a new season starts", () => {
@@ -783,6 +855,923 @@ test("all six scouted playstyles map to an existing full bot profile", () => {
       prospect.styleProfile.botId &&
       (prospect.styleProfile.main === style || prospect.styleProfile.extra.includes(style))));
   }
+});
+
+test("youth players with one contract season cannot be listed or offered", () => {
+  const env = environment();
+  env.state.teams.push({ id: 2, name: "Host Club", region: "na", playerIds: [] });
+  env.state.staff = [{ id: 1, role: "loan_manager", tier: "bad" }];
+  env.engine.transferWindow = () => ({ open: true, kind: "summer" });
+  const player = addSignedYouthPlayer(env);
+  player.contractSeasons = 1;
+
+  const listed = env.handlers.academy({
+    op: "loan-list", playerId: player.id
+  }, env.state).rlc;
+  assert.equal(listed.ok, false);
+  assert.match(listed.error, /one or fewer contract seasons/);
+
+  player.contractSeasons = 2;
+  assert.equal(env.handlers.academy({
+    op: "loan-list", playerId: player.id
+  }, env.state).rlc.ok, true);
+  player.contractSeasons = 1;
+  env.engine.advance(env.state);
+  assert.equal(env.hub.data(env.state).youthAcademy.loanOffers.length, 0);
+});
+
+test("new loan offers use 10-50 fixtures in steps of five and do not regenerate after being declined", () => {
+  const env = environment();
+  env.state.teams.push({ id: 2, name: "Host Club", region: "na", playerIds: [] });
+  env.state.staff = [{ id: 1, role: "loan_manager", tier: "bad" }];
+  let windowKind = "summer";
+  env.engine.transferWindow = () => ({ open: true, kind: windowKind });
+  const player = addSignedYouthPlayer(env);
+  assert.equal(env.handlers.academy({ op: "loan-list", playerId: player.id }, env.state).rlc.ok, true);
+
+  env.engine.advance(env.state);
+  const academy = env.hub.data(env.state).youthAcademy;
+  assert.equal(academy.loanOffers.length, 1);
+  assertNewLoanLength(academy.loanOffers[0].fixtures);
+  const offerId = academy.loanOffers[0].id;
+  assert.equal(env.handlers.academy({
+    op: "loan-decline", loanOfferId: offerId
+  }, env.state).rlc.ok, true);
+  env.engine.advance(env.state);
+  assert.equal(academy.loanOffers.length, 0);
+
+  windowKind = "winter";
+  env.engine.advance(env.state);
+  assert.equal(academy.loanOffers.length, 1);
+  assertNewLoanLength(academy.loanOffers[0].fixtures);
+});
+
+test("Youth Academy acceptance respects non-youth loans in the shared manager capacity", () => {
+  const env = environment();
+  env.state.teams.push({ id: 2, name: "Host Club", region: "na", playerIds: [] });
+  env.state.staff = [{ id: 1, role: "loan_manager", tier: "bad" }];
+  env.engine.transferWindow = () => ({ open: true, kind: "summer" });
+  env.state.hubPlusData = {
+    "staff-rework": {
+      nonYouthLoans: [
+        { id: 1, parentTeamId: 1, status: "active" },
+        { id: 2, parentTeamId: 1, status: "active" }
+      ]
+    }
+  };
+  const player = addSignedYouthPlayer(env);
+  env.handlers.academy({ op: "loan-list", playerId: player.id }, env.state);
+  env.engine.advance(env.state);
+
+  const academy = env.hub.data(env.state).youthAcademy;
+  assert.equal(academy.loanOffers.length, 1);
+  const result = env.handlers.academy({
+    op: "loan-accept", loanOfferId: academy.loanOffers[0].id
+  }, env.state).rlc;
+  assert.equal(result.ok, false);
+  assert.match(result.error, /active-loan capacity/);
+});
+
+test("Youth Academy acceptance respects roster places reserved by non-youth loans", () => {
+  const env = environment();
+  const parent = env.state.teams[0];
+  const player = addSignedYouthPlayer(env);
+  parent.playerIds.push(901, 902, 903, 904, 905, 906);
+  const host = { id: 2, name: "Host Club", region: "eu", playerIds: [900] };
+  env.state.teams.push(host);
+  env.state.players.push({
+    id: 900,
+    teamId: host.id,
+    home: "eu",
+    retired: false
+  });
+  env.state.staff = [{ id: 1, role: "loan_manager", tier: "bad" }];
+  env.state.hubPlusData = {
+    "staff-rework": {
+      nonYouthLoans: [{
+        id: 1,
+        playerId: 900,
+        parentTeamId: parent.id,
+        hostTeamId: host.id,
+        status: "active"
+      }]
+    }
+  };
+  env.engine.transferWindow = () => ({ open: true, kind: "summer" });
+
+  env.handlers.academy({ op: "loan-list", playerId: player.id }, env.state);
+  env.engine.advance(env.state);
+  const academy = env.hub.data(env.state).youthAcademy;
+  assert.equal(academy.loanOffers.length, 1);
+
+  const result = env.handlers.academy({
+    op: "loan-accept",
+    loanOfferId: academy.loanOffers[0].id
+  }, env.state).rlc;
+  assert.equal(result.ok, false);
+  assert.match(result.error, /roster and reserved loan-return places/);
+  assert.equal(parent.playerIds.includes(player.id), true);
+  assert.equal(host.playerIds.includes(player.id), false);
+});
+
+test("loan offers are capped by the host club's best-case fixtures remaining this season", () => {
+  const env = environment();
+  const host = { id: 2, name: "Host Club", region: "na", playerIds: [] };
+  env.state.teams.push(host);
+  env.state.staff = [{ id: 1, role: "loan_manager", tier: "bad" }];
+  env.engine.transferWindow = () => ({ open: true, kind: "summer" });
+  const player = addSignedYouthPlayer(env);
+  env.state.fixtures = Array.from({ length: 13 }, (_unused, index) => ({
+    id: "host-played-" + index,
+    season: 1,
+    date: "2026-10-01",
+    homeId: host.id,
+    awayId: 99,
+    played: true
+  }));
+  env.state.uxMajors = {
+    events: [{
+      id: 77,
+      season: 1,
+      swiss: true,
+      sw: [{ key: "A", sw: { rec: { [host.id]: { w: 2, l: 3 } } } }]
+    }]
+  };
+  env.handlers.academy({ op: "loan-list", playerId: player.id }, env.state);
+
+  env.engine.advance(env.state);
+
+  const offers = env.hub.data(env.state).youthAcademy.loanOffers;
+  assert.equal(offers.length, 1);
+  assert.ok(offers[0].fixtures <= 45);
+  assertNewLoanLength(offers[0].fixtures);
+});
+
+test("completed events reduce the offer estimate even when prior fixtures are absent", () => {
+  const env = environment();
+  const host = { id: 2, name: "Host Club", region: "na", playerIds: [] };
+  env.state.teams.push(host);
+  env.state.staff = [{ id: 1, role: "loan_manager", tier: "bad" }];
+  env.engine.transferWindow = () => ({ open: true, kind: "winter" });
+  env.state.events = Array.from({ length: 5 }, (_unused, index) => ({
+    id: index + 1,
+    season: 1,
+    kind: "open",
+    stage: "done",
+    startDate: "2026-02-01",
+    endDate: "2026-02-07"
+  })).concat([
+    { id: 6, season: 1, kind: "open", stage: "pending", startDate: "2026-10-01", endDate: "2026-10-07" },
+    { id: 7, season: 1, kind: "major", stage: "pending", startDate: "2026-11-01", endDate: "2026-11-07" },
+    { id: 8, season: 1, kind: "major", stage: "pending", startDate: "2026-12-01", endDate: "2026-12-07" },
+    { id: 9, season: 1, kind: "worlds", stage: "pending", startDate: "2026-12-15", endDate: "2026-12-21" }
+  ]);
+  const player = addSignedYouthPlayer(env);
+  env.handlers.academy({ op: "loan-list", playerId: player.id }, env.state);
+
+  const offers = env.hub.data(env.state).youthAcademy.loanOffers;
+  assert.equal(offers.length, 1);
+  assert.ok(offers[0].fixtures <= 25);
+  assertNewLoanLength(offers[0].fixtures);
+});
+
+test("loan offers are skipped when fewer than ten best-case fixtures remain", () => {
+  const env = environment();
+  const host = { id: 2, name: "Host Club", region: "na", playerIds: [] };
+  env.state.teams.push(host);
+  env.state.staff = [{ id: 1, role: "loan_manager", tier: "bad" }];
+  env.engine.transferWindow = () => ({ open: true, kind: "winter" });
+  const player = addSignedYouthPlayer(env);
+  env.state.fixtures = Array.from({ length: 55 }, (_unused, index) => ({
+    id: "host-played-" + index,
+    season: 1,
+    date: "2027-06-01",
+    homeId: host.id,
+    awayId: 99,
+    played: true
+  }));
+  env.handlers.academy({ op: "loan-list", playerId: player.id }, env.state);
+
+  env.engine.advance(env.state);
+
+  assert.equal(env.hub.data(env.state).youthAcademy.loanOffers.length, 0);
+});
+
+test("pending loan offers cannot be accepted within seven days of the next season", () => {
+  const env = environment();
+  env.state.teams.push({ id: 2, name: "Host Club", region: "na", playerIds: [] });
+  env.state.staff = [{ id: 1, role: "loan_manager", tier: "bad" }];
+  env.engine.transferWindow = () => ({ open: true, kind: "summer" });
+  const player = addSignedYouthPlayer(env);
+  env.handlers.academy({ op: "loan-list", playerId: player.id }, env.state);
+  const academy = env.hub.data(env.state).youthAcademy;
+  assert.equal(academy.loanOffers.length, 1);
+  const offerId = academy.loanOffers[0].id;
+
+  env.state.currentDate = "2027-08-25";
+  const result = env.handlers.academy({
+    op: "loan-accept", loanOfferId: offerId
+  }, env.state).rlc;
+  assert.equal(result.ok, false);
+  assert.match(result.error, /within seven days of the next season/);
+});
+
+test("64-club Modifier saves include the additional Swiss, Play-In, cup, and EWC fixtures", () => {
+  const env = environment();
+  env.hub.has = (_state, addonId) => addonId === "modifier" || addonId === "ewc";
+  const host = { id: 2, name: "Host Club", region: "na", playerIds: [] };
+  env.state.teams.push(host);
+  for (let id = 3; id <= 65; id++) {
+    env.state.teams.push({
+      id,
+      region: "na",
+      playerIds: [id + 1000, id + 2000, id + 3000, id + 4000, id + 5000, id + 6000, id + 7000]
+    });
+  }
+  env.state.staff = [{ id: 1, role: "loan_manager", tier: "bad" }];
+  env.engine.transferWindow = () => ({ open: true, kind: "summer" });
+  env.state.fixtures = Array.from({ length: 86 }, (_unused, index) => ({
+    id: "host-played-" + index,
+    season: 1,
+    date: "2026-10-01",
+    homeId: host.id,
+    awayId: 99,
+    played: true
+  }));
+  const player = addSignedYouthPlayer(env);
+  env.handlers.academy({ op: "loan-list", playerId: player.id }, env.state);
+  const academy = env.hub.data(env.state).youthAcademy;
+  assert.equal(academy.loanOffers.length, 1);
+  academy.loanOffers[0].fixtures = 50;
+
+  const accepted = env.handlers.academy({
+    op: "loan-accept", loanOfferId: academy.loanOffers[0].id
+  }, env.state).rlc;
+  assert.equal(accepted.ok, true);
+  assert.equal(accepted.loan.fixturesTotal, 50);
+});
+
+test("pending offers from earlier versions retain their original fixture terms", () => {
+  for (const fixtures of [3, 5, 7]) {
+    const env = environment();
+    env.state.teams.push({ id: 2, name: "Host Club", region: "na", playerIds: [] });
+    env.state.staff = [{ id: 1, role: "loan_manager", tier: "bad" }];
+    env.engine.transferWindow = () => ({ open: true, kind: "summer" });
+    const player = addSignedYouthPlayer(env);
+    env.handlers.academy({ op: "loan-list", playerId: player.id }, env.state);
+    env.engine.advance(env.state);
+
+    const academy = env.hub.data(env.state).youthAcademy;
+    academy.loanOffers[0].fixtures = fixtures;
+    const accepted = env.handlers.academy({
+      op: "loan-accept", loanOfferId: academy.loanOffers[0].id
+    }, env.state).rlc;
+
+    assert.equal(accepted.ok, true);
+    assert.equal(accepted.loan.fixturesTotal, fixtures);
+  }
+});
+
+test("accepted loans count host fixtures, develop players, and return them at term end", () => {
+  const env = environment();
+  env.state.teams.push({ id: 2, name: "Host Club", region: "na", playerIds: [] });
+  env.state.staff = [{ id: 1, role: "loan_manager", tier: "bad" }];
+  env.engine.transferWindow = () => ({ open: true, kind: "summer" });
+  const player = addSignedYouthPlayer(env);
+  player.morale = 58;
+  player.moraleStage = "settled";
+  assert.equal(env.handlers.academy({ op: "loan-list", playerId: player.id }, env.state).rlc.ok, true);
+  env.engine.advance(env.state);
+
+  const academy = env.hub.data(env.state).youthAcademy;
+  const offer = academy.loanOffers[0];
+  assert.ok(Number.isInteger(offer.wageSplit.parentPercent));
+  assert.equal(offer.wageSplit.parentPercent % 10, 0);
+  assert.equal(offer.wageSplit.parentPercent + offer.wageSplit.hostPercent, 100);
+  const accepted = env.handlers.academy({
+    op: "loan-accept", loanOfferId: offer.id
+  }, env.state).rlc;
+  assert.equal(accepted.ok, true);
+  assert.deepEqual(accepted.loan.wageSplit, offer.wageSplit);
+  assertNewLoanLength(accepted.loan.fixturesTotal);
+  assert.equal(env.state.teams[0].playerIds.includes(player.id), false);
+  assert.equal(env.state.teams[1].playerIds.includes(player.id), true);
+  const academyView = academySystem.view(env.hub, env.engine, env.state);
+  assert.equal(academyView.rosterSpace, 6);
+  assert.equal(academyView.loans[0].parentWeeklyWage,
+    Math.round(player.wage * offer.wageSplit.parentPercent / 100));
+  assert.equal(env.handlers.academy({
+    op: "loan-accept", loanOfferId: -1
+  }, env.state).rlc.ok, false);
+
+  for (let fixtureNo = 1; fixtureNo <= accepted.loan.fixturesTotal; fixtureNo++) {
+    env.engine.applyUserResult(env.state, {
+      id: "host-series-" + fixtureNo,
+      homeId: 2,
+      awayId: 1,
+      homeWins: fixtureNo === 2 || fixtureNo === 3 ? 0 : 1,
+      awayWins: fixtureNo === 2 || fixtureNo === 3 ? 1 : 0,
+      games: [{ homeLines: fixtureNo === 3 ? [] : [{ id: player.id }], awayLines: [] }]
+    });
+    if (fixtureNo === 1) assert.equal(accepted.loan.lastDevelopment.chance, 0.3);
+    if (fixtureNo === 2 || fixtureNo === 3) assert.equal(accepted.loan.lastDevelopment.chance, 0.15);
+    if (fixtureNo === 3) assert.equal("appeared" in accepted.loan.lastDevelopment, false);
+    if (fixtureNo < accepted.loan.fixturesTotal) {
+      assert.equal(accepted.loan.fixturesRemaining, accepted.loan.fixturesTotal - fixtureNo);
+    }
+  }
+
+  assert.equal(academy.loans.length, 0);
+  assert.equal(academy.loanHistory[0].returnReason, "completed");
+  assert.equal(academy.loanHistory[0].lastDevelopment.chance, 0.3);
+  assert.ok(player.ratingExact <= player.potential);
+  assert.equal(player.morale, 70);
+  assert.equal(player.moraleStage, "happy");
+  assert.equal(env.state.teams[0].playerIds.includes(player.id), true);
+  assert.equal(env.state.teams[1].playerIds.includes(player.id), false);
+});
+
+test("completed host fixtures are consolidated into a monthly Loan Manager report", () => {
+  const options = {};
+  const env = environment(options);
+  env.state.teams.push({ id: 2, name: "Host Club", region: "na", playerIds: [] });
+  env.state.staff = [{ id: 1, role: "loan_manager", tier: "mid" }];
+  env.engine.transferWindow = () => ({ open: true, kind: "summer" });
+  const player = addSignedYouthPlayer(env);
+  player.morale = 20;
+  player.moraleStage = "wantsout";
+  player.wantsOut = true;
+  player.refusing = true;
+  env.handlers.academy({ op: "loan-list", playerId: player.id }, env.state);
+  env.engine.advance(env.state);
+
+  const academy = env.hub.data(env.state).youthAcademy;
+  const accepted = env.handlers.academy({
+    op: "loan-accept", loanOfferId: academy.loanOffers[0].id
+  }, env.state).rlc;
+  assert.equal(accepted.ok, true);
+  const fixture = {
+    id: "advance-host-series",
+    date: "2026-09-10",
+    homeId: 2,
+    awayId: 1,
+    homeWins: 1,
+    awayWins: 0,
+    played: false,
+    games: [{ homeLines: [{ id: player.id }], awayLines: [] }]
+  };
+  env.state.fixtures.push(fixture);
+  options.simulateAdvance = (save) => {
+    const due = save.fixtures.find((item) => item.id === fixture.id);
+    due.played = true;
+    return { ok: true };
+  };
+
+  env.state.currentDate = "2026-10-01";
+  env.engine.advance(env.state);
+  assert.equal(accepted.loan.fixturesRemaining, accepted.loan.fixturesTotal - 1);
+  const reports = () => env.state.inbox.filter((message) =>
+    message.data && message.data.rlcYouthLoanId === accepted.loan.id);
+  assert.equal(reports().length, 1);
+  assert.match(reports()[0].title, /Loan Manager monthly report: Youth Prospect.*2026-09/);
+  assert.match(reports()[0].body, /Host Club completed 1 host-club fixture in 2026-09: 1 win,/);
+  assert.match(reports()[0].body, /Tier II: 1 win roll at 40%/);
+  assert.match(reports()[0].body, /Weekly wage split \(parent club \/ host club\): \d+% \/ \d+%/);
+  assert.doesNotMatch(reports()[0].body, /appearance/i);
+  assert.match(reports()[0].body, /Rating: 60\.00 to /);
+
+  env.engine.advance(env.state);
+  assert.equal(accepted.loan.fixturesRemaining, accepted.loan.fixturesTotal - 1);
+  assert.equal(reports().length, 1);
+});
+
+test("monthly loan reports are sent even when the host played no fixtures", () => {
+  const env = environment();
+  env.state.teams.push({ id: 2, name: "Host Club", region: "na", playerIds: [] });
+  env.state.staff = [{ id: 1, role: "loan_manager", tier: "mid" }];
+  env.engine.transferWindow = () => ({ open: true, kind: "summer" });
+  const player = addSignedYouthPlayer(env);
+  env.handlers.academy({ op: "loan-list", playerId: player.id }, env.state);
+  env.engine.advance(env.state);
+
+  const academy = env.hub.data(env.state).youthAcademy;
+  const accepted = env.handlers.academy({
+    op: "loan-accept", loanOfferId: academy.loanOffers[0].id
+  }, env.state).rlc;
+  assert.equal(accepted.ok, true);
+
+  env.state.currentDate = "2026-10-01";
+  env.engine.advance(env.state);
+  const reports = env.state.inbox.filter((message) =>
+    message.data && message.data.rlcYouthLoanId === accepted.loan.id);
+  assert.equal(reports.length, 1);
+  assert.match(reports[0].title, /2026-09/);
+  assert.match(reports[0].body, /No host-club fixtures were recorded for 2026-09/);
+
+  env.engine.advance(env.state);
+  assert.equal(env.state.inbox.filter((message) =>
+    message.data && message.data.rlcYouthLoanId === accepted.loan.id).length, 1);
+});
+
+test("completing the agreed loan length sends an immediate final report instead of a monthly report", () => {
+  const env = environment();
+  env.state.teams.push({ id: 2, name: "Host Club", region: "na", playerIds: [] });
+  env.state.staff = [{ id: 1, role: "loan_manager", tier: "mid" }];
+  env.engine.transferWindow = () => ({ open: true, kind: "summer" });
+  const player = addSignedYouthPlayer(env);
+  env.handlers.academy({ op: "loan-list", playerId: player.id }, env.state);
+  env.engine.advance(env.state);
+
+  const academy = env.hub.data(env.state).youthAcademy;
+  const accepted = env.handlers.academy({
+    op: "loan-accept", loanOfferId: academy.loanOffers[0].id
+  }, env.state).rlc;
+  assert.equal(accepted.ok, true);
+  accepted.loan.fixturesRemaining = 1;
+
+  env.engine.applyUserResult(env.state, {
+    id: "final-host-series",
+    date: "2026-09-10",
+    homeId: 2,
+    awayId: 1,
+    homeWins: 1,
+    awayWins: 0,
+    games: [{ homeLines: [{ id: player.id }], awayLines: [] }]
+  });
+
+  const reports = () => env.state.inbox.filter((message) =>
+    message.data && message.data.rlcYouthLoanId === accepted.loan.id);
+  assert.equal(reports().length, 1);
+  assert.match(reports()[0].title, /Loan Manager final report: Youth Prospect/);
+  assert.equal(reports()[0].data.rlcYouthLoanFinal, true);
+  assert.match(reports()[0].body, /loan term is complete/);
+
+  env.state.currentDate = "2026-10-01";
+  env.engine.advance(env.state);
+  assert.equal(reports().length, 1);
+});
+
+test("aggregate Swiss win-loss totals advance loans with one development roll per result", () => {
+  const options = {};
+  const env = environment(options);
+  env.state.teams.push(
+    { id: 2, name: "SSA Host", region: "ssa", playerIds: [] },
+    { id: 3, name: "Full Club", region: "ssa", playerIds: [301, 302, 303, 304, 305, 306, 307] }
+  );
+  env.state.staff = [{ id: 1, role: "loan_manager", tier: "mid" }];
+  env.engine.transferWindow = () => ({ open: true, kind: "summer" });
+  env.state.uxMajors = {
+    events: [{
+      id: 70,
+      swiss: true,
+      sw: [{ key: "A", sw: { rec: { "2": { w: 0, l: 0 } }, played: [] } }]
+    }]
+  };
+  const player = addSignedYouthPlayer(env);
+  env.handlers.academy({ op: "loan-list", playerId: player.id }, env.state);
+  env.engine.advance(env.state);
+
+  const academy = env.hub.data(env.state).youthAcademy;
+  const accepted = env.handlers.academy({
+    op: "loan-accept", loanOfferId: academy.loanOffers[0].id
+  }, env.state).rlc;
+  assert.equal(accepted.ok, true);
+
+  options.simulateAdvance = (save) => {
+    const record = save.uxMajors.events[0].sw[0].sw.rec["2"];
+    record.w += 2;
+    record.l += 1;
+    save.uxMajors.events[0].sw[0].sw.played.push("2-4", "2-5", "2-6");
+    return { ok: true };
+  };
+  env.state.currentDate = "2026-10-01";
+  env.engine.advance(env.state);
+
+  assert.equal(accepted.loan.fixturesRemaining, accepted.loan.fixturesTotal - 3);
+  assert.equal(accepted.loan.processedSeries.length, 3);
+  assert.equal(accepted.loan.lastDevelopment.outcome, "loss");
+  assert.equal(accepted.loan.lastDevelopment.chance, 0.2);
+  const reports = () => env.state.inbox.filter((message) =>
+    message.data && message.data.rlcYouthLoanId === accepted.loan.id);
+  assert.equal(reports().length, 1);
+  assert.match(reports()[0].body, /No host-club fixtures were recorded for 2026-09/);
+
+  env.state.currentDate = "2026-11-01";
+  env.engine.advance(env.state);
+  assert.equal(accepted.loan.processedSeries.length, 3);
+  assert.equal(reports().length, 2);
+  assert.match(reports()[1].title, /2026-10/);
+  assert.match(reports()[1].body, /2 wins, 1 loss\./);
+  assert.match(reports()[1].body, /2 win rolls at 40%/);
+  assert.doesNotMatch(reports()[1].body, /appearance/i);
+});
+
+test("aggregate Swiss processing stops at the remaining loan term", () => {
+  const options = {};
+  const env = environment(options);
+  env.state.teams.push(
+    { id: 2, name: "SSA Host", region: "ssa", playerIds: [] },
+    { id: 3, name: "Full Club", region: "ssa", playerIds: [301, 302, 303, 304, 305, 306, 307] }
+  );
+  env.state.staff = [{ id: 1, role: "loan_manager", tier: "bad" }];
+  env.engine.transferWindow = () => ({ open: true, kind: "summer" });
+  env.state.uxMajors = {
+    events: [{
+      id: 71,
+      swiss: true,
+      sw: [{ key: "A", sw: { rec: { "2": { w: 0, l: 0 } }, played: [] } }]
+    }]
+  };
+  const player = addSignedYouthPlayer(env);
+  env.handlers.academy({ op: "loan-list", playerId: player.id }, env.state);
+  env.engine.advance(env.state);
+
+  const academy = env.hub.data(env.state).youthAcademy;
+  const accepted = env.handlers.academy({
+    op: "loan-accept", loanOfferId: academy.loanOffers[0].id
+  }, env.state).rlc;
+  assert.equal(accepted.ok, true);
+  accepted.loan.fixturesRemaining = 2;
+
+  options.simulateAdvance = (save) => {
+    const record = save.uxMajors.events[0].sw[0].sw.rec["2"];
+    record.w += 2;
+    record.l += 2;
+    return { ok: true };
+  };
+  env.state.currentDate = "2026-10-01";
+  env.engine.advance(env.state);
+
+  assert.equal(accepted.loan.fixturesRemaining, 0);
+  assert.equal(accepted.loan.processedSeries.length, 2);
+  assert.equal(academy.loans.length, 0);
+  const report = env.state.inbox.find((message) =>
+    message.data && message.data.rlcYouthLoanId === accepted.loan.id);
+  assert.ok(report);
+  assert.match(report.body, /No host-club fixtures were recorded for 2026-09/);
+
+  env.state.currentDate = "2026-11-01";
+  env.engine.advance(env.state);
+  const monthlyReport = env.state.inbox.filter((message) =>
+    message.data && message.data.rlcYouthLoanId === accepted.loan.id)[1];
+  assert.match(monthlyReport.body,
+    /completed 2 host-club fixtures in 2026-10: \d+ wins?, \d+ loss(?:es)?/);
+  assert.match(monthlyReport.body, /loan term is complete/);
+});
+
+test("higher Loan Manager tiers improve development odds on active loans", () => {
+  const env = environment();
+  env.state.teams.push({ id: 2, name: "Host Club", region: "na", playerIds: [] });
+  const manager = { id: 1, role: "loan_manager", tier: "bad" };
+  env.state.staff = [manager];
+  env.engine.transferWindow = () => ({ open: true, kind: "summer" });
+  const player = addSignedYouthPlayer(env);
+  env.handlers.academy({ op: "loan-list", playerId: player.id }, env.state);
+  env.engine.advance(env.state);
+
+  const academy = env.hub.data(env.state).youthAcademy;
+  const accepted = env.handlers.academy({
+    op: "loan-accept", loanOfferId: academy.loanOffers[0].id
+  }, env.state).rlc;
+  assert.equal(accepted.ok, true);
+
+  function completeFixture(id, wins, losses, appears) {
+    env.engine.applyUserResult(env.state, {
+      id,
+      homeId: 2,
+      awayId: 1,
+      homeWins: wins,
+      awayWins: losses,
+      games: [{ homeLines: appears ? [{ id: player.id }] : [], awayLines: [] }]
+    });
+    return accepted.loan.lastDevelopment;
+  }
+
+  const tierOne = completeFixture("tier-one-win", 1, 0, true);
+  assert.equal(tierOne.managerTier, "bad");
+  assert.equal(tierOne.chance, 0.3);
+
+  manager.tier = "mid";
+  const tierTwo = completeFixture("tier-two-loss", 0, 1, true);
+  assert.equal(tierTwo.managerTier, "mid");
+  assert.equal(tierTwo.chance, 0.2);
+
+  manager.tier = "best";
+  const tierThree = completeFixture("tier-three-loss", 0, 1, false);
+  assert.equal(tierThree.managerTier, "best");
+  assert.equal(tierThree.chance, 0.25);
+});
+
+test("recalling a loan returns the prospect immediately and frees the manager slot", () => {
+  const env = environment();
+  env.state.teams.push({ id: 2, name: "Host Club", region: "na", playerIds: [] });
+  env.state.staff = [{ id: 1, role: "loan_manager", tier: "bad" }];
+  env.engine.transferWindow = () => ({ open: true, kind: "summer" });
+  const player = addSignedYouthPlayer(env);
+  env.handlers.academy({ op: "loan-list", playerId: player.id }, env.state);
+  env.engine.advance(env.state);
+  const academy = env.hub.data(env.state).youthAcademy;
+  const accepted = env.handlers.academy({
+    op: "loan-accept", loanOfferId: academy.loanOffers[0].id
+  }, env.state).rlc;
+  assert.equal(accepted.ok, true);
+
+  const recalled = env.handlers.academy({
+    op: "loan-recall", loanId: accepted.loan.id
+  }, env.state).rlc;
+  assert.equal(recalled.ok, true);
+  assert.equal(env.state.teams[0].playerIds.includes(player.id), true);
+  assert.equal(env.state.teams[1].playerIds.includes(player.id), false);
+  assert.equal(academy.loans.length, 0);
+  assert.equal(academy.loanHistory[0].returnReason, "recalled");
+  assert.equal(player.morale, 70);
+  assert.equal(player.moraleStage, "happy");
+  assert.equal(player.wantsOut, false);
+  assert.equal(player.refusing, false);
+});
+
+test("loan-return reservations guard ordinary transfers against roster and import overflow", () => {
+  const env = environment();
+  env.state.teams.push({ id: 2, name: "Host Club", region: "na", playerIds: [] });
+  const player = addSignedYouthPlayer(env, { nation: "Philippines" });
+  const parent = env.state.teams[0];
+  const host = env.state.teams[1];
+  parent.playerIds = [];
+  host.playerIds.push(player.id);
+  player.teamId = host.id;
+  const academy = env.hub.data(env.state).youthAcademy;
+  academy.loans.push({
+    id: 1,
+    playerId: player.id,
+    parentTeamId: parent.id,
+    hostTeamId: host.id,
+    fixturesRemaining: 3
+  });
+
+  let transferCalls = 0;
+  let completeTransfer = (state, incoming, fromTeam, toTeam) => {
+    transferCalls++;
+    if (fromTeam) fromTeam.playerIds = fromTeam.playerIds.filter((id) => id !== incoming.id);
+    if (toTeam) toTeam.playerIds.push(incoming.id);
+    incoming.teamId = toTeam ? toTeam.id : -1;
+    return true;
+  };
+  env.hub.get = (_addon, name) => name === "completeTransfer" ? completeTransfer : null;
+  env.hub.replace = (_addon, name, wrap) => {
+    if (name !== "completeTransfer") return false;
+    completeTransfer = wrap(completeTransfer);
+    return true;
+  };
+  academySystem.install(env.hub);
+
+  parent.playerIds = [901, 902, 903, 904, 905, 906];
+  const localIncoming = { id: 1001, name: "Local", home: "eu", teamId: -1 };
+  env.state.players.push(localIncoming);
+  assert.equal(completeTransfer(env.state, localIncoming, null, parent), false);
+  assert.equal(transferCalls, 0);
+
+  parent.playerIds = [901, 902, 903, 904, 905];
+  const foreignIncoming = { id: 1002, name: "Foreign", home: "apac", teamId: -1 };
+  env.state.players.push(foreignIncoming);
+  assert.equal(completeTransfer(env.state, foreignIncoming, null, parent), false);
+  assert.equal(transferCalls, 0);
+  assert.equal(completeTransfer(env.state, localIncoming, null, parent), true);
+  assert.equal(transferCalls, 1);
+});
+
+test("failed season rollover leaves expiring youth loans untouched", () => {
+  const env = environment();
+  env.state.teams.push({ id: 2, name: "Host Club", region: "na", playerIds: [] });
+  const player = addSignedYouthPlayer(env);
+  const parent = env.state.teams[0];
+  const host = env.state.teams[1];
+  parent.playerIds = [];
+  host.playerIds.push(player.id);
+  player.teamId = host.id;
+  player.contractSeasons = 1;
+  const academy = env.hub.data(env.state).youthAcademy;
+  academy.loans.push({
+    id: 1,
+    playerId: player.id,
+    parentTeamId: parent.id,
+    hostTeamId: host.id,
+    fixturesRemaining: 3
+  });
+
+  env.state.holdSeason = true;
+  assert.equal(env.engine.startNextSeason(env.state).ok, false);
+  assert.equal(academy.loans.length, 1);
+  assert.equal(host.playerIds.includes(player.id), true);
+
+  env.state.holdSeason = false;
+  assert.equal(env.engine.startNextSeason(env.state).ok, true);
+  assert.equal(academy.loans.length, 0);
+  assert.equal(parent.playerIds.includes(player.id), true);
+  assert.equal(player.contractSeasons, 1);
+});
+
+test("season rollover returns active youth loans even when their contracts are not expiring", () => {
+  const env = environment();
+  env.state.teams.push({ id: 2, name: "Host Club", region: "na", playerIds: [] });
+  const player = addSignedYouthPlayer(env);
+  const parent = env.state.teams[0];
+  const host = env.state.teams[1];
+  parent.playerIds = [];
+  host.playerIds.push(player.id);
+  player.teamId = host.id;
+  player.contractSeasons = 3;
+  const academy = env.hub.data(env.state).youthAcademy;
+  academy.loans.push({
+    id: 1,
+    playerId: player.id,
+    parentTeamId: parent.id,
+    hostTeamId: host.id,
+    fixturesRemaining: 3,
+    startedDate: env.state.currentDate
+  });
+
+  assert.equal(env.engine.startNextSeason(env.state).ok, true);
+  assert.equal(academy.loans.length, 0);
+  assert.equal(parent.playerIds.includes(player.id), true);
+  assert.equal(host.playerIds.includes(player.id), false);
+  assert.equal(academy.loanHistory[0].returnReason, "season-ending");
+});
+
+test("active youth loans are recalled seven days before the next season", () => {
+  const env = environment();
+  env.state.teams.push({ id: 2, name: "Host Club", region: "na", playerIds: [] });
+  const player = addSignedYouthPlayer(env);
+  const parent = env.state.teams[0];
+  const host = env.state.teams[1];
+  parent.playerIds = [];
+  host.playerIds.push(player.id);
+  player.teamId = host.id;
+  player.home = "eu";
+  const academy = env.hub.data(env.state).youthAcademy;
+  academy.loans.push({
+    id: 1,
+    playerId: player.id,
+    parentTeamId: parent.id,
+    hostTeamId: host.id,
+    fixturesRemaining: 3,
+    startedDate: env.state.currentDate
+  });
+
+  env.state.currentDate = "2027-08-24";
+  env.engine.advance(env.state);
+  assert.equal(academy.loans.length, 1);
+
+  env.state.currentDate = "2027-08-25";
+  env.engine.advance(env.state);
+  assert.equal(academy.loans.length, 0);
+  assert.equal(parent.playerIds.includes(player.id), true);
+  assert.equal(host.playerIds.includes(player.id), false);
+  assert.equal(academy.loanHistory[0].returnReason, "season-ending");
+});
+
+test("Youth Academy loan views expose the host region and player's playstyle", () => {
+  const env = environment();
+  env.state.teams.push({ id: 2, name: "Host Club", region: "na", playerIds: [] });
+  const player = addSignedYouthPlayer(env);
+  const parent = env.state.teams[0];
+  const host = env.state.teams[1];
+  parent.playerIds = [];
+  host.playerIds.push(player.id);
+  player.teamId = host.id;
+  const academy = env.hub.data(env.state).youthAcademy;
+  academy.loans.push({
+    id: 1,
+    playerId: player.id,
+    parentTeamId: parent.id,
+    hostTeamId: host.id,
+    fixturesRemaining: 7
+  });
+
+  const loanedPlayer = academySystem.view(env.hub, env.engine, env.state).players[0];
+  assert.equal(loanedPlayer.loan.hostRegion, "NA");
+  assert.equal(loanedPlayer.styleProfile.main, "bruiser");
+});
+
+test("contract promotion respects a club's import limit", () => {
+  const env = environment();
+  const team = env.state.teams[0];
+  team.playerIds.push(900);
+  env.state.players.push({
+    id: 900,
+    teamId: team.id,
+    home: "apac",
+    retired: false
+  });
+  const academy = academySystem.academyData(env.hub, env.state);
+  academy.academyProspects.push({
+    id: 1,
+    reportId: 1,
+    name: "Foreign Prospect",
+    age: 17,
+    rating: 60,
+    ratingExact: 60,
+    potentialBase: 80,
+    potential: 80,
+    nation: "Philippines",
+    style: "bruiser",
+    status: "academy"
+  });
+
+  const result = academySystem.signYouthContract(env.hub, env.engine, env.state, {
+    academyProspectId: 1
+  });
+  assert.equal(result.ok, false);
+  assert.match(result.error, /import limit/);
+  assert.equal(env.state.players.length, 1);
+});
+
+test("contract promotion respects roster places reserved by non-youth loans", () => {
+  const env = environment();
+  const team = env.state.teams[0];
+  team.playerIds = [101, 102, 103, 104, 105, 106];
+  env.state.teams.push({ id: 2, region: "na", playerIds: [900] });
+  env.state.players.push({
+    id: 900,
+    teamId: 2,
+    home: "eu",
+    retired: false
+  });
+  env.state.hubPlusData = {
+    "staff-rework": {
+      nonYouthLoans: [{
+        id: 1,
+        playerId: 900,
+        parentTeamId: team.id,
+        hostTeamId: 2,
+        status: "active"
+      }]
+    }
+  };
+  const academy = academySystem.academyData(env.hub, env.state);
+  academy.academyProspects.push({
+    id: 1,
+    reportId: 1,
+    name: "Local Prospect",
+    age: 17,
+    rating: 60,
+    ratingExact: 60,
+    potentialBase: 80,
+    potential: 80,
+    nation: "France",
+    style: "bruiser",
+    status: "academy"
+  });
+
+  const result = academySystem.signYouthContract(env.hub, env.engine, env.state, {
+    academyProspectId: 1
+  });
+  assert.equal(result.ok, false);
+  assert.match(result.error, /roster is full/);
+  assert.equal(team.playerIds.length, 6);
+});
+
+test("contract promotion respects import places reserved by non-youth loans", () => {
+  const env = environment();
+  const team = env.state.teams[0];
+  env.state.teams.push({ id: 2, region: "na", playerIds: [900] });
+  env.state.players.push({
+    id: 900,
+    teamId: 2,
+    home: "apac",
+    retired: false
+  });
+  env.state.hubPlusData = {
+    "staff-rework": {
+      nonYouthLoans: [{
+        id: 1,
+        playerId: 900,
+        parentTeamId: team.id,
+        hostTeamId: 2,
+        status: "active"
+      }]
+    }
+  };
+  const academy = academySystem.academyData(env.hub, env.state);
+  academy.academyProspects.push({
+    id: 1,
+    reportId: 1,
+    name: "Foreign Prospect",
+    age: 17,
+    rating: 60,
+    ratingExact: 60,
+    potentialBase: 80,
+    potential: 80,
+    nation: "Philippines",
+    style: "bruiser",
+    status: "academy"
+  });
+
+  const result = academySystem.signYouthContract(env.hub, env.engine, env.state, {
+    academyProspectId: 1
+  });
+  assert.equal(result.ok, false);
+  assert.match(result.error, /import limit/);
+  assert.equal(team.playerIds.length, 0);
 });
 
 test("full club roster does not block academy entry but blocks the later first-team contract", () => {

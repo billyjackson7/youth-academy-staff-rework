@@ -1,6 +1,7 @@
 "use strict";
 
 const clubBusinessCompat = require("./club-business-compat");
+const loanSystem = require("./loan-system");
 
 const TIER_ORDER = ["bad", "mid", "best"];
 const TIER_LABELS = { bad: "Tier I", mid: "Tier II", best: "Tier III" };
@@ -23,89 +24,100 @@ const ROLES = {
   scout: {
     name: "Scout",
     max: 3,
-    summary: "Adds scouting capacity and improves report speed; youth-prospect potential estimates get more accurate at higher tiers.",
+    summary: "Hire up to three Scouts. Higher tiers shorten player-scouting jobs and narrow potential estimates; Scouts assigned to Youth Academy improve prospect estimates but cannot take regular scouting jobs.",
     names: ["Rin Sato", "Milo Vega", "Asha Mwangi", "Luca Petrov", "Noor Haddad", "Tariq Vale", "Sora Kim", "Dara Mensah", "Inez Costa", "Arjun Bose", "Theo Novak", "Mika Tan"],
     tiers: {
-      bad: { wage: 4500, realWage: 150, fee: 200000, realFee: 8000, speed: 1, spread: 3, desc: "Standard scouting speed and youth-prospect potential estimates." },
-      mid: { wage: 9500, realWage: 300, fee: 1000000, realFee: 45000, speed: 1.3, spread: 2, desc: "About 25% faster scouting; more accurate youth-prospect potential estimates." },
-      best: { wage: 16500, realWage: 550, fee: 4000000, realFee: 180000, speed: 1.8, spread: 1, desc: "About 45% faster scouting; the most accurate youth-prospect potential estimates." }
+      bad: { wage: 4500, realWage: 150, fee: 0, realFee: 0, speed: 1, spread: 3, desc: "Standard player-scouting job duration and potential estimates (±3 points). With Youth Academy, prospect potential ranges can be up to 30 points wide." },
+      mid: { wage: 9500, realWage: 300, fee: 1000000, realFee: 45000, speed: 1.3, spread: 2, desc: "Player-scouting jobs run at 1.3x speed (about 23% shorter); regular reports narrow potential estimates to ±2 points. Youth Academy prospect ranges can be up to 20 points wide." },
+      best: { wage: 16500, realWage: 550, fee: 4000000, realFee: 180000, speed: 1.8, spread: 1, desc: "Player-scouting jobs run at 1.8x speed (about 44% shorter); regular reports narrow potential estimates to ±1 point. Youth Academy prospect ranges can be up to 15 points wide." }
     }
   },
   mental_coach: {
     name: "Mental Coach",
     max: 1,
-    summary: "Reduces morale losses, improves morale gains and cushions player-chat setbacks.",
+    summary: "Softens squad morale losses, strengthens morale gains, and cushions negative morale changes from player-chat replies and refusals.",
     names: ["Selene Ward", "Amir Nasser", "Liora Voss", "Jun Park", "Mara Quinn", "Idris Cole", "Yara Solis", "Evan Mori", "Nadia Fox", "Owen Reed"],
     tiers: {
-      bad: { wage: 5500, realWage: 180, fee: 250000, realFee: 10000, ego: 0.05, morale: 0.03, chat: 0.05, desc: "5% smaller morale losses; 3% stronger morale gains." },
-      mid: { wage: 11500, realWage: 360, fee: 1200000, realFee: 55000, ego: 0.10, morale: 0.06, chat: 0.10, desc: "10% smaller morale losses; 6% stronger morale gains." },
-      best: { wage: 20000, realWage: 650, fee: 4600000, realFee: 210000, ego: 0.15, morale: 0.10, chat: 0.20, desc: "15% smaller morale losses; 10% stronger morale gains." }
+      bad: { wage: 5500, realWage: 180, fee: 0, realFee: 0, ego: 0.05, morale: 0.03, chat: 0.05, desc: "On each game advance, restores 5% of squad morale lost and adds 3% to morale gained; restores 5% of morale drops from player-chat replies or refusals." },
+      mid: { wage: 11500, realWage: 360, fee: 1200000, realFee: 55000, ego: 0.10, morale: 0.06, chat: 0.10, desc: "On each game advance, restores 10% of squad morale lost and adds 6% to morale gained; restores 10% of morale drops from player-chat replies or refusals." },
+      best: { wage: 20000, realWage: 650, fee: 4600000, realFee: 210000, ego: 0.15, morale: 0.10, chat: 0.20, desc: "On each game advance, restores 15% of squad morale lost and adds 10% to morale gained; restores 20% of morale drops from player-chat replies or refusals." }
     }
   },
   media_trainer: {
     name: "Media Trainer",
     max: 1,
-    summary: "Increases sponsorship income and follower growth, and shortens media cooldowns.",
+    summary: "Boosts club sponsorship and follower growth, reduces player media-offer cooldowns, and improves supported Club Business income.",
     names: ["Kiko Monroe", "Vera Miles", "Rafi Bennett", "Talia Cruz", "Jules Park", "Zane Rivera", "Niko Salem", "Cleo Santos", "Rhea Morgan", "Davi Chen"],
     tiers: {
-      bad: { wage: 5000, realWage: 175, fee: 250000, realFee: 10000, sponsor: 0.05, followers: 0.05, cooldown: 1, desc: "5% more sponsorship income and follower growth." },
-      mid: { wage: 11000, realWage: 350, fee: 1200000, realFee: 55000, sponsor: 0.10, followers: 0.10, cooldown: 2, desc: "10% more sponsorship income and follower growth." },
-      best: { wage: 21000, realWage: 680, fee: 5000000, realFee: 230000, sponsor: 0.20, followers: 0.20, cooldown: 3, desc: "20% more sponsorship income and follower growth." }
+      bad: { wage: 5000, realWage: 175, fee: 0, realFee: 0, sponsor: 0.05, followers: 0.05, cooldown: 1, desc: "5% more club sponsorship income and follower growth; reduces the cooldown after an accepted media offer by up to 2 days. With Club Business, supported income also receives a 5% boost." },
+      mid: { wage: 11000, realWage: 350, fee: 1200000, realFee: 55000, sponsor: 0.10, followers: 0.10, cooldown: 2, desc: "10% more club sponsorship income and follower growth; reduces the cooldown after an accepted media offer by up to 4 days. With Club Business, supported income also receives a 10% boost." },
+      best: { wage: 21000, realWage: 680, fee: 5000000, realFee: 230000, sponsor: 0.20, followers: 0.20, cooldown: 3, desc: "20% more club sponsorship income and follower growth; reduces the cooldown after an accepted media offer by up to 6 days. With Club Business, supported income also receives a 20% boost." }
     }
   },
   assistant_coach: {
     name: "Assistant Coach",
     max: 1,
-    summary: "Improves training cadence and gains. Tier III unlocks optional Auto-Train.",
+    summary: "Improves training cadence and gains. Every tier unlocks Auto-Train; higher tiers unlock more training preferences.",
     names: ["Ari Novak", "Tessa Wren", "Ren Calder", "Kai Moreau", "Mina Brooks", "Ezra Kim", "Sami Ortega", "Ivy Chen", "Leo Finch", "Nora Vale"],
     tiers: {
-      bad: { wage: 6000, realWage: 200, fee: 350000, realFee: 15000, cooldown: 1, gain: 0.05, auto: false, desc: "1 day shorter training cooldown; 5% larger gains." },
-      mid: { wage: 12500, realWage: 400, fee: 1600000, realFee: 75000, cooldown: 2, gain: 0.10, auto: false, desc: "2 days shorter training cooldown; 10% larger gains." },
-      best: { wage: 24000, realWage: 750, fee: 6000000, realFee: 280000, cooldown: 3, gain: 0.15, auto: true, desc: "3 days shorter training cooldown; 15% larger gains; unlocks Auto-Train." }
+      bad: { wage: 6000, realWage: 200, fee: 0, realFee: 0, cooldown: 1, gain: 0.05, auto: true, desc: "Shortens the training cooldown by 1 day and increases gains by 5%. Unlocks Auto-Train; Auto-Fill, skip-ceiling, and slot-strategy preferences stay locked." },
+      mid: { wage: 12500, realWage: 400, fee: 1600000, realFee: 75000, cooldown: 2, gain: 0.10, auto: true, desc: "Shortens the training cooldown by 2 days and increases gains by 10%. Unlocks Auto-Train, Auto-Fill, and skip-ceiling; slot-selection strategies stay locked." },
+      best: { wage: 24000, realWage: 750, fee: 6000000, realFee: 280000, cooldown: 3, gain: 0.15, auto: true, desc: "Shortens the training cooldown by 3 days and increases gains by 15%. Unlocks Auto-Train, Auto-Fill, skip-ceiling, and all slot-selection strategies." }
     }
   },
   engineer: {
     name: "Engineer",
     max: 1,
-    summary: "Discounts facility purchases, upgrades, and monthly upkeep.",
+    summary: "Discounts your club's facility purchase and upgrade costs, plus monthly facility rent/upkeep.",
     names: ["Pavel Rios", "Mira Stone", "Kenji Hale", "Amara Blake", "Dimitri Lane", "Nori Patel", "Sasha Quinn", "Felix Tan", "Ravi Mercer", "Yuna Park"],
     tiers: {
-      bad: { wage: 4500, realWage: 160, fee: 220000, realFee: 9000, discount: 0.05, desc: "5% discount on facility purchases, upgrades, and rent." },
-      mid: { wage: 10000, realWage: 320, fee: 1100000, realFee: 50000, discount: 0.10, desc: "10% discount on facility purchases, upgrades, and rent." },
-      best: { wage: 18500, realWage: 600, fee: 4800000, realFee: 220000, discount: 0.20, desc: "20% discount on facility purchases, upgrades, and rent." }
+      bad: { wage: 4500, realWage: 160, fee: 0, realFee: 0, discount: 0.05, desc: "5% off facility purchase and upgrade costs, and 5% off monthly facility rent/upkeep." },
+      mid: { wage: 10000, realWage: 320, fee: 1100000, realFee: 50000, discount: 0.10, desc: "10% off facility purchase and upgrade costs, and 10% off monthly facility rent/upkeep." },
+      best: { wage: 18500, realWage: 600, fee: 4800000, realFee: 220000, discount: 0.20, desc: "20% off facility purchase and upgrade costs, and 20% off monthly facility rent/upkeep." }
     }
   },
   physio: {
     name: "Physiotherapist",
     max: 1,
-    summary: "Shortens new player absences after injuries or illness.",
+    summary: "Shortens newly applied player absences after game advances; existing absences are not shortened retroactively.",
     names: ["Aya Laurent", "Malik Reed", "Cora Ito", "Elias Finch", "Imani Cole", "Viktor Chen", "Zuri Bell", "Rene Kapoor", "Lena Moss", "Tomas Grey"],
     tiers: {
-      bad: { wage: 5000, realWage: 165, fee: 240000, realFee: 10000, recovery: 0.10, desc: "Shortens new absence durations by 10%." },
-      mid: { wage: 10500, realWage: 340, fee: 1100000, realFee: 50000, recovery: 0.20, desc: "Shortens new absence durations by 20%." },
-      best: { wage: 19000, realWage: 620, fee: 4400000, realFee: 200000, recovery: 0.35, desc: "Shortens new absence durations by 35%." }
+      bad: { wage: 5000, realWage: 165, fee: 0, realFee: 0, recovery: 0.10, desc: "Shortens each newly applied absence by up to 10% (rounded down to whole days); at least 1 day of absence remains." },
+      mid: { wage: 10500, realWage: 340, fee: 1100000, realFee: 50000, recovery: 0.20, desc: "Shortens each newly applied absence by up to 20% (rounded down to whole days); at least 1 day of absence remains." },
+      best: { wage: 19000, realWage: 620, fee: 4400000, realFee: 200000, recovery: 0.35, desc: "Shortens each newly applied absence by up to 35% (rounded down to whole days); at least 1 day of absence remains." }
     }
   },
   youth_coach: {
     name: "Youth Development Coach",
     max: 1,
-    summary: "Boosts young-player potential and gives Academy prospects weekly chances to improve their rating.",
+    summary: "Raises reachable potential for eligible young first-team players, cushions older players' season-start rating decline, and supports Youth Academy prospect growth.",
     names: ["Nia Okoye", "Tomas Vale", "Freya Sol", "Noah Idris", "Amara Keane", "Jae Moreno", "Kiana Brooks", "Tariq Bell", "Sana Wolfe", "Emil Park"],
     tiers: {
-      bad: { wage: 5500, realWage: 180, fee: 280000, realFee: 12000, potential: 1, decay: 0.15, desc: "+1 effective potential for young players; 15% less age-related decline; Academy prospects have a 10% weekly chance to gain 0.5 rating." },
-      mid: { wage: 11500, realWage: 370, fee: 1300000, realFee: 60000, potential: 2, decay: 0.30, desc: "+2 effective potential for young players; 30% less age-related decline; Academy prospects have a 20% weekly chance to gain 0.5 rating." },
-      best: { wage: 21500, realWage: 700, fee: 5500000, realFee: 250000, potential: 3, decay: 0.50, desc: "+3 effective potential for young players; 50% less age-related decline; Academy prospects have a 30% weekly chance to gain 0.5 rating." }
+      bad: { wage: 5500, realWage: 180, fee: 0, realFee: 0, potential: 1, decay: 0.15, desc: "Adds +1 to reachable potential for club players aged 22 or younger (up to 99); restores 15% of rating lost by players aged 24+ at season start. With Youth Academy, enrolled prospects have a 10% weekly chance to gain +0.5 rating, capped at potential." },
+      mid: { wage: 11500, realWage: 370, fee: 1300000, realFee: 60000, potential: 2, decay: 0.30, desc: "Adds +2 to reachable potential for club players aged 22 or younger (up to 99); restores 30% of rating lost by players aged 24+ at season start. With Youth Academy, enrolled prospects have a 20% weekly chance to gain +0.5 rating, capped at potential." },
+      best: { wage: 21500, realWage: 700, fee: 5500000, realFee: 250000, potential: 3, decay: 0.50, desc: "Adds +3 to reachable potential for club players aged 22 or younger (up to 99); restores 50% of rating lost by players aged 24+ at season start. With Youth Academy, enrolled prospects have a 30% weekly chance to gain +0.5 rating, capped at potential." }
     }
   },
   playstyle_coach: {
     name: "Playstyle Coach",
     max: 1,
-    summary: "Choose a playstyle focus. Players who match it and appear in a completed series can gain rating.",
+    summary: "Choose one of six playstyle focuses. Matching players who appear in a completed series get one development roll; draws and unused substitutes do not.",
     names: ["Rae Sullivan", "Mikael Torres", "Sana Kim", "Drew Okafor", "Inez Park", "Luca Bennett", "Noor Castillo", "Ari Laurent", "Tariq Brooks", "Mina Vale"],
     tiers: {
-      bad: { wage: 5500, realWage: 180, fee: 280000, realFee: 12000, winChance: 0.25, lossChance: 0.125, ratingGain: 0.05, desc: "Matching players who appear have a 25% chance to gain 0.05 rating after a win, or 12.5% after a loss." },
-      mid: { wage: 11500, realWage: 370, fee: 1300000, realFee: 60000, winChance: 0.40, lossChance: 0.20, ratingGain: 0.05, desc: "Matching players who appear have a 40% chance to gain 0.05 rating after a win, or 20% after a loss." },
-      best: { wage: 21500, realWage: 700, fee: 5500000, realFee: 250000, winChance: 0.40, lossChance: 0.20, ratingGain: 0.1, desc: "Matching players who appear have a 40% chance to gain 0.1 rating after a win, or 20% after a loss." }
+      bad: { wage: 5500, realWage: 180, fee: 0, realFee: 0, winChance: 0.25, lossChance: 0.125, ratingGain: 0.05, desc: "A player whose main, secondary, or tertiary style matches the focus and who appears gets a 25% chance of +0.05 after a win, or 12.5% after a loss. No roll on a draw; growth stops at reachable potential and 99." },
+      mid: { wage: 11500, realWage: 370, fee: 1300000, realFee: 60000, winChance: 0.40, lossChance: 0.20, ratingGain: 0.05, desc: "Each player whose main, secondary, or tertiary style matches the focus and who appears gets a 40% chance of +0.05 after a win, or 20% after a loss. No roll on a draw; growth stops at reachable potential and 99." },
+      best: { wage: 21500, realWage: 700, fee: 5500000, realFee: 250000, winChance: 0.40, lossChance: 0.20, ratingGain: 0.1, desc: "Each player whose main, secondary, or tertiary style matches the focus and who appears gets a 40% chance of +0.1 after a win, or 20% after a loss. No roll on a draw; growth stops at reachable potential and 99." }
+    }
+  },
+  loan_manager: {
+    name: "Loan Manager",
+    max: 1,
+    summary: "Enables youth and non-youth loan lists and incoming offers with a random weekly wage split in 10-point increments from 0/100 to 100/0. Sends monthly reports (including quiet months) and immediate completion reports. Loans are recalled seven days before the next season; returned players' morale is restored to Happy (70), with wants-out/refusal flags cleared.",
+    names: ["Ellis Morgan", "Rina Kade", "Marco Vale", "Nadia Brooks", "Theo Laurent", "Avery Chen", "Samira Cole", "Jonah Park", "Mika Reed", "Dara Quinn"],
+    tiers: {
+      bad: { wage: 5500, realWage: 180, fee: 0, realFee: 0, activeLoans: 2, desc: "Allows 2 active loans combined. Per completed host fixture, youth: 30% chance of +0.05 after a win / 15% after a loss; non-youth: 20% chance of +0.02 after a win / 10% after a loss. Appearance is not required; growth stops at reachable potential and 99." },
+      mid: { wage: 11500, realWage: 370, fee: 1300000, realFee: 60000, activeLoans: 3, desc: "Allows 3 active loans combined. Per completed host fixture, youth: 40% chance of +0.05 after a win / 20% after a loss; non-youth: 30% chance of +0.02 after a win / 15% after a loss. Appearance is not required; growth stops at reachable potential and 99." },
+      best: { wage: 21500, realWage: 700, fee: 5500000, realFee: 250000, activeLoans: 5, desc: "Allows 5 active loans combined. Per completed host fixture, youth: 50% chance of +0.05 after a win / 25% after a loss; non-youth: 40% chance of +0.02 after a win / 20% after a loss. Appearance is not required; growth stops at reachable potential and 99." }
     }
   }
 };
@@ -275,13 +287,17 @@ function hire(hub, engine, state, command) {
   const team = teamFor(engine, state);
   if (!team) return { ok: false, error: "No club found." };
   const fee = feeFor(engine, state, role, tier);
-  if ((team.budget || 0) < fee) return { ok: false, error: "Not enough club budget for the signing fee." };
+  if (fee > 0 && (team.budget || 0) < fee) {
+    return { ok: false, error: "Not enough club budget for the signing fee." };
+  }
 
   const customName = String(command.name || "").trim();
   const name = customName.slice(0, 50) || (target && target.name) || chooseName(state, role);
-  team.budget = Math.round((team.budget || 0) - fee);
-  recordLedger(engine, state, "staff", -fee,
-    "Staff Rework signing fee: " + def.name + " - " + TIER_LABELS[tier] + ": " + name);
+  if (fee > 0) {
+    team.budget = Math.round((team.budget || 0) - fee);
+    recordLedger(engine, state, "staff", -fee,
+      "Staff Rework signing fee: " + def.name + " - " + TIER_LABELS[tier] + ": " + name);
+  }
 
   if (target) {
     target.name = name;
@@ -302,7 +318,7 @@ function hire(hub, engine, state, command) {
   }
 
   const data = addonData(hub, state);
-  if (role === "assistant_coach" && tier === "best") data.autoTrainEnabled = true;
+  if (role === "assistant_coach") data.autoTrainEnabled = true;
   return { ok: true, fee, wage: wageFor(engine, state, role, tier), name };
 }
 
@@ -376,7 +392,11 @@ function reportFor(hub, state, engine) {
     totalWage: members.reduce((sum, member) => sum + member.wage, 0),
     realMoney: real,
     trainingCooldown: effectiveCooldown(engine, state),
-    autoTrainUnlocked: !!(roleEffect(state, "assistant_coach") && roleEffect(state, "assistant_coach").tier.auto),
+    autoTrainUnlocked: !!roleEffect(state, "assistant_coach"),
+    autoFillUnlocked: !!(roleEffect(state, "assistant_coach") &&
+      tierRank(roleEffect(state, "assistant_coach").member.tier) >= 1),
+    trainingStrategyUnlocked: !!(roleEffect(state, "assistant_coach") &&
+      tierRank(roleEffect(state, "assistant_coach").member.tier) >= 2),
     autoTrainEnabled: !!data.autoTrainEnabled,
     autoFill: !!data.autoFill,
     skipCapped: !!data.skipCapped,
@@ -389,7 +409,8 @@ function reportFor(hub, state, engine) {
     facilityBanUntil: data.facilityBanUntil && dateDistance(engine, state.currentDate, data.facilityBanUntil) > 0
       ? data.facilityBanUntil
       : null,
-    facilityTier: facility ? Number(facility.tier) || 0 : 0
+    facilityTier: facility ? Number(facility.tier) || 0 : 0,
+    nonYouthLoans: loanSystem.view(hub, engine, state)
   };
 }
 
@@ -769,6 +790,7 @@ function install(hub) {
     "teamById", "playerById", "facilityUpgradeCost", "facilityBoard", "buyFacility"];
   const missing = required.filter((name) => typeof engine[name] !== "function");
   if (missing.length) throw new Error("Staff Rework requires beta.35 engine hooks: " + missing.join(", "));
+  const loanController = loanSystem.install(hub, engine);
 
   function wrap(name, handler, requiredHook) {
     const original = engine[name];
@@ -1139,9 +1161,10 @@ function install(hub) {
   hub.action("staff", (command, state) => {
     command = command || {};
     let result;
-    if (command.op === "hire") result = hire(hub, engine, state, command);
-    else if (command.op === "fire") result = fire(engine, state, command.id);
-    else if (command.op === "playstyle-focus") {
+    result = loanController.handle(state, command);
+    if (result === null && command.op === "hire") result = hire(hub, engine, state, command);
+    else if (result === null && command.op === "fire") result = fire(engine, state, command.id);
+    else if (result === null && command.op === "playstyle-focus") {
       if (!isManager(engine, state)) result = { ok: false, error: "Staff management is only available in Manager Career." };
       else if (!roleEffect(state, "playstyle_coach")) result = { ok: false, error: "Hire a Playstyle Coach before choosing a focus." };
       else if (!PLAYSTYLE_IDS.includes(command.focus)) result = { ok: false, error: "Invalid playstyle focus." };
@@ -1149,17 +1172,20 @@ function install(hub) {
         addonData(hub, state).playstyleFocus = command.focus;
         result = { ok: true };
       }
-    } else if (command.op === "settings") {
+    } else if (result === null && command.op === "settings") {
       const invalidStrategy = Object.prototype.hasOwnProperty.call(command, "trainingStrategy") &&
         !TRAINING_STRATEGIES.includes(command.trainingStrategy);
-      const hasPreferenceChange = ["autoTrainEnabled", "autoFill", "skipCapped"]
-        .some((key) => typeof command[key] === "boolean") ||
-        Object.prototype.hasOwnProperty.call(command, "trainingStrategy");
       const coach = roleEffect(state, "assistant_coach");
+      const coachTier = coach ? tierRank(coach.member.tier) : -1;
       if (invalidStrategy) {
         result = { ok: false, error: "Invalid training slot strategy." };
-      } else if (hasPreferenceChange && (!coach || !coach.tier.auto)) {
-        result = { ok: false, error: "A Tier III Assistant Coach is required to edit training preferences." };
+      } else if (typeof command.autoTrainEnabled === "boolean" && coachTier < 0) {
+        result = { ok: false, error: "Hire an Assistant Coach to unlock Auto-Train." };
+      } else if ((typeof command.autoFill === "boolean" || typeof command.skipCapped === "boolean") &&
+          coachTier < 1) {
+        result = { ok: false, error: "A Tier II Assistant Coach is required to edit Auto-Fill and skip-ceiling preferences." };
+      } else if (Object.prototype.hasOwnProperty.call(command, "trainingStrategy") && coachTier < 2) {
+        result = { ok: false, error: "A Tier III Assistant Coach is required to edit the training slot strategy." };
       } else {
         const data = addonData(hub, state);
         if (typeof command.autoTrainEnabled === "boolean") data.autoTrainEnabled = command.autoTrainEnabled;
@@ -1168,7 +1194,7 @@ function install(hub) {
         if (typeof command.trainingStrategy === "string") data.trainingStrategy = command.trainingStrategy;
         result = { ok: true };
       }
-    } else if (command.op === "pay-rent") {
+    } else if (result === null && command.op === "pay-rent") {
       const data = addonData(hub, state);
       const team = teamFor(engine, state);
       const due = Number(data.rentArrears) || 0;
@@ -1179,7 +1205,7 @@ function install(hub) {
         data.rentMissedMonths = 0;
         result = { ok: true };
       }
-    } else result = { ok: false, error: "Unknown staff command." };
+    } else if (result === null) result = { ok: false, error: "Unknown staff command." };
     return result.ok ? { staff: result } : { staff: result, save: false };
   });
 }

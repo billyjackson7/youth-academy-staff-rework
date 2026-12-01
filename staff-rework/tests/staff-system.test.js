@@ -55,8 +55,19 @@ function installStaffAction(env, overrides) {
     onSnapshot: (handler) => { env.snapshotHandlers.push(handler); },
     action: (name, handler) => { handlers[name] = handler; },
     log: () => {},
-    get: () => () => {},
-    replace: () => true,
+    get: (_category, name) => {
+      if (name === "teamWages") return () => 0;
+      if (name === "wageBill") return () => ({ players: 0, staff: 0, creators: 0, total: 0 });
+      if (name === "completeTransfer") return () => true;
+      return () => {};
+    },
+    replace: (_category, name, createWrapper) => {
+      if (name === "teamWages") createWrapper(() => 0);
+      if (name === "wageBill") {
+        createWrapper(() => ({ players: 0, staff: 0, creators: 0, total: 0 }));
+      }
+      return true;
+    },
     state: () => env.state
   });
   staff.install(env.hub);
@@ -78,14 +89,25 @@ test("hiring charges the selected tier and stores a staff wage", () => {
   assert.equal(env.state.ledger[0].amount, -1600000);
 });
 
-test("Scout role descriptions explain that youth-prospect estimates improve at higher tiers", () => {
+test("Scout role descriptions show player-scouting speed and report precision by tier", () => {
   const env = environment();
   const scoutRole = staff.reportFor(env.hub, env.state, env.engine).roles
     .find((role) => role.key === "scout");
 
-  assert.match(scoutRole.summary, /youth-prospect potential estimates get more accurate at higher tiers/);
-  assert.match(scoutRole.tiers[1].desc, /more accurate youth-prospect potential estimates/);
-  assert.match(scoutRole.tiers[2].desc, /most accurate youth-prospect potential estimates/);
+  assert.match(scoutRole.summary, /up to three Scouts.*shorten player-scouting jobs/);
+  assert.match(scoutRole.tiers[0].desc, /Standard.*±3 points.*30 points wide/);
+  assert.match(scoutRole.tiers[1].desc, /1\.3x speed.*±2 points.*20 points wide/);
+  assert.match(scoutRole.tiers[2].desc, /1\.8x speed.*±1 point.*15 points wide/);
+});
+
+test("Assistant Coach tier descriptions explain the Auto-Train preference unlocks", () => {
+  const env = environment();
+  const coachRole = staff.reportFor(env.hub, env.state, env.engine).roles
+    .find((role) => role.key === "assistant_coach");
+
+  assert.match(coachRole.tiers[0].desc, /1 day.*5%.*Unlocks Auto-Train.*preferences stay locked/);
+  assert.match(coachRole.tiers[1].desc, /2 days.*10%.*Auto-Fill.*skip-ceiling.*strategies stay locked/);
+  assert.match(coachRole.tiers[2].desc, /3 days.*15%.*all slot-selection strategies/);
 });
 
 test("Engineer role descriptions include facility purchase pricing", () => {
@@ -93,8 +115,8 @@ test("Engineer role descriptions include facility purchase pricing", () => {
   const engineerRole = staff.reportFor(env.hub, env.state, env.engine).roles
     .find((role) => role.key === "engineer");
 
-  assert.match(engineerRole.summary, /facility purchases, upgrades, and monthly upkeep/);
-  assert.match(engineerRole.tiers[0].desc, /facility purchases, upgrades, and rent/);
+  assert.match(engineerRole.summary, /facility purchase and upgrade costs.*monthly facility rent\/upkeep/);
+  assert.match(engineerRole.tiers[0].desc, /5% off facility purchase and upgrade costs.*5% off monthly facility rent\/upkeep/);
 });
 
 test("Youth Development Coach descriptions explain weekly Academy rating chances", () => {
@@ -102,10 +124,10 @@ test("Youth Development Coach descriptions explain weekly Academy rating chances
   const coachRole = staff.reportFor(env.hub, env.state, env.engine).roles
     .find((role) => role.key === "youth_coach");
 
-  assert.match(coachRole.summary, /weekly chances to improve their rating/);
-  assert.match(coachRole.tiers[0].desc, /10% weekly chance to gain 0.5 rating/);
-  assert.match(coachRole.tiers[1].desc, /20% weekly chance to gain 0.5 rating/);
-  assert.match(coachRole.tiers[2].desc, /30% weekly chance to gain 0.5 rating/);
+  assert.match(coachRole.summary, /reachable potential.*season-start rating decline.*Youth Academy prospect growth/);
+  assert.match(coachRole.tiers[0].desc, /aged 22 or younger.*15%.*aged 24\+.*10% weekly chance to gain \+0\.5/);
+  assert.match(coachRole.tiers[1].desc, /aged 22 or younger.*30%.*aged 24\+.*20% weekly chance to gain \+0\.5/);
+  assert.match(coachRole.tiers[2].desc, /aged 22 or younger.*50%.*aged 24\+.*30% weekly chance to gain \+0\.5/);
 });
 
 test("Playstyle Coach tiers disclose the confirmed win and loss development odds", () => {
@@ -113,10 +135,57 @@ test("Playstyle Coach tiers disclose the confirmed win and loss development odds
   const coachRole = staff.reportFor(env.hub, env.state, env.engine).roles
     .find((role) => role.key === "playstyle_coach");
 
-  assert.match(coachRole.summary, /Choose a playstyle focus/);
-  assert.match(coachRole.tiers[0].desc, /25% chance to gain 0.05 rating after a win, or 12.5% after a loss/);
-  assert.match(coachRole.tiers[1].desc, /40% chance to gain 0.05 rating after a win, or 20% after a loss/);
-  assert.match(coachRole.tiers[2].desc, /40% chance to gain 0.1 rating after a win, or 20% after a loss/);
+  assert.match(coachRole.summary, /one of six playstyle focuses.*appear in a completed series/);
+  assert.match(coachRole.tiers[0].desc, /main, secondary, or tertiary style.*25% chance of \+0\.05 after a win, or 12\.5% after a loss.*No roll on a draw/);
+  assert.match(coachRole.tiers[1].desc, /40% chance of \+0\.05 after a win, or 20% after a loss/);
+  assert.match(coachRole.tiers[2].desc, /40% chance of \+0\.1 after a win, or 20% after a loss/);
+});
+
+test("Loan Manager tiers disclose shared capacity and youth and non-youth development odds", () => {
+  const env = environment();
+  const role = staff.reportFor(env.hub, env.state, env.engine).roles
+    .find((item) => item.key === "loan_manager");
+
+  assert.ok(role);
+  assert.match(role.summary, /loan lists and incoming offers.*monthly reports.*immediate completion reports.*Happy \(70\)/);
+  assert.match(role.tiers[0].desc, /2 active loans combined.*youth: 30%.*15%.*non-youth: 20%.*10%.*Appearance is not required/);
+  assert.match(role.tiers[1].desc, /3 active loans combined.*youth: 40%.*20%.*non-youth: 30%.*15%.*Appearance is not required/);
+  assert.match(role.tiers[2].desc, /5 active loans combined.*youth: 50%.*25%.*non-youth: 40%.*20%.*Appearance is not required/);
+});
+
+test("Mental Coach, Media Trainer, and Physiotherapist descriptions explain their current effects", () => {
+  const env = environment();
+  const roles = staff.reportFor(env.hub, env.state, env.engine).roles;
+  const byKey = Object.fromEntries(roles.map((role) => [role.key, role]));
+
+  assert.match(byKey.mental_coach.tiers[0].desc, /restores 5%.*adds 3%.*chat replies or refusals/);
+  assert.match(byKey.mental_coach.tiers[2].desc, /restores 20% of morale drops/);
+  assert.match(byKey.media_trainer.tiers[0].desc, /5% more club sponsorship income.*up to 2 days.*Club Business.*5% boost/);
+  assert.match(byKey.media_trainer.tiers[2].desc, /up to 6 days.*20% boost/);
+  assert.match(byKey.physio.summary, /newly applied player absences.*not shortened retroactively/);
+  assert.match(byKey.physio.tiers[2].desc, /up to 35%.*at least 1 day/);
+});
+
+test("all Tier I staff roles have no signing fee in either economy", () => {
+  const roles = [
+    "scout", "mental_coach", "media_trainer", "assistant_coach", "engineer",
+    "physio", "youth_coach", "playstyle_coach", "loan_manager"
+  ];
+
+  for (const realMoney of [false, true]) {
+    const env = environment({ budget: 0 });
+    env.engine.realMoney = () => realMoney;
+    for (const role of roles) {
+      const hired = staff.hire(env.hub, env.engine, env.state, { role, tier: "bad" });
+      assert.equal(hired.ok, true, role + " hire");
+      assert.equal(hired.fee, 0, role + " fee");
+      assert.equal(hired.wage > 0, true, role + " wage is still charged weekly");
+      assert.equal(env.state.teams[0].budget, 0, role + " budget");
+    }
+    assert.deepEqual(env.state.ledger, []);
+    const model = staff.reportFor(env.hub, env.state, env.engine);
+    for (const role of model.roles) assert.equal(role.tiers[0].fee, 0, role.key);
+  }
 });
 
 test("Playstyle Coach focus is validated, saved, and exposed to the UI model", () => {
@@ -481,7 +550,7 @@ test("player careers cannot hire manager staff", () => {
 
 test("staff with insufficient signing budget are rejected", () => {
   const env = environment({ budget: 1000 });
-  const result = staff.hire(env.hub, env.engine, env.state, { role: "scout", tier: "bad" });
+  const result = staff.hire(env.hub, env.engine, env.state, { role: "scout", tier: "mid" });
   assert.equal(result.ok, false);
   assert.equal(env.state.staff.length, 0);
   assert.equal(env.state.teams[0].budget, 1000);
@@ -558,31 +627,85 @@ test("Staff Rework supplies facility upkeep without the incompatible Facility Re
   assert.equal(board.upkeepRate, 0.015);
 });
 
-test("training preferences require a tier III assistant coach", () => {
+test("assistant coach training settings unlock by tier", () => {
   const env = environment();
   const action = installStaffAction(env);
   const data = env.hub.data(env.state);
 
-  let response = action({ op: "settings", autoFill: false }, env.state);
+  let response = action({ op: "settings", autoTrainEnabled: false }, env.state);
+  assert.equal(response.staff.ok, false);
+  assert.match(response.staff.error, /Hire an Assistant Coach/);
+  assert.deepEqual(data, {});
+
+  env.state.staff.push({ id: 1, role: "assistant_coach", tier: "bad", name: "Coach", wage: 6000 });
+  response = action({ op: "settings", autoTrainEnabled: false }, env.state);
+  assert.equal(response.staff.ok, true);
+  assert.equal(data.autoTrainEnabled, false);
+  response = action({ op: "settings", autoFill: false }, env.state);
+  assert.equal(response.staff.ok, false);
+  assert.match(response.staff.error, /Tier II Assistant Coach/);
+  response = action({ op: "settings", trainingStrategy: "focus-repeat" }, env.state);
   assert.equal(response.staff.ok, false);
   assert.match(response.staff.error, /Tier III Assistant Coach/);
-  assert.deepEqual(data, {});
 
-  env.state.staff.push({ id: 1, role: "assistant_coach", tier: "mid", name: "Coach", wage: 12500 });
-  response = action({ op: "settings", skipCapped: true }, env.state);
-  assert.equal(response.staff.ok, false);
-  assert.deepEqual(data, {});
-
-  env.state.staff[0].tier = "best";
+  env.state.staff[0].tier = "mid";
   response = action({ op: "settings", autoFill: false }, env.state);
   assert.equal(response.staff.ok, true);
   assert.equal(data.autoFill, false);
+  response = action({ op: "settings", skipCapped: true }, env.state);
+  assert.equal(response.staff.ok, true);
+  assert.equal(data.skipCapped, true);
+  response = action({ op: "settings", trainingStrategy: "focus-repeat" }, env.state);
+  assert.equal(response.staff.ok, false);
+  assert.match(response.staff.error, /Tier III Assistant Coach/);
+
+  env.state.staff[0].tier = "best";
   response = action({ op: "settings", trainingStrategy: "focus-repeat" }, env.state);
   assert.equal(response.staff.ok, true);
   assert.equal(data.trainingStrategy, "focus-repeat");
   response = action({ op: "settings", trainingStrategy: "unknown" }, env.state);
   assert.equal(response.staff.ok, false);
   assert.equal(data.trainingStrategy, "focus-repeat");
+
+  for (const [tier, autoFillUnlocked, trainingStrategyUnlocked] of [
+    ["bad", false, false],
+    ["mid", true, false],
+    ["best", true, true]
+  ]) {
+    env.state.staff[0].tier = tier;
+    const model = staff.reportFor(env.hub, env.state, env.engine);
+    assert.equal(model.autoTrainUnlocked, true);
+    assert.equal(model.autoFillUnlocked, autoFillUnlocked);
+    assert.equal(model.trainingStrategyUnlocked, trainingStrategyUnlocked);
+  }
+});
+
+test("Auto-Train runs for Assistant Coach Tiers I, II, and III", () => {
+  for (const tier of ["bad", "mid", "best"]) {
+    const env = environment();
+    const state = env.state;
+    state.staff.push({ id: 1, role: "assistant_coach", tier, name: "Coach", wage: 6000 });
+    state.training = { lastDate: null, slots: [{ pid: 10 }] };
+    let runs = 0;
+    installStaffAction(env, {
+      advance: () => ({ ok: true }),
+      trainingPlan: () => state.training.slots,
+      trainingReady: () => true,
+      runTraining: () => { runs++; return { ok: true }; }
+    });
+    Object.assign(env.hub.data(state), {
+      schemaVersion: 1,
+      autoTrainEnabled: true,
+      autoFill: false,
+      skipCapped: false,
+      trainingStrategy: "random",
+      wagePaidTo: state.currentDate,
+      rentMonth: state.currentDate.slice(0, 7)
+    });
+
+    env.hub.engine.advance(state);
+    assert.equal(runs, 1, tier);
+  }
 });
 
 test("auto-fill completes all slots and follows the selected growth strategy", () => {
@@ -679,6 +802,8 @@ test("assistant coach cooldown and training gain apply through engine hooks", ()
       return { ok: true };
     },
     reachableCeiling: () => 90,
+    teamWages: () => 0,
+    wageBill: () => ({ players: 0, staff: 0, creators: 0, total: 0 }),
     sponsorIncome: () => 1000,
     bumpFollowers: (_save, target, amount) => {
       target.followers = (target.followers || 0) + amount;
