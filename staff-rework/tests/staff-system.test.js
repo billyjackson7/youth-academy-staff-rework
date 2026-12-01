@@ -125,7 +125,8 @@ test("Assistant Coach tier descriptions explain the Auto-Train preference unlock
   const coachRole = staff.reportFor(env.hub, env.state, env.engine).roles
     .find((role) => role.key === "assistant_coach");
 
-  assert.match(coachRole.tiers[0].desc, /1 day.*5%.*Unlocks Auto-Train.*preferences stay locked/);
+  assert.match(coachRole.tiers[0].desc, /1 day.*5%.*Auto-Train runs only sessions you manually fill.*will not fill empty slots/);
+  assert.match(coachRole.tiers[0].desc, /Auto-Fill, skip-ceiling, and slot-strategy preferences stay locked/);
   assert.match(coachRole.tiers[1].desc, /2 days.*10%.*Auto-Fill.*skip-ceiling.*strategies stay locked/);
   assert.match(coachRole.tiers[2].desc, /3 days.*15%.*all slot-selection strategies/);
 });
@@ -954,11 +955,12 @@ test("Auto-Train runs for Assistant Coach Tiers I, II, and III", () => {
     state.staff.push({ id: 1, role: "assistant_coach", tier, name: "Coach", wage: 6000 });
     state.training = { lastDate: null, slots: [{ pid: 10 }] };
     let runs = 0;
+    let ready = true;
     installStaffAction(env, {
       advance: () => ({ ok: true }),
       trainingPlan: () => state.training.slots,
-      trainingReady: () => true,
-      runTraining: () => { runs++; return { ok: true }; }
+      trainingReady: () => ready,
+      runTraining: () => { runs++; ready = false; return { ok: true }; }
     });
     Object.assign(env.hub.data(state), {
       schemaVersion: 1,
@@ -973,6 +975,169 @@ test("Auto-Train runs for Assistant Coach Tiers I, II, and III", () => {
     env.hub.engine.advance(state);
     assert.equal(runs, 1, tier);
   }
+});
+
+test("Auto-Train runs when ready before an advance clears training readiness", () => {
+  const env = environment();
+  const state = env.state;
+  state.staff.push({ id: 1, role: "assistant_coach", tier: "bad", name: "Coach", wage: 6000 });
+  state.training = { lastDate: null, slots: [{ pid: 10 }] };
+  let ready = true;
+  let runs = 0;
+  installStaffAction(env, {
+    advance: () => {
+      ready = false;
+      return { ok: true };
+    },
+    trainingPlan: () => state.training.slots,
+    trainingReady: () => ready,
+    runTraining: () => {
+      runs += 1;
+      ready = false;
+      return { ok: true };
+    }
+  });
+  Object.assign(env.hub.data(state), {
+    schemaVersion: 1,
+    autoTrainEnabled: true,
+    autoFill: false,
+    skipCapped: false,
+    trainingStrategy: "random",
+    wagePaidTo: state.currentDate,
+    rentMonth: state.currentDate.slice(0, 7)
+  });
+
+  env.hub.engine.advance(state);
+  assert.equal(runs, 1);
+});
+
+test("Tier I Auto-Train does not fill empty slots or run when all slots are empty", () => {
+  const env = environment();
+  const state = env.state;
+  state.staff.push({ id: 1, role: "assistant_coach", tier: "bad", name: "Coach", wage: 6000 });
+  state.players = [{ id: 10, teamId: 1, age: 18, rating: 60, potential: 90 }];
+  state.training = { lastDate: null, slots: Array.from({ length: 5 }, () => ({ pid: null })) };
+  let slotUpdates = 0;
+  let runs = 0;
+  let ready = true;
+  installStaffAction(env, {
+    advance: () => ({ ok: true }),
+    trainingPlan: (save) => save.training.slots,
+    trainableIds: (save) => save.players.map((player) => player.id),
+    playerById: (save, id) => save.players.find((player) => player.id === id),
+    setTrainingSlot: () => { slotUpdates += 1; },
+    trainingReady: () => ready,
+    runTraining: () => { runs += 1; ready = false; return { ok: true }; }
+  });
+  Object.assign(env.hub.data(state), {
+    schemaVersion: 1,
+    autoTrainEnabled: true,
+    autoFill: true,
+    skipCapped: false,
+    trainingStrategy: "random",
+    wagePaidTo: state.currentDate,
+    rentMonth: state.currentDate.slice(0, 7)
+  });
+
+  env.hub.engine.advance(state);
+  assert.equal(slotUpdates, 0);
+  assert.equal(runs, 0);
+  assert.deepEqual(state.training.slots.map((slot) => slot.pid), [null, null, null, null, null]);
+});
+
+test("Tier I Auto-Train runs manually filled slots without filling the rest", () => {
+  const env = environment();
+  const state = env.state;
+  state.staff.push({ id: 1, role: "assistant_coach", tier: "bad", name: "Coach", wage: 6000 });
+  state.players = [{ id: 10, teamId: 1, age: 18, rating: 60, potential: 90 }];
+  state.training = {
+    lastDate: null,
+    slots: [{ pid: 10 }, { pid: null }, { pid: null }, { pid: null }, { pid: null }]
+  };
+  let slotUpdates = 0;
+  let runs = 0;
+  let ready = true;
+  installStaffAction(env, {
+    advance: () => ({ ok: true }),
+    trainingPlan: (save) => save.training.slots,
+    trainableIds: (save) => save.players.map((player) => player.id),
+    playerById: (save, id) => save.players.find((player) => player.id === id),
+    setTrainingSlot: () => { slotUpdates += 1; },
+    trainingReady: () => ready,
+    runTraining: () => { runs += 1; ready = false; return { ok: true }; }
+  });
+  Object.assign(env.hub.data(state), {
+    schemaVersion: 1,
+    autoTrainEnabled: true,
+    autoFill: true,
+    skipCapped: false,
+    trainingStrategy: "random",
+    wagePaidTo: state.currentDate,
+    rentMonth: state.currentDate.slice(0, 7)
+  });
+
+  env.hub.engine.advance(state);
+  assert.equal(slotUpdates, 0);
+  assert.equal(runs, 1);
+  assert.deepEqual(state.training.slots.map((slot) => slot.pid), [10, null, null, null, null]);
+});
+
+test("Staff Rework staff persist and Auto-Train runs for orgless teams", () => {
+  const env = environment();
+  const state = env.state;
+  state.teams[0].orgless = true;
+  state.u64 = {};
+  state.training = { lastDate: null, slots: [{ pid: 10 }] };
+  let ready = true;
+  let runs = 0;
+  const action = installStaffAction(env, {
+    advance: () => {
+      state.staff = [];
+      ready = false;
+      return { ok: true };
+    },
+    trainingPlan: (save) => save.training.slots,
+    trainingReady: () => ready,
+    runTraining: () => {
+      runs += 1;
+      ready = false;
+      return { ok: true };
+    }
+  });
+  const hired = action({ op: "hire", role: "assistant_coach", tier: "bad" }, state);
+  assert.equal(hired.staff.ok, true);
+  assert.equal(env.hub.data(state).orglessStaffRoster.length, 1);
+
+  state.staff = [];
+  env.hub.engine.advance(state);
+  assert.equal(runs, 1);
+  assert.equal(state.staff.length, 1);
+  assert.equal(state.staff[0].role, "assistant_coach");
+
+  state.staff = [];
+  const model = staff.reportFor(env.hub, state, env.engine);
+  assert.equal(model.roster.length, 1);
+  assert.equal(state.staff[0].role, "assistant_coach");
+});
+
+test("orgless Staff Rework staff are restored when the club signs with an organization", () => {
+  const env = environment();
+  const state = env.state;
+  state.teams[0].orgless = true;
+  state.u64 = {};
+  const action = installStaffAction(env);
+  const hired = action({ op: "hire", role: "assistant_coach", tier: "bad" }, state);
+  assert.equal(hired.staff.ok, true);
+
+  state.staff = [];
+  state.teams[0].orgless = false;
+  const model = staff.reportFor(env.hub, state, env.engine);
+  assert.equal(model.roster.length, 1);
+  assert.equal(model.roster[0].role, "assistant_coach");
+  assert.equal(state.staff[0].role, "assistant_coach");
+  assert.equal(Object.prototype.hasOwnProperty.call(
+    env.hub.data(state), "orglessStaffRoster"
+  ), false);
 });
 
 test("auto-fill completes all slots and follows the selected growth strategy", () => {

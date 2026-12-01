@@ -99,7 +99,7 @@ test("a full scout roster renders one clean row per scout", () => {
     facilityBanUntil: null,
     autoTrainUnlocked: false,
     autoTrainEnabled: false,
-    autoFill: true,
+    autoFill: false,
     skipCapped: false,
     trainingStrategy: "random",
     roles: [
@@ -507,13 +507,15 @@ test("Assistant Coach training controls unlock progressively by tier", () => {
     autoFillUnlocked: false,
     trainingStrategyUnlocked: false,
     autoTrainEnabled: true,
-    autoFill: true,
+    autoFill: false,
     skipCapped: false,
     trainingStrategy: "random",
     roles: []
   }).html;
   assert.match(tierOne, /data-srw-setting="autoTrainEnabled" checked/);
-  assert.match(tierOne, /data-srw-setting="autoFill" disabled checked/);
+  assert.match(tierOne, /data-srw-setting="autoFill" disabled/);
+  assert.doesNotMatch(tierOne, /data-srw-setting="autoFill" disabled checked/);
+  assert.match(tierOne, /At Tier I, Auto-Train only processes manually filled sessions; it will not fill empty slots/);
   assert.match(tierOne, /data-srw-setting="skipCapped" disabled/);
   assert.match(tierOne, /data-srw-training-strategy disabled/);
 

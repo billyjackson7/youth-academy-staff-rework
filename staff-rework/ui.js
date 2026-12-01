@@ -316,7 +316,7 @@
     var fillSettingsLock = model.autoFillUnlocked ? "" : " disabled";
     var strategyLock = model.trainingStrategyUnlocked ? "" : " disabled";
     var preferenceNote = model.autoTrainUnlocked && !model.autoFillUnlocked
-      ? '<span class="srw-locked">' + escHtml(tl("Tier II Assistant Coach unlocks Auto-Fill and skip-ceiling options.")) + "</span>"
+      ? '<span class="srw-locked">' + escHtml(tl("At Tier I, Auto-Train only processes manually filled sessions; it will not fill empty slots. Auto-Fill and skip-ceiling unlock at Tier II.")) + "</span>"
       : model.autoFillUnlocked && !model.trainingStrategyUnlocked
         ? '<span class="srw-locked">' + escHtml(tl("Tier III Assistant Coach unlocks slot-selection strategies.")) + "</span>"
         : "";

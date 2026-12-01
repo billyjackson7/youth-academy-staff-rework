@@ -15,6 +15,10 @@ costs.
 Tier I and Tier II roles have no signing fee in either economy mode; weekly
 wages still apply. Engineer has no signing fee at any tier. Tier III signing
 fees for other roles are reduced by 20%; all weekly wages are unchanged.
+When the Modifier add-on creates an orgless manager club, Staff Rework preserves
+its own staff roster and effects, overriding that add-on's default no-staff rule.
+If the club later signs with an organisation, Staff Rework restores that roster
+as normal club staff.
 
 Staff tier facility requirements
 --------------------------------
@@ -78,9 +82,10 @@ the corresponding 5%/10%/20% boost.
 
 Assistant Coach: Reduces the training cooldown by 1/2/3 days and increases
 training gains by 5%/10%/15% at Tiers I/II/III. Every tier unlocks Auto-Train.
-Tier I keeps Auto-Fill, skip-ceiling, and slot-selection preferences locked;
-Tier II unlocks Auto-Fill and skip-ceiling; Tier III unlocks all slot-selection
-strategies as well.
+At Tier I, Auto-Train runs only sessions the manager manually filled; it does
+not fill empty slots. Tier I keeps Auto-Fill, skip-ceiling, and slot-selection
+preferences locked; Tier II unlocks Auto-Fill and skip-ceiling; Tier III
+unlocks all slot-selection strategies as well.
 
 Engineer: Discounts facility purchase and upgrade costs, as well as monthly
 facility rent/upkeep, by 15%/25%/40% at Tiers I/II/III. This also applies to

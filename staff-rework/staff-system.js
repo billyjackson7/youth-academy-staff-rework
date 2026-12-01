@@ -79,7 +79,7 @@ const ROLES = {
     summary: "Improves training cadence and gains. Every tier unlocks Auto-Train; higher tiers unlock more training preferences.",
     names: ["Ari Novak", "Tessa Wren", "Ren Calder", "Kai Moreau", "Mina Brooks", "Ezra Kim", "Sami Ortega", "Ivy Chen", "Leo Finch", "Nora Vale"],
     tiers: {
-      bad: { wage: 6000, realWage: 200, fee: 0, realFee: 0, cooldown: 1, gain: 0.05, auto: true, desc: "Shortens the training cooldown by 1 day and increases gains by 5%. Unlocks Auto-Train; Auto-Fill, skip-ceiling, and slot-strategy preferences stay locked." },
+      bad: { wage: 6000, realWage: 200, fee: 0, realFee: 0, cooldown: 1, gain: 0.05, auto: true, desc: "Shortens the training cooldown by 1 day and increases gains by 5%. Auto-Train runs only sessions you manually fill; it will not fill empty slots. Auto-Fill, skip-ceiling, and slot-strategy preferences stay locked." },
       mid: { wage: 12500, realWage: 400, fee: 0, realFee: 0, cooldown: 2, gain: 0.10, auto: true, desc: "Shortens the training cooldown by 2 days and increases gains by 10%. Unlocks Auto-Train, Auto-Fill, and skip-ceiling; slot-selection strategies stay locked." },
       best: { wage: 24000, realWage: 750, fee: 4800000, realFee: 224000, cooldown: 3, gain: 0.15, auto: true, desc: "Shortens the training cooldown by 3 days and increases gains by 15%. Unlocks Auto-Train, Auto-Fill, skip-ceiling, and all slot-selection strategies." }
     }
@@ -223,6 +223,43 @@ function addonData(hub, state) {
   return data;
 }
 
+function isOrglessManagerCareer(engine, state) {
+  const team = teamFor(engine, state);
+  return isManager(engine, state) && !!(state && state.u64 && team && team.orgless);
+}
+
+function persistOrglessStaff(hub, engine, state) {
+  if (!isOrglessManagerCareer(engine, state)) return;
+  const data = addonData(hub, state);
+  data.orglessStaffRoster = staffFor(state)
+    .filter((member) => member && ROLES[member.role])
+    .map((member) => Object.assign({}, member));
+}
+
+function restoreOrglessStaff(hub, engine, state) {
+  const team = teamFor(engine, state);
+  if (!isManager(engine, state) || !state || !state.u64 || !team) return;
+  const data = addonData(hub, state);
+  if (!team.orgless) {
+    if (Array.isArray(data.orglessStaffRoster)) {
+      if (data.orglessStaffRoster.length) {
+        state.staff = data.orglessStaffRoster.map((member) => Object.assign({}, member));
+      }
+      delete data.orglessStaffRoster;
+    }
+    return;
+  }
+  const currentRoster = staffFor(state).filter((member) => member && ROLES[member.role]);
+  if (currentRoster.length) {
+    data.orglessStaffRoster = currentRoster.map((member) => Object.assign({}, member));
+    return;
+  }
+  if (!Array.isArray(data.orglessStaffRoster)) data.orglessStaffRoster = [];
+  if (data.orglessStaffRoster.length) {
+    state.staff = data.orglessStaffRoster.map((member) => Object.assign({}, member));
+  }
+}
+
 function memberList(state, role) {
   return staffFor(state).filter((member) => member && member.role === role);
 }
@@ -294,6 +331,7 @@ function chooseName(state, role) {
 
 function hire(hub, engine, state, command) {
   if (!isManager(engine, state)) return { ok: false, error: "Staff management is only available in Manager Career." };
+  restoreOrglessStaff(hub, engine, state);
   command = command || {};
   const role = String(command.role || "");
   const tier = String(command.tier || "");
@@ -359,11 +397,13 @@ function hire(hub, engine, state, command) {
 
   const data = addonData(hub, state);
   if (role === "assistant_coach") data.autoTrainEnabled = true;
+  persistOrglessStaff(hub, engine, state);
   return { ok: true, fee, wage: wageFor(engine, state, role, tier), name };
 }
 
-function fire(engine, state, staffId) {
+function fire(engine, state, staffId, hub) {
   if (!isManager(engine, state)) return { ok: false, error: "Staff management is only available in Manager Career." };
+  if (hub) restoreOrglessStaff(hub, engine, state);
   const list = staffFor(state);
   const index = list.findIndex((member) => member && member.id === Number(staffId) && ROLES[member.role]);
   if (index < 0) return { ok: false, error: "Staff member not found." };
@@ -378,6 +418,7 @@ function fire(engine, state, staffId) {
     return { ok: false, error: member.name + " is currently scouting. Recall them first." };
   }
   list.splice(index, 1);
+  if (hub) persistOrglessStaff(hub, engine, state);
   return { ok: true };
 }
 
@@ -388,10 +429,13 @@ function effectiveCooldown(engine, state) {
 }
 
 function reportFor(hub, state, engine) {
+  restoreOrglessStaff(hub, engine, state);
   const data = addonData(hub, state);
   const real = isRealMoney(engine, state);
   const facility = state.facility || null;
   const currentFacilityTier = facilityTierFor(state);
+  const assistantCoach = roleEffect(state, "assistant_coach");
+  const assistantCoachTier = assistantCoach ? tierRank(assistantCoach.member.tier) : -1;
   const members = staffFor(state).filter((member) => member && ROLES[member.role]).map((member) => {
     const def = ROLES[member.role];
     const tier = def.tiers[TIER_ORDER[tierRank(member.tier)]];
@@ -440,13 +484,11 @@ function reportFor(hub, state, engine) {
     totalWage: members.reduce((sum, member) => sum + member.wage, 0),
     realMoney: real,
     trainingCooldown: effectiveCooldown(engine, state),
-    autoTrainUnlocked: !!roleEffect(state, "assistant_coach"),
-    autoFillUnlocked: !!(roleEffect(state, "assistant_coach") &&
-      tierRank(roleEffect(state, "assistant_coach").member.tier) >= 1),
-    trainingStrategyUnlocked: !!(roleEffect(state, "assistant_coach") &&
-      tierRank(roleEffect(state, "assistant_coach").member.tier) >= 2),
+    autoTrainUnlocked: !!assistantCoach,
+    autoFillUnlocked: assistantCoachTier >= 1,
+    trainingStrategyUnlocked: assistantCoachTier >= 2,
     autoTrainEnabled: !!data.autoTrainEnabled,
-    autoFill: !!data.autoFill,
+    autoFill: assistantCoachTier >= 1 && !!data.autoFill,
     skipCapped: !!data.skipCapped,
     trainingStrategy: data.trainingStrategy,
     playstyleFocus: data.playstyleFocus,
@@ -767,11 +809,14 @@ function fillTrainingSlots(hub, engine, state, rand) {
 }
 
 function runAutoTraining(hub, engine, state, rand) {
+  restoreOrglessStaff(hub, engine, state);
   const coach = roleEffect(state, "assistant_coach");
   const data = addonData(hub, state);
   if (!coach || !coach.tier.auto || !data.autoTrainEnabled ||
       typeof engine.trainingReady !== "function" || !engine.trainingReady(state)) return;
-  if (data.autoFill) fillTrainingSlots(hub, engine, state, rand);
+  if (tierRank(coach.member.tier) >= 1 && data.autoFill) {
+    fillTrainingSlots(hub, engine, state, rand);
+  }
   const plan = typeof engine.trainingPlan === "function" ? engine.trainingPlan(state) : [];
   if (!plan.some((slot) => slot && slot.pid != null)) return;
   engine.runTraining(state, rand);
@@ -898,6 +943,7 @@ function install(hub) {
 
   wrap("runTraining", function (original, args) {
     const state = args[0];
+    restoreOrglessStaff(hub, engine, state);
     const coach = isManager(engine, state) ? roleEffect(state, "assistant_coach") : null;
     const oldLastDate = state && state.training ? state.training.lastDate : null;
     const baseCooldown = Number(engine.TRAIN_COOLDOWN_DAYS) || 7;
@@ -1187,6 +1233,7 @@ function install(hub) {
   function wrapAbsenceHook(name) {
     wrap(name, function (original, args) {
       const state = args[0];
+      restoreOrglessStaff(hub, engine, state);
       const before = state ? beforeAbsences(engine, state) : new Map();
       const moraleBefore = state ? captureMorale(engine, state) : new Map();
       const fixture = args[1];
@@ -1195,6 +1242,7 @@ function install(hub) {
       const random = typeof args[randomIndex] === "function" ? args[randomIndex] : Math.random;
       const result = original.apply(this, args);
       if (isManager(engine, state)) {
+        restoreOrglessStaff(hub, engine, state);
         processNewPlaystyleFixtures(hub, engine, state, previouslyPlayed, random, fixture);
         mitigateAbsence(engine, state, before);
         applyMoraleCoach(engine, state, moraleBefore);
@@ -1209,6 +1257,7 @@ function install(hub) {
   wrap("advance", function (original, args) {
     const state = args[0];
     if (!isManager(engine, state)) return original.apply(this, args);
+    restoreOrglessStaff(hub, engine, state);
     const previouslyPlayed = snapshotPlayedFixtures(state);
     const random = typeof args[1] === "function" ? args[1] : Math.random;
     const moraleBefore = captureMorale(engine, state);
@@ -1218,14 +1267,17 @@ function install(hub) {
       playerId: job && job.playerId,
       scoutId: job && job.scoutId
     }));
+    runAutoTraining(hub, engine, state, random);
     const result = original.apply(this, args);
+    restoreOrglessStaff(hub, engine, state);
     processNewPlaystyleFixtures(hub, engine, state, previouslyPlayed, random);
     applyMoraleCoach(engine, state, moraleBefore);
     mitigateAbsence(engine, state, absencesBefore);
     adjustReportAccuracy(engine, state, jobsBefore);
     processRent(hub, engine, state);
     processWages(hub, engine, state);
-    runAutoTraining(hub, engine, state, typeof args[1] === "function" ? args[1] : Math.random);
+    runAutoTraining(hub, engine, state, random);
+    persistOrglessStaff(hub, engine, state);
     return result;
   }, true);
 
@@ -1240,11 +1292,12 @@ function install(hub) {
   });
 
   hub.action("staff", (command, state) => {
+    restoreOrglessStaff(hub, engine, state);
     command = command || {};
     let result;
     result = loanController.handle(state, command);
     if (result === null && command.op === "hire") result = hire(hub, engine, state, command);
-    else if (result === null && command.op === "fire") result = fire(engine, state, command.id);
+    else if (result === null && command.op === "fire") result = fire(engine, state, command.id, hub);
     else if (result === null && command.op === "playstyle-focus") {
       if (!isManager(engine, state)) result = { ok: false, error: "Staff management is only available in Manager Career." };
       else if (!roleEffect(state, "playstyle_coach")) result = { ok: false, error: "Hire a Playstyle Coach before choosing a focus." };
@@ -1287,6 +1340,7 @@ function install(hub) {
         result = { ok: true };
       }
     } else if (result === null) result = { ok: false, error: "Unknown staff command." };
+    persistOrglessStaff(hub, engine, state);
     return result.ok ? { staff: result } : { staff: result, save: false };
   });
 }
