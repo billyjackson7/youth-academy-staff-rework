@@ -18,7 +18,10 @@ function environment(options) {
     isPlayerCareer: (save) => save.mode === "player",
     realMoney: () => false,
     teamById: (save, id) => save.teams.find((team) => team.id === id),
-    pushLedger: (save, kind, amount, note) => save.ledger.push({ date: save.currentDate, kind, amount, note })
+    pushLedger: (save, kind, amount, note) => save.ledger.push({ date: save.currentDate, kind, amount, note }),
+    applyFormLoss: (_save, player) => {
+      player.form = Math.max(-5, Math.min(5, player.form - 1));
+    }
   };
   const hub = {
     data: (save) => {
@@ -30,9 +33,14 @@ function environment(options) {
   return { state, engine, hub, snapshotHandlers };
 }
 
+function setFacilityTier(env, tier) {
+  env.state.facility = tier > 0 ? { tier } : null;
+}
+
 function installStaffAction(env, overrides) {
   const handlers = {};
   const engine = Object.assign({
+    FACILITIES: [],
     TRAIN_COOLDOWN_DAYS: 7,
     generateLeague: () => env.state,
     advance: () => ({ ok: true }),
@@ -50,18 +58,27 @@ function installStaffAction(env, overrides) {
     facilityBoard: () => ({ list: [] }),
     buyFacility: () => ({ ok: true })
   }, overrides || {});
+  const leagueHooks = {
+    applyFormLoss: (_state, player) => {
+      player.form = Math.max(-5, Math.min(5, player.form - 1));
+    }
+  };
   Object.assign(env.hub, {
     engine,
     onSnapshot: (handler) => { env.snapshotHandlers.push(handler); },
     action: (name, handler) => { handlers[name] = handler; },
     log: () => {},
     get: (_category, name) => {
+      if (name === "applyFormLoss") return leagueHooks.applyFormLoss;
       if (name === "teamWages") return () => 0;
       if (name === "wageBill") return () => ({ players: 0, staff: 0, creators: 0, total: 0 });
       if (name === "completeTransfer") return () => true;
       return () => {};
     },
     replace: (_category, name, createWrapper) => {
+      if (name === "applyFormLoss") {
+        leagueHooks.applyFormLoss = createWrapper(leagueHooks.applyFormLoss);
+      }
       if (name === "teamWages") createWrapper(() => 0);
       if (name === "wageBill") {
         createWrapper(() => ({ players: 0, staff: 0, creators: 0, total: 0 }));
@@ -70,23 +87,26 @@ function installStaffAction(env, overrides) {
     },
     state: () => env.state
   });
+  env.engine = engine;
+  env.leagueHooks = leagueHooks;
   staff.install(env.hub);
   return handlers.staff;
 }
 
-test("hiring charges the selected tier and stores a staff wage", () => {
+test("Tier II hiring has no signing fee and stores a staff wage", () => {
   const env = environment();
+  setFacilityTier(env, 2);
   const result = staff.hire(env.hub, env.engine, env.state, {
     role: "assistant_coach",
     tier: "mid",
     name: "Coach Example"
   });
   assert.equal(result.ok, true);
-  assert.equal(result.fee, 1600000);
-  assert.equal(env.state.teams[0].budget, 8400000);
+  assert.equal(result.fee, 0);
+  assert.equal(env.state.teams[0].budget, 10000000);
   assert.equal(env.state.staff[0].name, "Coach Example");
   assert.equal(env.state.staff[0].wage, 12500);
-  assert.equal(env.state.ledger[0].amount, -1600000);
+  assert.deepEqual(env.state.ledger, []);
 });
 
 test("Scout role descriptions show player-scouting speed and report precision by tier", () => {
@@ -153,6 +173,108 @@ test("Loan Manager tiers disclose shared capacity and youth and non-youth develo
   assert.match(role.tiers[2].desc, /5 active loans combined.*youth: 50%.*25%.*non-youth: 40%.*20%.*Appearance is not required/);
 });
 
+test("staff tier requirements follow the role-specific HQ mapping", () => {
+  const hqNames = {
+    1: "Gaming house",
+    2: "Bootcamp house",
+    3: "Training centre",
+    4: "Performance centre",
+    5: "Esports campus",
+    6: "Flagship headquarters"
+  };
+  const expected = {
+    scout: [3, 5],
+    mental_coach: [4, 6],
+    media_trainer: [1, 4],
+    assistant_coach: [2, 4],
+    engineer: [0, 0],
+    physio: [4, 5],
+    youth_coach: [3, 5],
+    playstyle_coach: [4, 6],
+    loan_manager: [3, 5]
+  };
+
+  for (const [key, [tier2HQ, tier3HQ]] of Object.entries(expected)) {
+    const env = environment();
+    const role = staff.reportFor(env.hub, env.state, env.engine).roles
+      .find((item) => item.key === key);
+    assert.equal(role.tiers[0].unlocked, true, key + " Tier I is always available");
+    assert.equal(role.tiers[1].requiredFacilityTier, tier2HQ, key + " Tier II HQ requirement");
+    assert.equal(role.tiers[2].requiredFacilityTier, tier3HQ, key + " Tier III HQ requirement");
+    if (tier2HQ) {
+      assert.equal(role.tiers[1].requiredFacilityName, hqNames[tier2HQ], key + " Tier II HQ name");
+    }
+    if (tier3HQ) {
+      assert.equal(role.tiers[2].requiredFacilityName, hqNames[tier3HQ], key + " Tier III HQ name");
+    }
+
+    if (tier2HQ > 0) {
+      const lockedEnv = environment();
+      const locked = staff.hire(lockedEnv.hub, lockedEnv.engine, lockedEnv.state, {
+        role: key,
+        tier: "mid"
+      });
+      assert.equal(locked.ok, false, key + " Tier II blocked without its HQ");
+      assert.match(locked.error, new RegExp("requires " + hqNames[tier2HQ] + " \\(HQ Tier " + tier2HQ + "\\)"));
+
+      const unlockedEnv = environment();
+      setFacilityTier(unlockedEnv, tier2HQ);
+      assert.equal(staff.hire(unlockedEnv.hub, unlockedEnv.engine, unlockedEnv.state, {
+        role: key,
+        tier: "mid"
+      }).ok, true, key + " Tier II unlocked at its HQ");
+    }
+
+    if (tier3HQ > 0) {
+      const lockedEnv = environment();
+      setFacilityTier(lockedEnv, tier3HQ - 1);
+      const locked = staff.hire(lockedEnv.hub, lockedEnv.engine, lockedEnv.state, {
+        role: key,
+        tier: "best"
+      });
+      assert.equal(locked.ok, false, key + " Tier III blocked below its HQ");
+      assert.match(locked.error, new RegExp("requires " + hqNames[tier3HQ] + " \\(HQ Tier " + tier3HQ + "\\)"));
+
+      const unlockedEnv = environment();
+      setFacilityTier(unlockedEnv, tier3HQ);
+      assert.equal(staff.hire(unlockedEnv.hub, unlockedEnv.engine, unlockedEnv.state, {
+        role: key,
+        tier: "best"
+      }).ok, true, key + " Tier III unlocked at its HQ");
+    }
+  }
+
+  const engineerEnv = environment();
+  assert.equal(staff.hire(engineerEnv.hub, engineerEnv.engine, engineerEnv.state, {
+    role: "engineer",
+    tier: "best"
+  }).ok, true, "Tier III Engineer is available without an HQ");
+});
+
+test("higher-tier staff already hired remain active after losing their HQ unlock", () => {
+  const env = environment();
+  env.state.staff.push({
+    id: 1,
+    role: "assistant_coach",
+    tier: "mid",
+    name: "Existing Coach",
+    wage: 12500
+  });
+
+  const model = staff.reportFor(env.hub, env.state, env.engine);
+  const coachRole = model.roles.find((role) => role.key === "assistant_coach");
+  assert.equal(coachRole.hired[0].grandfathered, true);
+  assert.equal(model.autoFillUnlocked, true);
+
+  const upgrade = staff.hire(env.hub, env.engine, env.state, {
+    role: "assistant_coach",
+    tier: "best"
+  });
+  assert.equal(upgrade.ok, false);
+  assert.match(upgrade.error, /requires Performance centre \(HQ Tier 4\)/);
+  assert.equal(env.state.staff[0].tier, "mid");
+});
+
 test("Mental Coach, Media Trainer, and Physiotherapist descriptions explain their current effects", () => {
   const env = environment();
   const roles = staff.reportFor(env.hub, env.state, env.engine).roles;
@@ -160,10 +282,73 @@ test("Mental Coach, Media Trainer, and Physiotherapist descriptions explain thei
 
   assert.match(byKey.mental_coach.tiers[0].desc, /restores 5%.*adds 3%.*chat replies or refusals/);
   assert.match(byKey.mental_coach.tiers[2].desc, /restores 20% of morale drops/);
+  assert.match(byKey.mental_coach.tiers[0].desc, /reduces form loss after defeats by 10%/);
+  assert.match(byKey.mental_coach.tiers[1].desc, /reduces form loss after defeats by 20%/);
+  assert.match(byKey.mental_coach.tiers[2].desc, /reduces form loss after defeats by 30%/);
   assert.match(byKey.media_trainer.tiers[0].desc, /5% more club sponsorship income.*up to 2 days.*Club Business.*5% boost/);
   assert.match(byKey.media_trainer.tiers[2].desc, /up to 6 days.*20% boost/);
   assert.match(byKey.physio.summary, /newly applied player absences.*not shortened retroactively/);
   assert.match(byKey.physio.tiers[2].desc, /up to 35%.*at least 1 day/);
+});
+
+test("Mental Coach reduces user-team form loss by its tier percentage", () => {
+  const expected = [
+    { tier: "bad", loss: 0.9 },
+    { tier: "mid", loss: 0.8 },
+    { tier: "best", loss: 0.7 }
+  ];
+
+  for (const { tier, loss } of expected) {
+    const env = environment();
+    installStaffAction(env);
+    env.state.staff.push({ role: "mental_coach", tier });
+    const player = { teamId: 1, form: 0, formLossCarry: 0 };
+
+    for (let i = 0; i < 5; i += 1) {
+      env.leagueHooks.applyFormLoss(env.state, player);
+    }
+
+    assert.equal(player.form, -Math.floor(loss * 5));
+    assert.ok(Math.abs(player.formLossCarry - (loss * 5 % 1)) < 1e-9);
+  }
+});
+
+test("Mental Coach reduction stacks with facility form-loss rates and excludes other teams", () => {
+  const env = environment();
+  installStaffAction(env, {
+    FACILITIES: [{ loss: 0.85, floor: -5 }]
+  });
+  env.state.facility = { tier: 1 };
+  env.state.staff.push({ role: "mental_coach", tier: "best" });
+  const player = { teamId: 1, form: 0, formLossCarry: 0 };
+
+  for (let i = 0; i < 5; i += 1) {
+    env.leagueHooks.applyFormLoss(env.state, player);
+  }
+
+  assert.equal(player.form, -2);
+  assert.ok(Math.abs(player.formLossCarry - 0.975) < 1e-9);
+
+  const opponent = { teamId: 2, form: 0, formLossCarry: 0 };
+  env.leagueHooks.applyFormLoss(env.state, opponent);
+  assert.equal(opponent.form, -1);
+});
+
+test("Mental Coach preserves the facility form floor", () => {
+  const facilities = Array.from({ length: 6 }, () => ({ loss: 0.85, floor: -5 }));
+  facilities[5] = { loss: 0.25, floor: 0 };
+  const env = environment();
+  installStaffAction(env, { FACILITIES: facilities });
+  env.state.facility = { tier: 6 };
+  env.state.staff.push({ role: "mental_coach", tier: "bad" });
+  const player = { teamId: 1, form: 0, formLossCarry: 0 };
+
+  for (let i = 0; i < 5; i += 1) {
+    env.leagueHooks.applyFormLoss(env.state, player);
+  }
+
+  assert.equal(player.form, 0);
+  assert.ok(Math.abs(player.formLossCarry - 0.125) < 1e-9);
 });
 
 test("all Tier I staff roles have no signing fee in either economy", () => {
@@ -188,8 +373,80 @@ test("all Tier I staff roles have no signing fee in either economy", () => {
   }
 });
 
+test("all Tier II staff roles have no signing fee in either economy", () => {
+  const roles = [
+    "scout", "mental_coach", "media_trainer", "assistant_coach", "engineer",
+    "physio", "youth_coach", "playstyle_coach", "loan_manager"
+  ];
+
+  for (const realMoney of [false, true]) {
+    const env = environment({ budget: 0 });
+    env.engine.realMoney = () => realMoney;
+    setFacilityTier(env, 6);
+    for (const role of roles) {
+      const hired = staff.hire(env.hub, env.engine, env.state, { role, tier: "mid" });
+      assert.equal(hired.ok, true, role + " Tier II hire");
+      assert.equal(hired.fee, 0, role + " Tier II fee");
+      assert.equal(hired.wage > 0, true, role + " Tier II wage is still charged weekly");
+      assert.equal(env.state.teams[0].budget, 0, role + " Tier II does not affect budget");
+    }
+    assert.deepEqual(env.state.ledger, []);
+    const model = staff.reportFor(env.hub, env.state, env.engine);
+    for (const role of model.roles) assert.equal(role.tiers[1].fee, 0, role.key);
+  }
+});
+
+test("Tier III signing fees are reduced by 20% in both economy modes", () => {
+  const expectedFees = {
+    scout: [3200000, 144000],
+    mental_coach: [3680000, 168000],
+    media_trainer: [4000000, 184000],
+    assistant_coach: [4800000, 224000],
+    engineer: [0, 0],
+    physio: [3520000, 160000],
+    youth_coach: [4400000, 200000],
+    playstyle_coach: [4400000, 200000],
+    loan_manager: [4400000, 200000]
+  };
+
+  for (const realMoney of [false, true]) {
+    const env = environment({ budget: 100000000 });
+    env.engine.realMoney = () => realMoney;
+    setFacilityTier(env, 6);
+
+    for (const [role, fees] of Object.entries(expectedFees)) {
+      const expectedFee = fees[realMoney ? 1 : 0];
+      const reportedRole = staff.reportFor(env.hub, env.state, env.engine).roles
+        .find((item) => item.key === role);
+      assert.equal(reportedRole.tiers[2].fee, expectedFee, role + " reported Tier III fee");
+
+      const hired = staff.hire(env.hub, env.engine, env.state, { role, tier: "best" });
+      assert.equal(hired.ok, true, role + " Tier III hire");
+      assert.equal(hired.fee, expectedFee, role + " Tier III charged fee");
+    }
+  }
+});
+
+test("Engineer has no signing fee at any tier in either economy", () => {
+  for (const realMoney of [false, true]) {
+    const env = environment({ budget: 0 });
+    env.engine.realMoney = () => realMoney;
+    for (const tier of ["bad", "mid", "best"]) {
+      const hired = staff.hire(env.hub, env.engine, env.state, { role: "engineer", tier });
+      assert.equal(hired.ok, true, "Engineer " + tier + " hire");
+      assert.equal(hired.fee, 0, "Engineer " + tier + " fee");
+      assert.equal(env.state.teams[0].budget, 0, "Engineer " + tier + " does not affect budget");
+    }
+    assert.deepEqual(env.state.ledger, []);
+    const engineer = staff.reportFor(env.hub, env.state, env.engine).roles
+      .find((role) => role.key === "engineer");
+    assert.deepEqual(engineer.tiers.map((tier) => tier.fee), [0, 0, 0]);
+  }
+});
+
 test("Playstyle Coach focus is validated, saved, and exposed to the UI model", () => {
   const env = environment();
+  setFacilityTier(env, 4);
   staff.hire(env.hub, env.engine, env.state, { role: "playstyle_coach", tier: "mid" });
   const action = installStaffAction(env);
 
@@ -226,6 +483,7 @@ test("Playstyle Coach develops only participating matching players once per comp
   };
   env.state.inbox = [];
   env.state.nextId = 12;
+  setFacilityTier(env, 4);
   staff.hire(env.hub, env.engine, env.state, { role: "playstyle_coach", tier: "mid" });
   staff.addonData(env.hub, env.state).playstyleFocus = "anticipate";
   const fixture = {
@@ -279,6 +537,7 @@ test("Playstyle Coach reports missed rolls and draws as distinct outcomes", () =
   env.state.players = [player];
   env.state.playstyles = { 1: { main: "anticipate", extra: [] } };
   env.state.inbox = [];
+  setFacilityTier(env, 4);
   staff.hire(env.hub, env.engine, env.state, { role: "playstyle_coach", tier: "mid" });
   staff.addonData(env.hub, env.state).playstyleFocus = "anticipate";
   installStaffAction(env, {
@@ -321,6 +580,7 @@ test("Playstyle Coach reads built-in player profiles from the game snapshot", ()
   env.state.teams[0].playerIds = [player.id, playerWithStaleSaveProfile.id];
   env.state.players = [player, playerWithStaleSaveProfile];
   env.state.playstyles = { 2: { main: "technical", plus: false, extra: [] } };
+  setFacilityTier(env, 4);
   staff.hire(env.hub, env.engine, env.state, { role: "playstyle_coach", tier: "mid" });
   staff.addonData(env.hub, env.state).playstyleFocus = "trickster";
   const fixture = {
@@ -363,6 +623,7 @@ test("Playstyle Coach uses half its win chance after a loss", () => {
   env.state.teams[0].playerIds = [player.id];
   env.state.players = [player];
   env.state.playstyles = { 1: { main: "technical", extra: [] } };
+  setFacilityTier(env, 4);
   staff.hire(env.hub, env.engine, env.state, { role: "playstyle_coach", tier: "mid" });
   staff.addonData(env.hub, env.state).playstyleFocus = "technical";
   const fixture = {
@@ -411,6 +672,7 @@ test("Playstyle Coach rolls match the configured tier odds at their thresholds",
 
   for (const scenario of scenarios) {
     const env = environment();
+    setFacilityTier(env, scenario.tier === "best" ? 6 : scenario.tier === "mid" ? 4 : 0);
     const player = { id: 1, name: "Focused Player", rating: 80, ratingExact: 80, potential: 90 };
     env.state.teams[0].playerIds = [player.id];
     env.state.players = [player];
@@ -500,6 +762,7 @@ test("busy scouts cannot be fired", () => {
 
 test("Scouts assigned to the Youth Academy cannot be fired", () => {
   const env = environment();
+  setFacilityTier(env, 3);
   staff.hire(env.hub, env.engine, env.state, { role: "scout", tier: "mid" });
   const scoutId = env.state.staff[0].id;
   env.engine.isYouthAcademyScoutAssigned = (_state, id) => id === scoutId;
@@ -548,9 +811,10 @@ test("player careers cannot hire manager staff", () => {
   assert.equal(env.state.staff.length, 0);
 });
 
-test("staff with insufficient signing budget are rejected", () => {
+test("staff with insufficient Tier III signing budget are rejected", () => {
   const env = environment({ budget: 1000 });
-  const result = staff.hire(env.hub, env.engine, env.state, { role: "scout", tier: "mid" });
+  setFacilityTier(env, 5);
+  const result = staff.hire(env.hub, env.engine, env.state, { role: "scout", tier: "best" });
   assert.equal(result.ok, false);
   assert.equal(env.state.staff.length, 0);
   assert.equal(env.state.teams[0].budget, 1000);
@@ -558,6 +822,7 @@ test("staff with insufficient signing budget are rejected", () => {
 
 test("Finance bill rows show Staff Rework roles for numeric, string, or missing IDs", () => {
   const env = environment();
+  setFacilityTier(env, 2);
   staff.hire(env.hub, env.engine, env.state, { role: "scout", tier: "bad" });
   staff.hire(env.hub, env.engine, env.state, { role: "assistant_coach", tier: "mid" });
   installStaffAction(env);

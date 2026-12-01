@@ -155,6 +155,18 @@
     return TIER_KEYS[Math.min(TIER_KEYS.length - 1, lowest + 1)];
   }
 
+  function canUpgradeRole(role, member) {
+    var currentRank = TIER_RANK[tierKey(member)];
+    return role.tiers.some(function (tier) {
+      return TIER_RANK[tier.key] > currentRank && tier.unlocked !== false;
+    });
+  }
+
+  function nextRoleTier(role, member) {
+    var currentRank = TIER_RANK[tierKey(member)];
+    return role.tiers.find(function (tier) { return TIER_RANK[tier.key] > currentRank; }) || null;
+  }
+
   function tierBadge(member) {
     var key = tierKey(member);
     return '<span class="srw-tier srw-tier-' + key + '">' + escHtml(tl(member.tierLabel)) + "</span>";
@@ -166,6 +178,15 @@
       var memberMax = member.tier === "best";
       var currentTier = role.tiers.find(function (tier) { return tier.key === member.tier; });
       var currentEffect = currentTier ? tl(currentTier.desc) : "";
+      var nextTier = nextRoleTier(role, member);
+      var canUpgrade = !memberMax && canUpgradeRole(role, member);
+      var upgradeTitle = memberMax ? tl("Tier III already reached")
+        : !canUpgrade && nextTier
+          ? tl("Requires {facility} (HQ Tier {tier})", {
+            facility: tl(nextTier.requiredFacilityName),
+            tier: nextTier.requiredFacilityTier
+          })
+          : "";
       return '<div class="srw-member">' +
         '<div class="srw-member-main">' +
         '<div class="srw-member-title"><b>' + escHtml(member.name) + "</b>" + tierBadge(member) + "</div>" +
@@ -173,11 +194,16 @@
         escHtml(tl("{money} per week", { money: money(member.wage) })) + "</span>" +
         (currentEffect ? '<span class="srw-member-effect">' +
           escHtml(tl("Current effect: {effect}", { effect: currentEffect })) + "</span>" : "") +
+        (member.grandfathered ? '<span class="srw-member-effect">' +
+          escHtml(tl("Existing staff retained; {facility} (HQ Tier {tier}) is required for new hires and upgrades.", {
+            facility: tl(member.requiredFacilityName),
+            tier: member.requiredFacilityTier
+          })) + "</span>" : "") +
         "</div>" +
         '<div class="srw-member-actions">' +
         '<button class="btn sm srw-upgrade" data-srw-upgrade="' + escHtml(member.id) +
         '" data-srw-role="' + escHtml(role.key) + '"' +
-        (memberMax ? ' disabled title="' + escHtml(tl("Tier III already reached")) + '"' : "") +
+        (!canUpgrade ? ' disabled title="' + escHtml(upgradeTitle) + '"' : "") +
         ">" + escHtml(tl("Upgrade")) + "</button>" +
         '<button class="btn sm srw-fire" data-srw-fire="' + escHtml(member.id) + '">' +
         escHtml(tl("Fire")) + "</button></div></div>";
@@ -186,13 +212,29 @@
       var hiringTerms = Number(tier.fee) === 0
         ? tl("No signing fee / {wage} weekly", { wage: money(tier.wage) })
         : tl("{fee} signing fee / {wage} weekly", { fee: money(tier.fee), wage: money(tier.wage) });
-      return '<option value="' + escHtml(tier.key) + '">' + escHtml(tl(tier.label)) + " - " +
+      var requiredFacility = Number(tier.requiredFacilityTier) || 0;
+      var availability = requiredFacility
+        ? " - " + tl(tier.unlocked === false
+          ? "Locked - requires {facility} (HQ Tier {tier})"
+          : "Requires {facility} (HQ Tier {tier})", {
+            facility: tl(tier.requiredFacilityName),
+            tier: requiredFacility
+          })
+        : "";
+      return '<option value="' + escHtml(tier.key) + '"' +
+        (tier.unlocked === false ? " disabled" : "") + ">" + escHtml(tl(tier.label)) +
+        escHtml(availability) + " - " +
         escHtml(hiringTerms) +
         "</option>";
     }).join("");
     var full = hired.length >= role.max && role.max > 1;
     var maxTier = role.max === 1 && hired.some(function (member) { return member.tier === "best"; });
     var selectedTier = suggestedTier(hired, full);
+    var selectedTierInfo = role.tiers.find(function (tier) { return tier.key === selectedTier; });
+    if (selectedTierInfo && selectedTierInfo.unlocked === false) {
+      var unlockedTiers = role.tiers.filter(function (tier) { return tier.unlocked !== false; });
+      selectedTier = unlockedTiers.length ? unlockedTiers[unlockedTiers.length - 1].key : "bad";
+    }
     options = options.replace('value="' + selectedTier + '"', 'value="' + selectedTier + '" selected');
     var selectedTierDef = role.tiers.find(function (tier) { return tier.key === selectedTier; });
     var effectText = tl(selectedTierDef ? selectedTierDef.desc : (role.tiers[0] && role.tiers[0].desc || ""));
@@ -210,13 +252,16 @@
     var field;
     if (full) {
       var allMax = hired.every(function (member) { return member.tier === "best"; });
+      var anyUpgrade = hired.some(function (member) { return canUpgradeRole(role, member); });
       field = '<div class="srw-limit"><b>' +
         escHtml(tl("Role capacity reached ({n}/{max}).", { n: hired.length, max: role.max })) +
         "</b><span>" + escHtml(allMax
           ? tl("Fire a {role} to free a slot.", { role: tl(role.name) })
-          : tl("Fire a {role} to free a slot, or pick a higher tier and press Upgrade.", { role: tl(role.name) })) +
+          : anyUpgrade
+            ? tl("Fire a {role} to free a slot, or pick a higher tier and press Upgrade.", { role: tl(role.name) })
+            : tl("Fire a {role} to free a slot.", { role: tl(role.name) })) +
         "</span></div>" +
-        (allMax ? "" : '<div class="srw-controls srw-controls-compact">' +
+        (allMax || !anyUpgrade ? "" : '<div class="srw-controls srw-controls-compact">' +
           '<label class="srw-field"><span>' + escHtml(tl("Upgrade tier")) + "</span>" +
           '<select data-srw-tier="' + escHtml(role.key) + '">' + options + "</select></label></div>" +
           '<div class="srw-effect" data-srw-effect="' + escHtml(role.key) + '"><b>' +
@@ -225,6 +270,14 @@
     } else if (maxTier) {
       field = '<div class="srw-limit"><b>' + escHtml(tl("Tier III already reached.")) +
         "</b><span>" + escHtml(tl("This role cannot be upgraded further.")) + "</span></div>";
+    } else if (role.max === 1 && hired.length && !canUpgradeRole(role, hired[0])) {
+      var lockedTier = nextRoleTier(role, hired[0]);
+      field = '<div class="srw-limit"><b>' +
+        escHtml(tl("Higher staff tier locked")) + "</b><span>" +
+        escHtml(tl("Requires {facility} (HQ Tier {tier})", {
+          facility: lockedTier ? tl(lockedTier.requiredFacilityName) : "",
+          tier: lockedTier ? lockedTier.requiredFacilityTier : ""
+        })) + "</span></div>";
     } else {
       var heading = role.max === 1 && hired.length
         ? tl("Change {role}", { role: tl(role.name) })

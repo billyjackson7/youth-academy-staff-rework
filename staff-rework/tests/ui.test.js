@@ -76,8 +76,8 @@ function role(key, name, max, hired, tiers) {
 }
 
 const TIERS = [
-  { key: "bad", label: "Tier I", fee: 8000, wage: 150, desc: "Tier I effect." },
-  { key: "mid", label: "Tier II", fee: 45000, wage: 300, desc: "Tier II effect." },
+  { key: "bad", label: "Tier I", fee: 0, wage: 150, desc: "Tier I effect." },
+  { key: "mid", label: "Tier II", fee: 0, wage: 300, desc: "Tier II effect." },
   { key: "best", label: "Tier III", fee: 180000, wage: 550, desc: "Tier III effect." }
 ];
 
@@ -168,10 +168,69 @@ test("an empty single-slot role shows the hire form", () => {
   assert.doesNotMatch(html, /srw-limit/);
 });
 
-test("the hire selector clearly labels a zero signing fee", () => {
+test("staff tier selectors label facility requirements and disable locked upgrades", () => {
+  const tiers = [
+    { key: "bad", label: "Tier I", fee: 0, wage: 150, desc: "Tier I effect.", requiredFacilityTier: 0, unlocked: true },
+    { key: "mid", label: "Tier II", fee: 0, wage: 300, desc: "Tier II effect.", requiredFacilityTier: 1, requiredFacilityName: "Gaming house", unlocked: true },
+    { key: "best", label: "Tier III", fee: 180000, wage: 550, desc: "Tier III effect.", requiredFacilityTier: 4, requiredFacilityName: "Performance centre", unlocked: false }
+  ];
+  const html = render({
+    budget: 0,
+    totalWage: 0,
+    monthlyRent: 0,
+    rentArrears: 0,
+    facilityBanUntil: null,
+    autoTrainUnlocked: false,
+    autoTrainEnabled: false,
+    autoFill: true,
+    skipCapped: false,
+    trainingStrategy: "random",
+    roles: [role("media_trainer", "Media Trainer", 1, [], tiers)]
+  }).html;
+
+  assert.match(html, /value="mid">Tier II - Requires Gaming house \(HQ Tier 1\)/);
+  assert.match(html, /value="best" disabled>Tier III - Locked - requires Performance centre \(HQ Tier 4\)/);
+});
+
+test("grandfathered staff remain visible with a facility warning and disabled upgrade", () => {
+  const tiers = [
+    { key: "bad", label: "Tier I", fee: 0, wage: 150, desc: "Tier I effect.", requiredFacilityTier: 0, unlocked: true },
+    { key: "mid", label: "Tier II", fee: 0, wage: 300, desc: "Tier II effect.", requiredFacilityTier: 1, requiredFacilityName: "Gaming house", unlocked: false },
+    { key: "best", label: "Tier III", fee: 180000, wage: 550, desc: "Tier III effect.", requiredFacilityTier: 4, requiredFacilityName: "Performance centre", unlocked: false }
+  ];
+  const html = render({
+    budget: 0,
+    totalWage: 550,
+    monthlyRent: 0,
+    rentArrears: 0,
+    facilityBanUntil: null,
+    autoTrainUnlocked: false,
+    autoTrainEnabled: false,
+    autoFill: true,
+    skipCapped: false,
+    trainingStrategy: "random",
+    roles: [role("media_trainer", "Media Trainer", 1, [
+      {
+        id: 1,
+        name: "Existing Media Trainer",
+        tier: "best",
+        tierLabel: "Tier III",
+        wage: 550,
+        requiredFacilityTier: 4,
+        requiredFacilityName: "Performance centre",
+        grandfathered: true
+      }
+    ], tiers)]
+  }).html;
+
+  assert.match(html, /Existing staff retained; Performance centre \(HQ Tier 4\) is required for new hires and upgrades/);
+  assert.match(html, /data-srw-upgrade="1"[^>]*disabled/);
+});
+
+test("the hire selector shows zero Tier II signing fees and the Tier III fee", () => {
   const tiers = [
     { key: "bad", label: "Tier I", fee: 0, wage: 150, desc: "Tier I effect." },
-    { key: "mid", label: "Tier II", fee: 45000, wage: 300, desc: "Tier II effect." },
+    { key: "mid", label: "Tier II", fee: 0, wage: 300, desc: "Tier II effect." },
     { key: "best", label: "Tier III", fee: 180000, wage: 550, desc: "Tier III effect." }
   ];
   const html = render({
@@ -189,7 +248,8 @@ test("the hire selector clearly labels a zero signing fee", () => {
   }).html;
 
   assert.match(html, /Tier I - No signing fee \/ \$150 weekly/);
-  assert.match(html, /Tier II - \$45,000 signing fee \/ \$300 weekly/);
+  assert.match(html, /Tier II - No signing fee \/ \$300 weekly/);
+  assert.match(html, /Tier III - \$180,000 signing fee \/ \$550 weekly/);
 });
 
 test("a hired single-slot role suggests the next tier for an upgrade", () => {

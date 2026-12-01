@@ -9,10 +9,33 @@ Coach, Playstyle Coach, and Loan Manager. It adds tiered hiring costs and wages,
 upgrades, training bonuses and optional Auto-Train, sponsor/follower bonuses,
 facility discounts, monthly rent with arrears and a three-missed-payment
 eviction rule (followed by a 180-day facility ban), and staff management in a
-new Staff tab.
-Every Tier I role has no signing fee in either economy mode; its weekly wage
-still applies. Tier II and Tier III signing fees and all weekly wages are
-unchanged.
+new Staff tab. HQ facility levels unlock higher staff tiers on a role-specific
+basis; the Engineer is exempt so Tier III can be hired early to reduce facility
+costs.
+Tier I and Tier II roles have no signing fee in either economy mode; weekly
+wages still apply. Engineer has no signing fee at any tier. Tier III signing
+fees for other roles are reduced by 20%; all weekly wages are unchanged.
+
+Staff tier facility requirements
+--------------------------------
+
+Tier I is available with or without an HQ. Tier II and Tier III require the
+following minimum HQ tiers:
+
+Role                       Tier II unlock         Tier III unlock
+Assistant Coach            Bootcamp house (HQ Tier II)  Performance centre (HQ Tier IV)
+Engineer                   No HQ required         No HQ required
+Scout                      Training centre (HQ Tier III)  Esports campus (HQ Tier V)
+Youth Development Coach    Training centre (HQ Tier III)  Esports campus (HQ Tier V)
+Loan Manager               Training centre (HQ Tier III)  Esports campus (HQ Tier V)
+Physiotherapist            Performance centre (HQ Tier IV)  Esports campus (HQ Tier V)
+Mental Coach               Performance centre (HQ Tier IV)  Flagship headquarters (HQ Tier VI)
+Playstyle Coach            Performance centre (HQ Tier IV)  Flagship headquarters (HQ Tier VI)
+Media Trainer              Gaming house (HQ Tier I)  Performance centre (HQ Tier IV)
+
+The Scout hire limit remains three. Losing or downgrading an HQ does not remove
+or demote existing staff; however, hires and upgrades above the current HQ
+unlock are blocked until the required facility tier is restored.
 
 The add-on conflicts with rlc-staff, scout-levels, training-coach,
 media-warning, modifier-club, and modifier-club-engine. Staff Rework displays
@@ -44,7 +67,9 @@ regular scouting jobs.
 
 Mental Coach: On game advance, restores 5%/10%/15% of morale lost and adds
 3%/6%/10% to morale gained at Tiers I/II/III. It also restores 5%/10%/20% of
-morale losses caused by player-chat replies or refusals.
+morale losses caused by player-chat replies or refusals, and reduces form loss
+after defeats by 10%/20%/30%. The form-loss reduction stacks multiplicatively
+with the club's facility effect and applies only to your club's players.
 
 Media Trainer: Increases club sponsorship income and follower growth by
 5%/10%/20%; reduces the cooldown after an accepted media offer by up to
