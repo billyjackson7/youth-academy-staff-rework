@@ -42,17 +42,24 @@ Transfers page scrolls to fit the window. Passing a prospect removes it from the
 review list while keeping its passed status in report history. Accepting a report
 prospect puts the player in the Academy roster without a club contract or first-team
 place. Its exact current rating is revealed there, along with the scout's true potential
-range. The user can then sign it to the normal squad with the fixed 100/week,
-two-year contract or remove it to free the Academy place. The Academy roster heading
+range, region, country, and the scout who found it. The user can then sign it to the
+normal squad with the fixed 100/week, two-year contract or remove it to free the Academy
+place. The Academy roster heading
 shows only currently enrolled youth players against the facility's capacity. Reports and
 prospects are generated deterministically from the assignment and report month, so
 advancing or loading a save does not reroll a report.
+At season rollover, report prospects that were not accepted into the Academy roster
+are removed from report history. Enrolled Academy players and already-promoted players
+remain in their original reports.
 The Youth Development Coach gives enrolled Academy players weekly rating rolls:
-Tier I has a 20% chance per roll, Tier II a 30% chance, and Tier III a 40% chance
-to gain +0.2 rating. After each successful roll, that prospect rolls again for the
-same week until a roll fails. Growth cannot exceed the player's potential. Growth
+At age 15, Tier I has a 25% chance per roll, Tier II a 35% chance, and Tier III a
+45% chance to gain +0.25 rating. Each season a prospect ages in the Academy reduces
+both its per-roll chance and rating gain by 5 percentage points, to tier chance floors
+of 5%/10%/15% and a gain floor of +0.05. After each successful roll, that prospect
+rolls again for the same week until a roll fails. Growth cannot exceed potential and
 stops once a player receives a normal-squad contract. A monthly inbox report shows
-starting and current ratings to two decimals, rating gained, and successful roll count.
+the player's age, starting and current ratings to two decimals, rating gained, and
+successful roll count.
 The roster also provides a history of recent monthly starting ratings, current ratings,
 gains, and successful rolls. Academy prospects also age by one year when a new
 season starts;

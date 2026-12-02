@@ -131,6 +131,10 @@ test("Club Business, Transfers, and scout mail display Youth Academy content", (
       name: "Academy Prospect",
       age: 16,
       rating: 51,
+      region: "eu",
+      regionName: "Europe",
+      nation: "France",
+      scoutName: "Scout A",
       potentialMin: 70,
       potentialMax: 80,
       style: "bruiser",
@@ -147,6 +151,7 @@ test("Club Business, Transfers, and scout mail display Youth Academy content", (
       prospects: [{
         prospectId: 1,
         name: "Academy Prospect",
+        age: 17,
         startingRating: 50.2,
         currentRating: 51,
         ratingGain: 0.8,
@@ -274,6 +279,8 @@ test("Club Business, Transfers, and scout mail display Youth Academy content", (
   assert.match(transferHtml, /data-assignment="1"/);
   assert.match(transferHtml, /data-assignment="2"/);
   assert.match(transferHtml, /Academy roster \(0\/2\)/);
+  assert.match(transferHtml, /Region: Europe · Country: France/);
+  assert.match(transferHtml, /Found by: Scout A/);
   assert.match(transferHtml, /Playstyle: Bruiser · Ripple 1\.0/);
   assert.match(transferHtml, /Sign 2-year contract/);
   assert.match(transferHtml, /Multiple scouts can search the same country or region/);
@@ -287,6 +294,7 @@ test("Club Business, Transfers, and scout mail display Youth Academy content", (
   const developmentMail = context.mailBodyHtml({ data: { rlcYouthDevelopmentReport: 5 } });
   assert.match(developmentMail, /Monthly Academy roster development for 2026-10/);
   assert.match(developmentMail, /Academy Prospect/);
+  assert.match(developmentMail, /<td>17<\/td>/);
   assert.match(developmentMail, /Rating gained this month/);
   assert.match(developmentMail, /50\.20/);
   assert.match(developmentMail, /51\.00/);
@@ -295,6 +303,7 @@ test("Club Business, Transfers, and scout mail display Youth Academy content", (
   assert.match(developmentMail, />4</);
   assert.match(transferHtml, /<summary>Rating history<\/summary>/);
   assert.match(transferHtml, /2026-10/);
+  assert.match(transferHtml, /<td>17<\/td>/);
   assert.match(transferHtml, /\+0\.80/);
   assert.match(transferHtml, /Successful rolls/);
   assert.match(transferHtml, /Youth Development Coach gives Academy prospects a weekly chance to improve/);

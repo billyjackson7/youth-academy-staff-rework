@@ -623,6 +623,7 @@ test("academy prospects age only when a new season starts", () => {
   academy.academyProspects = [{
     id: 1, name: "Academy Prospect", age: 15, status: "academy"
   }];
+  academy.developmentProgress = [{ prospectId: 1, age: 15 }];
   env.state.players.push({ id: 2, age: 15, retired: false });
 
   env.state.holdSeason = true;
@@ -632,7 +633,41 @@ test("academy prospects age only when a new season starts", () => {
   env.state.holdSeason = false;
   assert.equal(env.engine.startNextSeason(env.state).ok, true);
   assert.equal(academy.academyProspects[0].age, 16);
+  assert.equal(academy.developmentProgress[0].age, 16);
   assert.equal(env.state.players[0].age, 16);
+});
+
+test("successful season rollover removes report prospects not enrolled in the Academy", () => {
+  const env = environment();
+  const academy = academySystem.academyData(env.hub, env.state);
+  academy.reports = [
+    {
+      id: 1,
+      prospects: [
+        { id: 1, status: "academy" },
+        { id: 2, status: "available" },
+        { id: 3, status: "passed" }
+      ]
+    },
+    {
+      id: 2,
+      prospects: [
+        { id: 4, status: "signed" },
+        { id: 5, status: "available" }
+      ]
+    },
+    { id: 3, prospects: [{ id: 6, status: "passed" }] }
+  ];
+
+  env.state.holdSeason = true;
+  assert.equal(env.engine.startNextSeason(env.state).ok, false);
+  assert.equal(academy.reports[0].prospects.length, 3);
+
+  env.state.holdSeason = false;
+  assert.equal(env.engine.startNextSeason(env.state).ok, true);
+  assert.deepEqual(academy.reports.map((report) => report.id), [1, 2]);
+  assert.deepEqual(academy.reports[0].prospects.map((prospect) => prospect.id), [1]);
+  assert.deepEqual(academy.reports[1].prospects.map((prospect) => prospect.id), [4]);
 });
 
 test("academy coach makes weekly probabilistic rating gains only while players remain in the academy", () => {
@@ -658,9 +693,12 @@ test("academy coach makes weekly probabilistic rating gains only while players r
   env.state.currentDate = "2026-11-01";
   env.engine.advance(env.state);
   const academyProspect = env.hub.data(env.state).youthAcademy.academyProspects[0];
+  assert.equal(academyProspect.scoutName, report.scoutName);
+  assert.equal(academyProspect.region, report.region);
+  assert.equal(academyProspect.age, 15);
   const gain = academyProspect.ratingExact - originalRating;
   assert.ok(gain >= 0 && gain <= academyProspect.potential - originalRating);
-  assert.ok(Math.abs(gain / 0.2 - Math.round(gain / 0.2)) < 1e-8);
+  assert.ok(Math.abs(gain / 0.25 - Math.round(gain / 0.25)) < 1e-8);
   assert.equal(academyProspect.rating, Math.round(academyProspect.ratingExact));
 
   const signed = academySystem.signYouthContract(env.hub, env.engine, env.state, {
@@ -681,7 +719,8 @@ test("weekly academy-coach growth follows each tier's chance and increase", () =
     const academy = academySystem.academyData(env.hub, env.state);
     academy.randomSeed = "00000000000000000000000000000001";
     academy.academyProspects = Array.from({ length: 400 }, (_unused, index) => ({
-      id: index + 1, name: "Prospect " + index, status: "academy", rating: 50, ratingExact: 50, potential: 99
+      id: index + 1, name: "Prospect " + index, age: 15, status: "academy",
+      rating: 50, ratingExact: 50, potential: 99
     }));
     env.state.staff = [{ role: "youth_coach", tier: coachTier }];
     academySystem.buyOrUpgrade(env.hub, env.engine, env.state, "buy");
@@ -702,17 +741,18 @@ test("weekly academy-coach growth follows each tier's chance and increase", () =
   const tierIII = growthFor("best");
   const countGrowth = (academy) =>
     academy.prospects.filter((prospect) => prospect.ratingExact > 50).length;
-  assert.ok(countGrowth(tierI) >= 60 && countGrowth(tierI) <= 100);
-  assert.ok(countGrowth(tierII) >= 90 && countGrowth(tierII) <= 150);
-  assert.ok(countGrowth(tierIII) >= 130 && countGrowth(tierIII) <= 190);
+  assert.ok(countGrowth(tierI) >= 80 && countGrowth(tierI) <= 120);
+  assert.ok(countGrowth(tierII) >= 120 && countGrowth(tierII) <= 160);
+  assert.ok(countGrowth(tierIII) >= 160 && countGrowth(tierIII) <= 200);
   for (const academy of [tierI, tierII, tierIII]) {
     const progressById = new Map(academy.progress.map((entry) => [entry.prospectId, entry]));
     assert.ok(academy.prospects.some((prospect) =>
       progressById.get(prospect.id).successfulRolls >= 2));
     for (const prospect of academy.prospects) {
       const progress = progressById.get(prospect.id);
+      assert.equal(progress.age, 15);
       assert.equal(progress.successfulRollsComplete, true);
-      assert.ok(Math.abs((prospect.ratingExact - 50) - progress.successfulRolls * 0.2) < 1e-8);
+      assert.ok(Math.abs((prospect.ratingExact - 50) - progress.successfulRolls * 0.25) < 1e-8);
     }
   }
 });
@@ -752,7 +792,8 @@ test("monthly Academy development reports list actual rating gains and create in
   const academy = academySystem.academyData(env.hub, env.state);
   academy.tier = 1;
   academy.academyProspects = [{
-    id: 1, name: "Academy Prospect", status: "academy", rating: 50, ratingExact: 50, potential: 99
+    id: 1, name: "Academy Prospect", age: 15, status: "academy",
+    rating: 50, ratingExact: 50, potential: 99
   }];
   academy.developmentProgress = [{
     prospectId: 1,
@@ -773,15 +814,39 @@ test("monthly Academy development reports list actual rating gains and create in
   const report = academy.developmentReports[0];
   assert.equal(report.month, "2026-09");
   assert.equal(report.prospects[0].name, "Academy Prospect");
+  assert.equal(report.prospects[0].age, academy.academyProspects[0].age);
   assert.equal(report.prospects[0].startingRating, 50);
   assert.equal(report.prospects[0].currentRating, academy.academyProspects[0].ratingExact);
   assert.ok(Math.abs(report.prospects[0].ratingGain -
     (report.prospects[0].currentRating - 50)) < 1e-8);
   assert.ok(Number.isInteger(report.prospects[0].successfulRolls));
   assert.ok(Math.abs(report.prospects[0].ratingGain -
-    report.prospects[0].successfulRolls * 0.2) < 1e-8);
+    report.prospects[0].successfulRolls * 0.25) < 1e-8);
   assert.equal(env.state.inbox[0].data.rlcYouthDevelopmentReport, report.id);
   assert.match(env.state.inbox[0].title, /2026-09/);
+});
+
+test("Youth Coach weekly growth decays by Academy age and stops at tier floors", () => {
+  const expected = [
+    { age: 15, values: [[0.25, 0.25], [0.35, 0.25], [0.45, 0.25]] },
+    { age: 16, values: [[0.20, 0.20], [0.30, 0.20], [0.40, 0.20]] },
+    { age: 17, values: [[0.15, 0.15], [0.25, 0.15], [0.35, 0.15]] },
+    { age: 18, values: [[0.10, 0.10], [0.20, 0.10], [0.30, 0.10]] },
+    { age: 19, values: [[0.05, 0.05], [0.15, 0.05], [0.25, 0.05]] },
+    { age: 20, values: [[0.05, 0.05], [0.10, 0.05], [0.20, 0.05]] },
+    { age: 21, values: [[0.05, 0.05], [0.10, 0.05], [0.15, 0.05]] },
+    { age: 30, values: [[0.05, 0.05], [0.10, 0.05], [0.15, 0.05]] }
+  ];
+  const tiers = ["bad", "mid", "best"];
+
+  for (const row of expected) {
+    row.values.forEach(([chance, amount], index) => {
+      assert.deepEqual(
+        academySystem.youthCoachGrowthForAge(tiers[index], row.age),
+        { chance, amount }
+      );
+    });
+  }
 });
 
 test("legacy Academy development progress keeps its unknown roll count safe", () => {
@@ -844,7 +909,7 @@ test("signing a youth contract removes it from the academy roster and frees acad
   assert.equal(prospect.status, "signed");
 });
 
-test("removing an academy player frees its academy place", () => {
+test("academy roster shows prospect origin, recovers legacy data, and removal frees its place", () => {
   const env = environment();
   addScouts(env, 1);
   academySystem.buyOrUpgrade(env.hub, env.engine, env.state, "buy");
@@ -859,7 +924,18 @@ test("removing an academy player frees its academy place", () => {
   assert.equal(academySystem.signProspect(env.hub, env.engine, env.state, {
     reportId: report.id, prospectId: prospect.id
   }).ok, true);
-  assert.equal(academySystem.view(env.hub, env.engine, env.state).placesUsed, 1);
+  let snapshot = academySystem.view(env.hub, env.engine, env.state);
+  assert.equal(snapshot.placesUsed, 1);
+  assert.equal(snapshot.academyProspects[0].scoutName, report.scoutName);
+  assert.equal(snapshot.academyProspects[0].regionName, "EU");
+  assert.equal(snapshot.academyProspects[0].nation, prospect.nation);
+
+  const savedProspect = env.hub.data(env.state).youthAcademy.academyProspects[0];
+  delete savedProspect.scoutName;
+  delete savedProspect.region;
+  snapshot = academySystem.view(env.hub, env.engine, env.state);
+  assert.equal(snapshot.academyProspects[0].scoutName, report.scoutName);
+  assert.equal(snapshot.academyProspects[0].regionName, "EU");
 
   assert.equal(academySystem.removeAcademyProspect(env.hub, env.engine, env.state, {
     academyProspectId: prospect.id

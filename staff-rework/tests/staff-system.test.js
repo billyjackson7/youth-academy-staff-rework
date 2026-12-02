@@ -214,9 +214,9 @@ test("Youth Development Coach descriptions explain weekly Academy rating chances
     .find((role) => role.key === "youth_coach");
 
   assert.match(coachRole.summary, /reachable potential.*season-start rating decline.*Youth Academy prospect growth/);
-  assert.match(coachRole.tiers[0].desc, /aged 22 or younger.*15%.*aged 24\+.*20% chance per roll to gain \+0\.2.*another roll is made that week until one fails/);
-  assert.match(coachRole.tiers[1].desc, /aged 22 or younger.*30%.*aged 24\+.*30% chance per roll to gain \+0\.2.*another roll is made that week until one fails/);
-  assert.match(coachRole.tiers[2].desc, /aged 22 or younger.*50%.*aged 24\+.*40% chance per roll to gain \+0\.2.*another roll is made that week until one fails/);
+  assert.match(coachRole.tiers[0].desc, /aged 22 or younger.*15%.*aged 24\+.*age 15.*25% chance per roll to gain \+0\.25.*minimums of \+0\.05 and 5%/);
+  assert.match(coachRole.tiers[1].desc, /aged 22 or younger.*30%.*aged 24\+.*age 15.*35% chance per roll to gain \+0\.25.*minimums of \+0\.05 and 10%/);
+  assert.match(coachRole.tiers[2].desc, /aged 22 or younger.*50%.*aged 24\+.*age 15.*45% chance per roll to gain \+0\.25.*minimums of \+0\.05 and 15%/);
 });
 
 test("Playstyle Coach tiers disclose the confirmed win and loss development odds", () => {

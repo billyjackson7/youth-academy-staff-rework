@@ -103,10 +103,11 @@ retroactively.
 
 Youth Development Coach: Adds +1/+2/+3 to the reachable potential of club
 players aged 22 or younger (up to 99). At season start, restores 15%/30%/50%
-of rating lost by players aged 24 or older. With Youth Academy, enrolled
-prospects get a 20%/30%/40% chance per roll to gain +0.2 rating each week.
-After a successful roll, another roll is made for that prospect in the same
-week until one fails; growth is capped at potential.
+of rating lost by players aged 24 or older. In Youth Academy at age 15,
+prospects get a 25%/35%/45% chance per roll to gain +0.25 rating each week.
+After each season they age in the Academy, both gain and chance decrease by
+0.05, down to +0.05 and chance floors of 5%/10%/15% by tier. Rolls repeat for
+that prospect in the same week until one fails; growth is capped at potential.
 
 Playstyle Coach: Choose one of six playstyles. A player gets one roll per
 completed series only if that style is their main, secondary, or tertiary
@@ -126,13 +127,14 @@ and wants-out/refusal flags are cleared.
 
 The Youth Development Coach raises young players' effective potential and
 reduces age-related rating decline. When the Youth Academy add-on is enabled,
-the Coach also develops prospects on the Academy roster with a weekly chance
-to improve their base rating: Tier I has a 10% chance to add 0.5, Tier II a 20%
-chance to add 0.5, and Tier III a 30% chance to add 0.5. Gains stop at the prospect's
-potential. These weekly gains apply
-only while prospects remain in the Academy roster; they stop after a prospect
-signs a first-team contract. Academy ratings are displayed as whole numbers,
-and a monthly Youth Academy inbox report summarizes each prospect's gains.
+the Coach also develops prospects on the Academy roster. At age 15, Tiers I/II/III
+have a 25%/35%/45% chance per roll to add +0.25 rating each week. Each season the
+prospect ages in the Academy reduces the gain and chance by 0.05, down to +0.05
+and chance floors of 5%/10%/15% by tier. Rolls repeat after each success until one
+fails, and gains stop at the prospect's potential. Weekly gains apply only while
+prospects remain in the Academy roster; they stop after a prospect signs a first-team
+contract. Monthly Youth Academy inbox reports show age, decimal rating progress, and
+successful roll counts.
 
 The Playstyle Coach starts focused on Bruiser; you can change its focus to any
 of the six playstyles in the Staff tab. A player is eligible when that style is

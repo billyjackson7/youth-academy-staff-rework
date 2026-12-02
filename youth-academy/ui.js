@@ -306,6 +306,7 @@
         var entry = item.entry;
         var gain = Number(entry.ratingGain);
         return "<tr><td>" + esc(item.month) + "</td><td>" +
+          esc(entry.age == null ? "—" : entry.age) + "</td><td>" +
           esc((Number(entry.startingRating) || 0).toFixed(2)) + "</td><td>" +
           esc((Number(entry.currentRating) || 0).toFixed(2)) + "</td><td>+" +
           esc((Number.isFinite(gain) ? gain : 0).toFixed(2)) + "</td><td>" +
@@ -314,7 +315,8 @@
       var historyHtml = historyRows
         ? '<details class="ya-history"><summary>' + esc(tl("Rating history")) +
           '</summary><table><thead><tr><th>' + esc(tl("Month")) + '</th><th>' +
-          esc(tl("Starting rating")) + '</th><th>' + esc(tl("Current rating")) + '</th><th>' +
+          esc(tl("Age")) + '</th><th>' + esc(tl("Starting rating")) + '</th><th>' +
+          esc(tl("Current rating")) + '</th><th>' +
           esc(tl("Rating gained this month")) + "</th><th>" + esc(tl("Successful rolls")) +
           "</th></tr></thead><tbody>" + historyRows +
           "</tbody></table></details>"
@@ -323,6 +325,11 @@
       return '<div class="ya-roster-row"><div><b>' + esc(prospect.name) + '</b><span>' +
         esc(tl("Age")) + " " + esc(prospect.age) + " · " + esc(tl("Rating")) + " " + esc(prospect.rating) +
         " · " + esc(tl("Potential")) + " " + esc(potential) + '</span><small>' +
+        esc(tl("Region: {region} · Country: {country}", {
+          region: prospect.regionName || prospect.region || "?",
+          country: prospect.nation || "?"
+        })) + "</small><small>" +
+        esc(tl("Found by: {scout}", { scout: prospect.scoutName || tl("Unknown scout") })) + "</small><small>" +
         esc(tl("Playstyle: {style}", {
           style: styleProfileLabel(prospect.styleProfile, prospect.style)
         })) + "</small><small>" + esc(tl("Academy roster - no contract")) + "</small>" + historyHtml +
@@ -691,6 +698,7 @@
         if (developmentReport) {
           var developmentRows = (developmentReport.prospects || []).map(function (prospect) {
             return "<tr><td>" + esc(prospect.name) + "</td><td>" +
+              esc(prospect.age == null ? "—" : prospect.age) + "</td><td>" +
               esc((Number(prospect.startingRating) || 0).toFixed(2)) + "</td><td>" +
               esc((Number(prospect.currentRating) || 0).toFixed(2)) + "</td><td>+" +
               esc((Number(prospect.ratingGain) || 0).toFixed(2)) + "</td><td>" +
@@ -699,7 +707,8 @@
           return '<div class="ya-mail"><p>' + esc(tl("Monthly Academy roster development for {month}.", {
             month: developmentReport.month
           })) + '</p><table><thead><tr><th>' + esc(tl("Prospect")) + '</th><th>' +
-            esc(tl("Starting rating")) + '</th><th>' + esc(tl("Current rating")) + '</th><th>' +
+            esc(tl("Age")) + '</th><th>' + esc(tl("Starting rating")) + '</th><th>' +
+            esc(tl("Current rating")) + '</th><th>' +
             esc(tl("Rating gained this month")) + "</th><th>" + esc(tl("Successful rolls")) +
             "</th></tr></thead><tbody>" + developmentRows +
             '</tbody></table><p>' + esc(tl("Development is limited to prospects still in the Academy roster.")) +
