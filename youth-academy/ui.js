@@ -180,7 +180,7 @@
         : tl("This hired Scout is no longer available. Remove this assignment.");
       return '<div class="ya-assignment"><div><b>' + esc(item.scoutName) + '</b><span>' +
         esc(item.country ? item.country + " · " : "") + esc(item.regionName) + " · " + esc(styleLabel(item.playstyle)) + '</span><small>' +
-        esc(staffStatus) + " · " + esc(tl("Next report: {month}", { month: item.nextReportMonth })) + '</small></div><button type="button" class="btn sm" data-ya-action="unassign" data-assignment="' +
+        esc(staffStatus) + " · " + esc(tl("One report: {month}", { month: item.nextReportMonth })) + '</small></div><button type="button" class="btn sm" data-ya-action="unassign" data-assignment="' +
         esc(item.id) + '">' + esc(tl("Remove")) + "</button></div>";
     }).join("");
   }
@@ -260,6 +260,32 @@
     }
     if (assignButton) assignButton.disabled = !country || !scoutSelect || !scoutSelect.value;
     if (countryList && data) countryList.innerHTML = countryOptions(data, countrySearchText);
+    updateScoutSearchCost(data);
+  }
+
+  function scoutSearchCostText(data) {
+    var selectedScout = (data && data.scouts || []).find(function (scout) {
+      return String(scout.id) === selectedScoutId;
+    });
+    var selectedCountryData = (data && data.countries || []).find(function (country) {
+      return country.name === selectedCountry;
+    });
+    var costData = selectedScout && (data.scoutSearchCosts || []).find(function (cost) {
+      return String(cost.id) === String(selectedScout.id);
+    });
+    if (!selectedScout || !selectedCountryData || !costData) {
+      return tl("Choose a country and Scout to see the exact search cost.");
+    }
+    var sameRegion = String(selectedCountryData.region).toLowerCase().replace(/_b$/, "") ===
+      String(data.clubRegion || "").toLowerCase().replace(/_b$/, "");
+    var searchCost = sameRegion ? costData.sameRegionCost : costData.differentRegionCost;
+    return tl("Scout search cost: {cost}", { cost: money(searchCost) }) + " · " +
+      tl(sameRegion ? "Same-region search" : "Different-region search");
+  }
+
+  function updateScoutSearchCost(data) {
+    var costLabel = document.querySelector("[data-ya-scout-cost]");
+    if (costLabel) costLabel.textContent = scoutSearchCostText(data || academy());
   }
 
   function countryOptions(data, searchText) {
@@ -475,12 +501,13 @@
       ? visibleReports.map(function (report) { return reportHtml(report, data); }).join("")
       : '<div class="ya-empty">' + esc(data.reports.length
         ? tl("No prospects to review.")
-        : tl("No reports yet. Your first report arrives next month.")) + "</div>";
+        : tl("No reports yet. Pay for a Scout search to receive one report next month.")) + "</div>";
     var countryIsValid = data.countries.some(function (country) {
       return country.name === selectedCountry;
     });
+    var costPreview = scoutSearchCostText(data);
     var panel = '<section class="ya-transfer"><header class="ya-header"><div><h2>' + esc(tl("Youth Academy")) +
-      '</h2><p>' + esc(tl("Choose a country and playstyle. Multiple scouts can search the same country or region; each sends a monthly report.")) +
+      '</h2><p>' + esc(tl("Choose a country and playstyle. Paying for a Scout search sends one report; the Scout must be paid for again before the next search.")) +
       '</p></div><span class="ya-capacity">' + esc(tl("{n} of {max} academy places used", {
         n: data.placesUsed, max: data.capacity
       })) + "</span></header>" +
@@ -495,7 +522,8 @@
         : tl("Choose a country to see its scouting region.")) +
       '</small></label><label>' + esc(tl("Playstyle")) + '<select data-ya-style>' + styles +
       '</select></label><label>' + esc(tl("Hired Scout")) + '<select data-ya-scout>' + scoutOptions +
-      '</select></label><button type="button" class="btn primary" data-ya-action="assign"' +
+      '</select><small class="ya-scout-cost" data-ya-scout-cost>' + esc(costPreview) +
+      '</small></label><button type="button" class="btn primary" data-ya-action="assign"' +
       (countryIsValid && selectedScoutId ? "" : " disabled") + ">" +
       esc(tl("Assign scout")) + "</button>" + (scoutMessage
         ? '<small class="ya-scout-message">' + esc(scoutMessage) + "</small>"
@@ -506,7 +534,7 @@
       })) + '</h3><p class="ya-roster-note">' +
       esc(tl("If hired, the Youth Development Coach gives Academy prospects a weekly chance to improve.")) +
       '</p><div class="ya-roster">' +
-      rosterHtml(data) + '</div></div><div><header class="ya-reports-header"><h3>' + esc(tl("Monthly reports")) +
+      rosterHtml(data) + '</div></div><div><header class="ya-reports-header"><h3>' + esc(tl("Scouting reports")) +
       '</h3><label>' + esc(tl("Filter reports by scout")) + '<select data-ya-report-filter>' +
       reportFilterOptions(data) + '</select></label></header><div class="ya-reports">' + reports + "</div></div></div>" +
       loanManagementHtml(data);
@@ -855,6 +883,7 @@
   style.textContent +=
     ".ya-biz-pic{background:linear-gradient(135deg,#35c2ca 0%,#1d6fa5 52%,#1d1d1d 53%,#1d1d1d 100%)}";
   style.textContent += ".ya-roster-note{margin:-4px 0 8px;color:var(--text-dim);font-size:var(--f-tiny)}";
+  style.textContent += ".ya-scout-cost{color:var(--text);font-weight:600}";
   style.textContent += ".ya-roster-row>div:first-child{min-width:0;flex:1}.ya-history{margin-top:5px;color:var(--text-dim);font-size:var(--f-tiny)}.ya-history summary{cursor:pointer}.ya-history table{min-width:300px}.ya-history{overflow-x:auto}";
   style.textContent +=
     ".ya-squad-loaned-list{margin-top:12px;padding-top:10px;border-top:1px solid var(--rule)}.ya-squad-loaned-list h3{margin:0 0 8px;color:var(--text-dim);font-size:var(--f-small)}.ya-squad-loaned-player{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 12px;border:1px solid var(--rule);border-radius:8px;background:var(--panel-2);opacity:.5;color:var(--text-dim);pointer-events:none;user-select:none;cursor:not-allowed}.ya-squad-loaned-name{font-weight:600}.ya-squad-loan-status{display:block;font-size:var(--f-tiny)}";

@@ -181,9 +181,9 @@ test("Scout role descriptions show player-scouting speed and report precision by
     .find((role) => role.key === "scout");
 
   assert.match(scoutRole.summary, /up to three Scouts.*shorten player-scouting jobs/);
-  assert.match(scoutRole.tiers[0].desc, /Standard.*±3 points.*30 points wide/);
-  assert.match(scoutRole.tiers[1].desc, /1\.3x speed.*±2 points.*20 points wide/);
-  assert.match(scoutRole.tiers[2].desc, /1\.8x speed.*±1 point.*15 points wide/);
+  assert.match(scoutRole.tiers[0].desc, /Standard.*±3 points.*one report the following month.*20,000\/40,000/);
+  assert.match(scoutRole.tiers[1].desc, /1\.3x speed.*±2 points.*one report the following month.*40,000\/80,000/);
+  assert.match(scoutRole.tiers[2].desc, /1\.8x speed.*±1 point.*one report the following month.*80,000\/100,000/);
 });
 
 test("Assistant Coach tier descriptions explain the Auto-Train preference unlocks", () => {
@@ -203,9 +203,9 @@ test("Engineer tiers describe their facility purchase and upkeep discounts", () 
     .find((role) => role.key === "engineer");
 
   assert.match(engineerRole.summary, /facility purchase and upgrade costs.*monthly facility rent\/upkeep/);
-  assert.match(engineerRole.tiers[0].desc, /15% off facility purchase and upgrade costs.*15% off monthly facility rent\/upkeep/);
-  assert.match(engineerRole.tiers[1].desc, /25% off facility purchase and upgrade costs.*25% off monthly facility rent\/upkeep/);
-  assert.match(engineerRole.tiers[2].desc, /40% off facility purchase and upgrade costs.*40% off monthly facility rent\/upkeep/);
+  assert.match(engineerRole.tiers[0].desc, /15% off facility purchase and upgrade costs.*monthly facility rent\/upkeep.*Youth Academy scout-search costs/);
+  assert.match(engineerRole.tiers[1].desc, /25% off facility purchase and upgrade costs.*monthly facility rent\/upkeep.*Youth Academy scout-search costs/);
+  assert.match(engineerRole.tiers[2].desc, /40% off facility purchase and upgrade costs.*monthly facility rent\/upkeep.*Youth Academy scout-search costs/);
 });
 
 test("Youth Development Coach descriptions explain weekly Academy rating chances", () => {

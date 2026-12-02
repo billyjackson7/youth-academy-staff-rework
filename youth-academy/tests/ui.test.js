@@ -9,6 +9,7 @@ const vm = require("node:vm");
 function renderWithAcademy(data) {
   const listeners = {};
   const regionLabel = { textContent: "" };
+  const costLabel = { textContent: "" };
   const assignButton = { disabled: true };
   const countryInput = { value: "" };
   const countryList = { innerHTML: "" };
@@ -31,6 +32,7 @@ function renderWithAcademy(data) {
     head: { appendChild: (element) => styles.push(element) },
     querySelector: (selector) => ({
       "[data-ya-country-region]": regionLabel,
+      "[data-ya-scout-cost]": costLabel,
       '[data-ya-action="assign"]': assignButton,
       "[data-ya-country]": countryInput,
       "[data-ya-country-list]": countryList,
@@ -71,6 +73,7 @@ function renderWithAcademy(data) {
   vm.runInNewContext(source, context);
   context.listeners = listeners;
   context.regionLabel = regionLabel;
+  context.costLabel = costLabel;
   context.assignButton = assignButton;
   context.countryInput = countryInput;
   context.countryList = countryList;
@@ -99,6 +102,13 @@ test("Club Business, Transfers, and scout mail display Youth Academy content", (
     ],
     styles: [{ id: "any" }, { id: "bruiser" }],
     staffReworkEnabled: true,
+    clubRegion: "eu",
+    clubRegionName: "Europe",
+    scoutSearchCosts: [
+      { id: 1, tier: "best", sameRegionCost: 48000, differentRegionCost: 60000 },
+      { id: 2, tier: "mid", sameRegionCost: 24000, differentRegionCost: 48000 },
+      { id: 3, tier: "bad", sameRegionCost: 12000, differentRegionCost: 24000 }
+    ],
     scouts: [
       { id: 1, name: "Scout A", tier: "best", assigned: true, busy: false },
       { id: 2, name: "Scout B", tier: "mid", assigned: true, busy: false },
@@ -283,7 +293,7 @@ test("Club Business, Transfers, and scout mail display Youth Academy content", (
   assert.match(transferHtml, /Found by: Scout A/);
   assert.match(transferHtml, /Playstyle: Bruiser · Ripple 1\.0/);
   assert.match(transferHtml, /Sign 2-year contract/);
-  assert.match(transferHtml, /Multiple scouts can search the same country or region/);
+  assert.match(transferHtml, /Paying for a Scout search sends one report/);
   assert.match(transferHtml, /Filter reports by scout/);
   assert.match(transferHtml, /Second Prospect/);
   assert.match(transferHtml, /Potential 88-92/);
@@ -312,6 +322,7 @@ test("Club Business, Transfers, and scout mail display Youth Academy content", (
   context.countryInput.closest = (selector) => selector === "[data-ya-country]" ? context.countryInput : null;
   context.listeners.input[0]({ target: context.countryInput });
   assert.equal(context.regionLabel.textContent, "Scout region: Europe");
+  assert.equal(context.costLabel.textContent, "Choose a country and Scout to see the exact search cost.");
   assert.equal(context.assignButton.disabled, true);
   assert.match(context.countryList.innerHTML, /data-ya-country-option="France"/);
   assert.doesNotMatch(context.countryList.innerHTML, /Japan/);
@@ -319,9 +330,16 @@ test("Club Business, Transfers, and scout mail display Youth Academy content", (
   context.scoutSelect.closest = (selector) => selector === "[data-ya-scout]" ? context.scoutSelect : null;
   context.listeners.change[0]({ target: context.scoutSelect });
   assert.equal(context.assignButton.disabled, false);
+  assert.equal(context.costLabel.textContent, "Scout search cost: $12000 · Same-region search");
+  transferHtml = context.transfersHtml();
+  assert.match(transferHtml, /Scout search cost:/);
+  assert.match(transferHtml, /Same-region search/);
+  assert.match(transferHtml, /\$12000/);
+  assert.ok(transferHtml.indexOf("Scout search cost:") < transferHtml.indexOf('data-ya-action="assign"'));
   context.countryInput.value = "Jap";
   context.listeners.input[0]({ target: context.countryInput });
   assert.equal(context.assignButton.disabled, true);
+  assert.equal(context.costLabel.textContent, "Choose a country and Scout to see the exact search cost.");
   assert.match(context.countryList.innerHTML, /data-ya-country-option="Japan"/);
   assert.doesNotMatch(context.countryList.innerHTML, /France/);
   const japanChoice = {
@@ -335,6 +353,7 @@ test("Club Business, Transfers, and scout mail display Youth Academy content", (
   });
   assert.equal(context.countryInput.value, "Japan");
   assert.equal(context.regionLabel.textContent, "Scout region: Asia-Pacific");
+  assert.equal(context.costLabel.textContent, "Scout search cost: $24000 · Different-region search");
   assert.equal(context.assignButton.disabled, false);
 
   const assignAction = {

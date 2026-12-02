@@ -93,8 +93,8 @@ unlocks all slot-selection strategies as well.
 
 Engineer: Discounts facility purchase and upgrade costs, as well as monthly
 facility rent/upkeep, by 15%/25%/40% at Tiers I/II/III. This also applies to
-supported Club Business facility purchases and Youth Academy construction or
-upgrades.
+supported Club Business facility purchases, Youth Academy construction or
+upgrades, and paid Youth Academy scout searches.
 
 Physiotherapist: Shortens each newly applied player absence by up to
 10%/20%/35% at Tiers I/II/III. The reduction is rounded down to whole days,

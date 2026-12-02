@@ -13,8 +13,12 @@ The Youth Academy is a facility card in the Club Business window:
 Once built, the Youth Academy option in Transfers becomes available. Its searchable,
 scrollable country list contains all 204 game countries; choosing a country automatically
 sets its region. Choose a playstyle for each scout. You can assign multiple scouts to the
-same country or region; each has its own monthly report and can search for a different
-playstyle. Reports and academy players use a complete existing bot profile, including its
+same country or region; each paid search sends one report and its scout assignment ends
+after that report. Reassign the Scout and pay again to search again. Scout search costs
+are 20,000/40,000/80,000 legacy for Tier I/II/III when the destination is in the user's
+club region, or 40,000/80,000/100,000 for another region. Real-money economy values use
+the Academy's existing economy scaling. Engineer tiers discount these costs by
+15%/25%/40%. Reports and academy players use a complete existing bot profile, including its
 main style, plus status, extra styles, and bot name. A requested style may match either
 the main or extra style (for example, Anticipate maps to Fury or Ducky profiles). Remove
 scouts individually. Monthly report size depends on the assigned Scout:
@@ -30,7 +34,8 @@ removed from the normal player-scouting picker until unassigned, and cannot be f
 their Academy search is removed. Each Scout's tier I/II/III narrows the reported potential range to a maximum
 difference of 30, 20, or 15 points respectively (subject to the player's rating and
 the 99 potential cap).
-Reports remain monthly at every tier.
+Each paid Scout search sends exactly one report in the next month. After sending it,
+the Scout is released and must be paid for and reassigned to generate another report.
 The Youth Development Coach adds +1/+2/+3 to the prospect's potential, and the bonus is
 preserved when the player signs. The Engineer discounts Academy prices and rent by
 15%/25%/40% at Tiers I/II/III.
@@ -59,7 +64,8 @@ of 5%/10%/15% and a gain floor of +0.05. After each successful roll, that prospe
 rolls again for the same week until a roll fails. Growth cannot exceed potential and
 stops once a player receives a normal-squad contract. A monthly inbox report shows
 the player's age, starting and current ratings to two decimals, rating gained, and
-successful roll count.
+successful roll count. After a player signs a two-year main-squad contract, they are
+removed from future Academy development reports.
 The roster also provides a history of recent monthly starting ratings, current ratings,
 gains, and successful rolls. Academy prospects also age by one year when a new
 season starts;

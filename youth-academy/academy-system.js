@@ -34,6 +34,12 @@ const YOUTH_COACH_WEEKLY_GROWTH = {
 const YOUTH_COACH_AGE_BASE = 15;
 const YOUTH_COACH_AGE_REDUCTION = 5;
 const YOUTH_COACH_MINIMUM_AMOUNT_HUNDREDTHS = 5;
+const SCOUT_TIER_LABELS = { bad: "Tier I", mid: "Tier II", best: "Tier III" };
+const SCOUT_SEARCH_COSTS = {
+  bad: { same: 20000, different: 40000 },
+  mid: { same: 40000, different: 80000 },
+  best: { same: 80000, different: 100000 }
+};
 const ENGINEER_DISCOUNTS = { bad: 0.15, mid: 0.25, best: 0.40 };
 const countryRegions = require("./country-regions");
 const STYLE_IDS = ["bruiser", "relentless", "tiki_taka", "anticipate", "technical", "trickster"];
@@ -201,6 +207,15 @@ function price(state, value) {
 
 function academyPrice(hub, state, value) {
   return Math.round(price(state, value) * (1 - engineerDiscount(hub, state)));
+}
+
+function scoutSearchCost(hub, engine, state, scoutTier, destinationRegion) {
+  const tierCosts = SCOUT_SEARCH_COSTS[scoutTier] || SCOUT_SEARCH_COSTS.bad;
+  const team = currentTeam(engine, state);
+  const sameRegion = !!team && !!destinationRegion &&
+    regionKey(team.region) === regionKey(destinationRegion);
+  const legacyCost = sameRegion ? tierCosts.same : tierCosts.different;
+  return academyPrice(hub, state, legacyCost);
 }
 
 function reachablePotential(prospect, rating) {
@@ -536,17 +551,21 @@ function tickReports(hub, state) {
   const academy = academyData(hub, state);
   const currentMonth = monthOf(state.currentDate);
   if (!currentMonth || academy.tier === 0) return;
-  for (const assignment of academy.assignments) {
+  const completedAssignments = new Set();
+  for (const assignment of academy.assignments.slice()) {
     if (!assignment || !assignment.nextReportMonth) continue;
-    let guard = 0;
-    while (assignment.nextReportMonth <= currentMonth && guard++ < 36) {
+    if (assignment.nextReportMonth <= currentMonth) {
       const report = generateReport(hub, academy, state, assignment, assignment.nextReportMonth);
       if (report) {
         academy.reports.push(report);
         reportMail(state, report);
       }
-      assignment.nextReportMonth = nextMonth(assignment.nextReportMonth);
+      completedAssignments.add(assignment);
     }
+  }
+  if (completedAssignments.size) {
+    academy.assignments = academy.assignments.filter((assignment) =>
+      !assignment || !completedAssignments.has(assignment));
   }
   const counts = new Map();
   const retained = [];
@@ -613,13 +632,18 @@ function recordDevelopmentMail(state, academy, report) {
 function closeDevelopmentMonth(hub, state, academy) {
   const month = academy.developmentMonth;
   if (!month) return;
-  if (academy.developmentProgress.length) {
+  const activeAcademyIds = new Set(academy.academyProspects
+    .filter((prospect) => prospect && prospect.status === "academy")
+    .map((prospect) => Number(prospect.id)));
+  const monthlyProspects = academy.developmentProgress.filter((entry) =>
+    entry && activeAcademyIds.has(Number(entry.prospectId)));
+  if (monthlyProspects.length) {
     const report = {
       id: Number.isInteger(academy.nextDevelopmentReportId) ? academy.nextDevelopmentReportId : 1,
       month,
       date: state.currentDate,
       coachTier: bestStaffTier(hub, state, "youth_coach"),
-      prospects: academy.developmentProgress.map((entry) => Object.assign({}, entry))
+      prospects: monthlyProspects.map((entry) => Object.assign({}, entry))
     };
     academy.nextDevelopmentReportId = report.id + 1;
     academy.developmentReports.push(report);
@@ -808,6 +832,14 @@ function assignScout(hub, engine, state, payload) {
   if (hasActiveScoutingJob(state, scoutId)) {
     return { ok: false, error: "This Scout is busy with another scouting job." };
   }
+  const cost = scoutSearchCost(hub, engine, state, scout.tier, resolvedRegion);
+  const team = currentTeam(engine, state);
+  if (!team || (Number(team.budget) || 0) < cost) {
+    return { ok: false, error: "Not enough club budget for this Academy scout search." };
+  }
+  team.budget = Math.round((Number(team.budget) || 0) - cost);
+  recordExpense(state, cost, "Youth Academy scout search: " +
+    (country || resolvedRegion.toUpperCase()) + " (" + SCOUT_TIER_LABELS[scout.tier] + ")");
   const assignment = {
     id: academy.nextScoutId++,
     scoutId: scout.id,
@@ -816,6 +848,7 @@ function assignScout(hub, engine, state, payload) {
     country: country || null,
     playstyle,
     assignedDate: state.currentDate,
+    cost,
     nextReportMonth: nextMonth(month)
   };
   academy.assignments.push(assignment);
@@ -1855,6 +1888,8 @@ function signYouthContract(hub, engine, state, payload) {
   academy.youthIds.push(id);
   academy.academyProspects = academy.academyProspects.filter((item) =>
     item && item.id !== academyProspect.id);
+  academy.developmentProgress = academy.developmentProgress.filter((entry) =>
+    entry && Number(entry.prospectId) !== Number(academyProspect.id));
   const report = academy.reports.find((item) => item && item.id === academyProspect.reportId);
   const reportProspect = report && report.prospects.find((item) => item && item.id === academyProspect.id);
   if (reportProspect) {
@@ -1929,6 +1964,19 @@ function view(hub, engine, state) {
     paid: academy.paid,
     monthlyRent: Math.round(baseMonthlyRent * (1 - discount)),
     engineerDiscount: discount,
+    clubRegion: team ? team.region || null : null,
+    clubRegionName: team && team.region ? regionName(state, team.region) : "",
+    scoutSearchCosts: staffScouts.map((scout) => ({
+      id: scout.id,
+      tier: scout.tier,
+      sameRegionCost: scoutSearchCost(hub, engine, state, scout.tier, team && team.region),
+      differentRegionCost: (function () {
+        const destinationRegion = team && team.region
+          ? (regionKey(team.region) === "eu" ? "na" : "eu")
+          : "eu";
+        return scoutSearchCost(hub, engine, state, scout.tier, destinationRegion);
+      })()
+    })),
     rentArrears: academy.rentArrears,
     staffReworkEnabled: staffReworkEnabled(hub, state),
     scouts: staffScouts.map((scout) => ({
@@ -2273,6 +2321,8 @@ module.exports = {
   processMonthlyRent,
   monthlyRent,
   youthCoachGrowthForAge,
+  scoutSearchCost,
+  unassignScout,
   signProspect,
   signYouthContract,
   removeAcademyProspect,

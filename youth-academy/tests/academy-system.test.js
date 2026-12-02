@@ -215,6 +215,7 @@ test("tier-II monthly reports contain 2-3 age-15 prospects matching the requeste
   assert.equal(report.scoutId, 1);
   assert.equal(report.scoutName, "Hired Scout 1");
   assert.equal(report.scoutTier, "mid");
+  assert.equal(data.assignments.length, 0);
   assert.equal(env.state.inbox.length, 1);
   assert.equal(env.state.inbox[0].data.rlcYouthReport, report.id);
   assert.match(env.state.inbox[0].title, /France.*EU/);
@@ -247,7 +248,7 @@ test("prospect handles vary their casing and leetspeak while remaining unique", 
   const names = env.hub.data(env.state).youthAcademy.reports
     .flatMap((report) => report.prospects.map((prospect) => prospect.name));
 
-  assert.ok(names.length >= 40);
+  assert.ok(names.length >= 12);
   assert.equal(new Set(names.map((name) => name.toLowerCase())).size, names.length);
   assert.ok(names.some((name) => name === name.toLowerCase() && /[a-z]/.test(name)));
   assert.ok(names.some((name) => /[a-z][A-Z]/.test(name)));
@@ -279,12 +280,44 @@ test("multiple scouts can search the same country and be removed individually", 
     first.assignment.id, second.assignment.id
   ]);
   assert.deepEqual(academy.reports.map((report) => report.playstyle), ["trickster", "bruiser"]);
+  assert.deepEqual(academy.assignments, []);
+});
 
-  const removed = env.handlers.academy({
-    op: "unassign", assignmentId: first.assignment.id
-  }, env.state).rlc;
-  assert.equal(removed.ok, true);
-  assert.deepEqual(academy.assignments.map((assignment) => assignment.id), [second.assignment.id]);
+test("paid Academy searches use region, Scout tier, and Engineer discounts", () => {
+  const env = environment({ budget: 20000000 });
+  env.state.real = false;
+  env.state.teams[0].region = "eu";
+  env.state.staff = [
+    { id: 1, role: "scout", tier: "mid", name: "Mid Scout" },
+    { id: 2, role: "engineer", tier: "best", name: "Best Engineer" }
+  ];
+  academySystem.buyOrUpgrade(env.hub, env.engine, env.state, "buy");
+
+  const beforeSameRegion = env.state.teams[0].budget;
+  const sameRegion = academySystem.assignScout(env.hub, env.engine, env.state, {
+    country: "France", playstyle: "any", scoutId: 1
+  });
+  assert.equal(sameRegion.ok, true);
+  assert.equal(env.state.teams[0].budget, beforeSameRegion - 840000);
+  assert.equal(sameRegion.assignment.cost, 840000);
+
+  academySystem.unassignScout(env.hub, env.engine, env.state, sameRegion.assignment.id);
+  const beforeDifferentRegion = env.state.teams[0].budget;
+  const differentRegion = academySystem.assignScout(env.hub, env.engine, env.state, {
+    country: "United States", playstyle: "any", scoutId: 1
+  });
+  assert.equal(differentRegion.ok, true);
+  assert.equal(env.state.teams[0].budget, beforeDifferentRegion - 1680000);
+  assert.equal(differentRegion.assignment.cost, 1680000);
+
+  env.state.real = true;
+  env.state.teams[0].budget = 1000;
+  academySystem.unassignScout(env.hub, env.engine, env.state, differentRegion.assignment.id);
+  const tooExpensive = academySystem.assignScout(env.hub, env.engine, env.state, {
+    country: "United States", playstyle: "any", scoutId: 1
+  });
+  assert.equal(tooExpensive.ok, false);
+  assert.match(tooExpensive.error, /Not enough club budget/);
 });
 
 test("Academy searches require a unique hired Scout who is not busy elsewhere", () => {
@@ -433,7 +466,6 @@ test("staff tiers narrow youth-prospect potential ranges and boost prospect pote
     assert.ok(prospect.ratingMax - prospect.ratingMin <= prospect.ratingRangeWidth);
   }
   assert.equal(scoutIII.report.prospects[0].scoutTier, "best");
-  assert.equal(scoutIII.env.hub.data(scoutIII.env.state).youthAcademy.assignments[0].nextReportMonth, "2026-11");
 
   const coached = getReport("best", "best");
   const coachedProspect = coached.report.prospects[0];
@@ -524,7 +556,7 @@ test("all seven regions are available and Any playstyle searches existing styles
     env.engine.advance(env.state);
     assert.equal(env.handlers.academy({
       op: "unassign", assignmentId: assigned.assignment.id
-    }, env.state).rlc.ok, true);
+    }, env.state).rlc.ok, false);
   }
   assert.deepEqual(academySystem.view(env.hub, env.engine, env.state).regions.map((item) => item.id), REGIONS);
 
@@ -824,6 +856,47 @@ test("monthly Academy development reports list actual rating gains and create in
     report.prospects[0].successfulRolls * 0.25) < 1e-8);
   assert.equal(env.state.inbox[0].data.rlcYouthDevelopmentReport, report.id);
   assert.match(env.state.inbox[0].title, /2026-09/);
+});
+
+test("players signed to a main-squad contract are excluded from future Academy development reports", () => {
+  const env = environment();
+  const academy = academySystem.academyData(env.hub, env.state);
+  academy.tier = 1;
+  academy.academyProspects = [
+    {
+      id: 1, reportId: 1, name: "Signed Prospect", age: 17, rating: 50, ratingExact: 50,
+      potentialBase: 70, potential: 70, potentialMin: 70, potentialMax: 70,
+      nation: "France", style: "bruiser", signedDate: env.state.currentDate, status: "academy"
+    },
+    {
+      id: 2, reportId: 1, name: "Remaining Prospect", age: 16, rating: 52, ratingExact: 52,
+      potentialBase: 75, potential: 75, potentialMin: 75, potentialMax: 75,
+      nation: "France", style: "bruiser", signedDate: env.state.currentDate, status: "academy"
+    }
+  ];
+  academy.developmentProgress = [
+    { prospectId: 1, name: "Signed Prospect", startingRating: 50, currentRating: 50, ratingGain: 0 },
+    { prospectId: 2, name: "Remaining Prospect", startingRating: 52, currentRating: 52, ratingGain: 0 }
+  ];
+  academy.developmentMonth = "2026-09";
+  academy.developmentLastDate = "2026-09-01";
+
+  const signed = academySystem.signYouthContract(env.hub, env.engine, env.state, {
+    academyProspectId: 1
+  });
+  assert.equal(signed.ok, true);
+  assert.deepEqual(academy.developmentProgress.map((entry) => entry.prospectId), [2]);
+  academy.developmentProgress.push({
+    prospectId: 1, name: "Signed Prospect", startingRating: 50, currentRating: 50, ratingGain: 0
+  });
+
+  env.state.currentDate = "2026-10-01";
+  academySystem.tickYouthDevelopment(env.hub, env.state);
+
+  assert.equal(academy.developmentReports.length, 1);
+  assert.deepEqual(academy.developmentReports[0].prospects.map((entry) => entry.name), [
+    "Remaining Prospect"
+  ]);
 });
 
 test("Youth Coach weekly growth decays by Academy age and stops at tier floors", () => {

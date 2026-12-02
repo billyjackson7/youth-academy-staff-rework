@@ -46,9 +46,9 @@ const ROLES = {
     summary: "Hire up to three Scouts. Higher tiers shorten player-scouting jobs and narrow potential estimates; Scouts assigned to Youth Academy improve prospect estimates but cannot take regular scouting jobs.",
     names: ["Rin Sato", "Milo Vega", "Asha Mwangi", "Luca Petrov", "Noor Haddad", "Tariq Vale", "Sora Kim", "Dara Mensah", "Inez Costa", "Arjun Bose", "Theo Novak", "Mika Tan"],
     tiers: {
-      bad: { wage: 4500, realWage: 150, fee: 0, realFee: 0, speed: 1, spread: 3, desc: "Standard player-scouting job duration and potential estimates (±3 points). With Youth Academy, prospect potential ranges can be up to 30 points wide." },
-      mid: { wage: 9500, realWage: 300, fee: 0, realFee: 0, speed: 1.3, spread: 2, desc: "Player-scouting jobs run at 1.3x speed (about 23% shorter); regular reports narrow potential estimates to ±2 points. Youth Academy prospect ranges can be up to 20 points wide." },
-      best: { wage: 16500, realWage: 550, fee: 3200000, realFee: 144000, speed: 1.8, spread: 1, desc: "Player-scouting jobs run at 1.8x speed (about 44% shorter); regular reports narrow potential estimates to ±1 point. Youth Academy prospect ranges can be up to 15 points wide." }
+      bad: { wage: 4500, realWage: 150, fee: 0, realFee: 0, speed: 1, spread: 3, desc: "Standard player-scouting job duration and potential estimates (±3 points). A paid Youth Academy search sends one report the following month; cost is 20,000/40,000 legacy for same/different region." },
+      mid: { wage: 9500, realWage: 300, fee: 0, realFee: 0, speed: 1.3, spread: 2, desc: "Player-scouting jobs run at 1.3x speed (about 23% shorter); regular reports narrow potential estimates to ±2 points. A paid Youth Academy search sends one report the following month and costs 40,000/80,000 legacy for same/different region." },
+      best: { wage: 16500, realWage: 550, fee: 3200000, realFee: 144000, speed: 1.8, spread: 1, desc: "Player-scouting jobs run at 1.8x speed (about 44% shorter); regular reports narrow potential estimates to ±1 point. A paid Youth Academy search sends one report the following month and costs 80,000/100,000 legacy for same/different region." }
     }
   },
   mental_coach: {
@@ -90,9 +90,9 @@ const ROLES = {
     summary: "Discounts your club's facility purchase and upgrade costs, plus monthly facility rent/upkeep. Engineer tiers can be hired without an HQ unlock.",
     names: ["Pavel Rios", "Mira Stone", "Kenji Hale", "Amara Blake", "Dimitri Lane", "Nori Patel", "Sasha Quinn", "Felix Tan", "Ravi Mercer", "Yuna Park"],
     tiers: {
-      bad: { wage: 4500, realWage: 160, fee: 0, realFee: 0, discount: 0.15, desc: "15% off facility purchase and upgrade costs, and 15% off monthly facility rent/upkeep." },
-      mid: { wage: 10000, realWage: 320, fee: 0, realFee: 0, discount: 0.25, desc: "25% off facility purchase and upgrade costs, and 25% off monthly facility rent/upkeep." },
-      best: { wage: 18500, realWage: 600, fee: 0, realFee: 0, discount: 0.40, desc: "40% off facility purchase and upgrade costs, and 40% off monthly facility rent/upkeep." }
+      bad: { wage: 4500, realWage: 160, fee: 0, realFee: 0, discount: 0.15, desc: "15% off facility purchase and upgrade costs, monthly facility rent/upkeep, and Youth Academy scout-search costs." },
+      mid: { wage: 10000, realWage: 320, fee: 0, realFee: 0, discount: 0.25, desc: "25% off facility purchase and upgrade costs, monthly facility rent/upkeep, and Youth Academy scout-search costs." },
+      best: { wage: 18500, realWage: 600, fee: 0, realFee: 0, discount: 0.40, desc: "40% off facility purchase and upgrade costs, monthly facility rent/upkeep, and Youth Academy scout-search costs." }
     }
   },
   physio: {
