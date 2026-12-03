@@ -349,14 +349,14 @@ test("Mental Coach, Media Trainer, and Physiotherapist descriptions explain thei
   const roles = staff.reportFor(env.hub, env.state, env.engine).roles;
   const byKey = Object.fromEntries(roles.map((role) => [role.key, role]));
 
-  assert.match(byKey.mental_coach.tiers[0].desc, /restores 5%.*adds 3%.*chat replies or refusals/);
-  assert.match(byKey.mental_coach.tiers[2].desc, /restores 20% of morale drops/);
+  assert.match(byKey.mental_coach.tiers[0].desc, /restores 5%.*adds 3%.*chat replies, refusals, and accepted media offers/);
+  assert.match(byKey.mental_coach.tiers[2].desc, /restores 20% of morale drops.*accepted media offers/);
   assert.match(byKey.mental_coach.tiers[0].desc, /reduces form loss after defeats by 10%/);
   assert.match(byKey.mental_coach.tiers[1].desc, /reduces form loss after defeats by 20%/);
   assert.match(byKey.mental_coach.tiers[2].desc, /reduces form loss after defeats by 30%/);
-  assert.match(byKey.media_trainer.tiers[0].desc, /10% more club sponsorship income.*up to 3 days.*Club Business.*10% boost/);
-  assert.match(byKey.media_trainer.tiers[1].desc, /20% more club sponsorship income.*up to 4 days.*Club Business.*20% boost/);
-  assert.match(byKey.media_trainer.tiers[2].desc, /30% more club sponsorship income.*up to 5 days.*Club Business.*30% boost/);
+  assert.match(byKey.media_trainer.tiers[0].desc, /10% more club sponsorship income.*up to 3 days.*Club Business.*10% boost.*highest-paying offer/);
+  assert.match(byKey.media_trainer.tiers[1].desc, /20% more club sponsorship income.*up to 4 days.*Club Business.*20% boost.*highest-paying offer/);
+  assert.match(byKey.media_trainer.tiers[2].desc, /30% more club sponsorship income.*up to 5 days.*Club Business.*30% boost.*highest-paying offer/);
   assert.match(byKey.physio.summary, /newly applied player absences.*not shortened retroactively/);
   assert.match(byKey.physio.tiers[2].desc, /up to 35%.*at least 1 day/);
 });
@@ -396,6 +396,327 @@ test("Media Trainer cooldown reductions use their tier limits and leave at least
 
   env.engine.acceptMediaOffer(env.state, 7);
   assert.equal(player.mediaFreeOn, "2026-09-11");
+});
+
+test("Mental Coach tiers reduce morale loss from manually accepted media offers", () => {
+  const expected = [
+    { tier: "bad", morale: 60.5 },
+    { tier: "mid", morale: 61 },
+    { tier: "best", morale: 62 }
+  ];
+
+  for (const { tier, morale } of expected) {
+    const env = environment();
+    const player = { id: 10, teamId: 1, morale: 70 };
+    env.state.staff.push({ id: 1, role: "mental_coach", tier, name: "Mental" });
+    env.state.players = [player];
+    env.state.teams[0].playerIds = [player.id];
+    env.state.mediaOffers = [{ id: 7, pid: player.id }];
+    installStaffAction(env, {
+      playerById: (state, id) => state.players.find((item) => item.id === id),
+      acceptMediaOffer: () => {
+        player.morale -= 10;
+        return { ok: true, until: "2026-09-10" };
+      }
+    });
+
+    assert.equal(env.engine.acceptMediaOffer(env.state, 7).ok, true);
+    assert.equal(player.morale, morale);
+  }
+});
+
+test("Media Trainer offer preferences require the role and are configurable at every tier", () => {
+  const env = environment();
+  const action = installStaffAction(env);
+  const data = env.hub.data(env.state);
+  let response = action({ op: "settings", mediaAutoAcceptSafeOffers: true }, env.state);
+  assert.equal(response.staff.ok, false);
+  assert.match(response.staff.error, /Hire a Media Trainer/);
+  assert.equal(staff.addonData(env.hub, env.state).mediaAutoAcceptSafeOffers, false);
+
+  env.state.staff.push({ id: 1, role: "media_trainer", tier: "bad", name: "Media" });
+  for (const tier of ["bad", "mid", "best"]) {
+    env.state.staff[0].tier = tier;
+    response = action({
+      op: "settings",
+      mediaAutoAcceptSafeOffers: true,
+      mediaRecommendSafeOffers: false,
+      mediaScheduleBlockedReports: true,
+      mediaAutoAcceptReports: true
+    }, env.state);
+    assert.equal(response.staff.ok, true);
+    assert.equal(data.mediaAutoAcceptSafeOffers, true);
+    assert.equal(data.mediaRecommendSafeOffers, false);
+    assert.equal(data.mediaScheduleBlockedReports, true);
+    assert.equal(data.mediaAutoAcceptReports, true);
+  }
+  response = action({ op: "settings", mediaRecommendSafeOffers: true }, env.state);
+  assert.equal(response.staff.ok, true);
+  assert.equal(data.mediaRecommendSafeOffers, true);
+  assert.equal(data.mediaAutoAcceptSafeOffers, false);
+  response = action({ op: "settings", mediaAutoAcceptSafeOffers: true }, env.state);
+  assert.equal(response.staff.ok, true);
+  assert.equal(data.mediaAutoAcceptSafeOffers, true);
+  assert.equal(data.mediaRecommendSafeOffers, false);
+  response = action({ op: "settings", mediaAutoAcceptReports: "yes" }, env.state);
+  assert.equal(response.staff.ok, false);
+  assert.match(response.staff.error, /must be enabled or disabled/);
+});
+
+test("Media Trainer auto-accepts the highest-paying safe offer and reports availability", () => {
+  const env = environment();
+  const player = { id: 10, name: "Media Prospect", teamId: 1, morale: 70 };
+  env.state.players = [player];
+  env.state.teams[0].playerIds = [player.id];
+  env.state.staff.push({ id: 1, role: "media_trainer", tier: "mid", name: "Media" });
+  env.state.fixtures = [{ homeId: 1, awayId: 2, date: "2026-09-04", played: false }];
+  const offers = [
+    { id: 1, pid: player.id, kind: "regular", days: 4, fee: 500, brandName: "High Payout", expires: "2026-09-05" },
+    { id: 2, pid: player.id, kind: "regular", days: 2, fee: 350, brandName: "Safe Payout", expires: "2026-09-05" },
+    { id: 3, pid: player.id, kind: "regular", days: 1, fee: 300, brandName: "Lower Payout", expires: "2026-09-05" }
+  ];
+  env.state.hubPlusData = { "staff-rework": {
+    schemaVersion: 1,
+    mediaAutoAcceptSafeOffers: true,
+    mediaAutoAcceptReports: true
+  } };
+  installStaffAction(env, {
+    advance: (state) => {
+      state.mediaOffers = offers;
+      return { ok: true };
+    },
+    playerById: (state, id) => state.players.find((item) => item.id === id),
+    acceptMediaOffer: (state, id) => {
+      const offer = state.mediaOffers.find((item) => item.id === id);
+      offer.accepted = true;
+      player.absence = { media: true, until: "2026-09-02" };
+      player.mediaFreeOn = "2026-09-10";
+      return { ok: true, fee: offer.fee, until: player.absence.until };
+    }
+  });
+
+  env.engine.advance(env.state);
+
+  assert.equal(env.state.mediaOffers.find((offer) => offer.id === 1).accepted, undefined);
+  assert.equal(env.state.mediaOffers.find((offer) => offer.id === 2).accepted, true);
+  assert.equal(env.state.mediaOffers.find((offer) => offer.id === 3).accepted, undefined);
+  const report = env.state.inbox[0].data.staffReworkMediaReport;
+  assert.equal(report.sent.length, 1);
+  assert.equal(report.sent[0].offerId, 2);
+  assert.equal(report.sent[0].availableDate, "2026-09-03");
+  assert.equal(report.sent[0].nextItem.name, "Scheduled match");
+  assert.match(env.state.inbox[0].body, /Safe Payout for \$350/);
+  assert.match(env.state.inbox[0].body, /available from 2026-09-03/);
+  assert.match(env.state.inbox[0].body, /available before their next known schedule/);
+  assert.match(env.state.inbox[0].body, /2026-09-04/);
+});
+
+test("Media Trainer recommends the highest-paying safe offer per player without accepting it", () => {
+  const env = environment();
+  const players = [
+    { id: 10, name: "Player One", teamId: 1 },
+    { id: 11, name: "Player Two", teamId: 1 },
+    { id: 12, name: "Player Three", teamId: 1 }
+  ];
+  env.state.players = players;
+  env.state.teams[0].playerIds = players.map((player) => player.id);
+  env.state.staff.push({ id: 1, role: "media_trainer", tier: "mid", name: "Media" });
+  env.state.fixtures = [{ homeId: 1, awayId: 2, date: "2026-09-03", played: false }];
+  const offers = [
+    { id: 1, pid: 10, kind: "regular", days: 4, fee: 1000, brandName: "Unsafe High", expires: "2026-09-06" },
+    { id: 2, pid: 10, kind: "regular", days: 1, fee: 500, brandName: "Safe One", expires: "2026-09-06" },
+    { id: 3, pid: 11, kind: "regular", days: 1, fee: 400, brandName: "Safe Two", expires: "2026-09-06" },
+    { id: 4, pid: 12, kind: "regular", days: 4, fee: 900, brandName: "Blocked", expires: "2026-09-06" }
+  ];
+  env.state.mediaOffers = offers;
+  env.state.hubPlusData = { "staff-rework": {
+    schemaVersion: 1,
+    mediaRecommendSafeOffers: true,
+    mediaScheduleBlockedReports: true
+  } };
+  installStaffAction(env, {
+    advance: () => ({ ok: true }),
+    playerById: (state, id) => state.players.find((item) => item.id === id),
+    acceptMediaOffer: () => assert.fail("Recommendation mode must leave acceptance to the user.")
+  });
+
+  env.engine.advance(env.state);
+
+  assert.equal(env.state.inbox.length, 1);
+  const message = env.state.inbox[0];
+  const recommendations = message.data.staffReworkMediaRecommendationReport.recommendations;
+  assert.deepEqual(recommendations.map((entry) => [entry.playerId, entry.offerId]), [[10, 2], [11, 3]]);
+  assert.deepEqual(env.hub.data(env.state).mediaRecommendedOfferIds, [2, 3]);
+  assert.equal(message.data.staffReworkMediaReport.blocked.length, 1);
+  assert.match(message.body, /Safe One/);
+  assert.match(message.body, /Safe Two/);
+  assert.match(message.body, /No safe offer was found for Player Three/);
+  assert.equal(offers.some((offer) => offer.accepted), false);
+
+  env.engine.advance(env.state);
+  assert.equal(env.state.inbox.length, 1);
+  env.state.mediaOffers.push({
+    id: 5, pid: 10, kind: "regular", days: 1, fee: 700,
+    brandName: "New Safe One", expires: "2026-09-06"
+  });
+  env.engine.advance(env.state);
+  assert.equal(env.state.inbox.length, 2);
+  assert.equal(env.state.inbox[1].data.staffReworkMediaRecommendationReport.recommendations
+    .find((entry) => entry.playerId === 10).offerId, 5);
+});
+
+test("Media Trainer skips known and possible schedule conflicts and reports once per pending batch", () => {
+  const env = environment();
+  const player = { id: 10, name: "Busy Player", teamId: 1, morale: 70 };
+  env.state.players = [player];
+  env.state.teams[0].playerIds = [player.id];
+  env.state.staff.push({ id: 1, role: "media_trainer", tier: "bad", name: "Media" });
+  env.state.fixtures = [{ homeId: 1, awayId: 2, date: "2026-09-03", played: false }];
+  env.state.events = [{
+    name: "World Championship",
+    international: true,
+    field: [],
+    startDate: "2026-09-02",
+    endDate: "2026-09-03"
+  }];
+  env.state.hubPlusData = { "staff-rework": {
+    schemaVersion: 1,
+    mediaAutoAcceptSafeOffers: true,
+    mediaScheduleBlockedReports: true
+  } };
+  let offersAdded = false;
+  installStaffAction(env, {
+    advance: (state) => {
+      if (!offersAdded) {
+        state.mediaOffers = [
+          { id: 1, pid: player.id, kind: "regular", days: 4, fee: 500, brandName: "Sponsor A" },
+          { id: 2, pid: player.id, kind: "regular", days: 3, fee: 400, brandName: "Sponsor B" }
+        ];
+        offersAdded = true;
+      }
+      return { ok: true };
+    },
+    playerById: (state, id) => state.players.find((item) => item.id === id),
+    acceptMediaOffer: () => {
+      assert.fail("Conflicting offers must not be auto-accepted.");
+    }
+  });
+
+  env.engine.advance(env.state);
+  assert.equal(env.state.inbox.length, 1);
+  assert.match(env.state.inbox[0].body, /manually, but the player may miss games/);
+  assert.match(env.state.inbox[0].body, /possible qualification/);
+  assert.equal(env.state.inbox[0].data.staffReworkMediaReport.blocked.length, 1);
+  env.engine.advance(env.state);
+  assert.equal(env.state.inbox.length, 1);
+});
+
+test("Media Trainer treats undrawn Modifier tournaments as possible schedule conflicts", () => {
+  const env = environment();
+  const player = { id: 10, name: "Tournament Player", teamId: 1 };
+  env.state.players = [player];
+  env.state.teams[0].playerIds = [player.id];
+  env.state.staff.push({ id: 1, role: "media_trainer", tier: "mid", name: "Media" });
+  env.state.uxMajors = { events: [{
+    name: "Kick-Off Weekend",
+    stage: "pending",
+    field: [],
+    startDate: "2026-09-03",
+    endDate: "2026-09-05"
+  }, {
+    name: "Regional Challenger Cup",
+    stage: "pending",
+    region: "na",
+    field: [],
+    startDate: "2026-09-03",
+    endDate: "2026-09-05"
+  }] };
+  env.state.userRegion = "eu";
+  env.state.customTournaments = { events: [{
+    name: "Custom Invitational",
+    status: "pending",
+    field: [],
+    startDate: "2026-09-04",
+    endDate: "2026-09-06"
+  }] };
+  env.state.mediaOffers = [{
+    id: 1,
+    pid: player.id,
+    kind: "regular",
+    days: 5,
+    fee: 500,
+    brandName: "Sponsor"
+  }];
+  env.state.hubPlusData = { "staff-rework": {
+    schemaVersion: 1,
+    mediaAutoAcceptSafeOffers: true,
+    mediaScheduleBlockedReports: true
+  } };
+  let acceptCount = 0;
+  installStaffAction(env, {
+    advance: () => ({ ok: true }),
+    playerById: (state, id) => state.players.find((item) => item.id === id),
+    acceptMediaOffer: () => {
+      acceptCount += 1;
+      return { ok: true };
+    }
+  });
+
+  env.engine.advance(env.state);
+
+  assert.equal(acceptCount, 0);
+  const conflicts = env.state.inbox[0].data.staffReworkMediaReport.blocked[0].conflicts;
+  assert.deepEqual(conflicts.map((item) => [item.name, item.possible]), [
+    ["Kick-Off Weekend", true],
+    ["Custom Invitational", true]
+  ]);
+});
+
+test("Media Trainer ignores Modifier tournaments whose drawn fields exclude the user's team", () => {
+  const env = environment();
+  const player = { id: 10, name: "Tournament Player", teamId: 1 };
+  env.state.players = [player];
+  env.state.teams[0].playerIds = [player.id];
+  env.state.staff.push({ id: 1, role: "media_trainer", tier: "mid", name: "Media" });
+  env.state.uxMajors = { events: [{
+    name: "Kick-Off Weekend",
+    stage: "groups",
+    field: [2, 3],
+    startDate: "2026-09-03",
+    endDate: "2026-09-05"
+  }] };
+  env.state.customTournaments = { events: [{
+    name: "Custom Invitational",
+    status: "live",
+    field: [{ teamId: 2 }, { teamId: 3 }],
+    startDate: "2026-09-04",
+    endDate: "2026-09-06"
+  }] };
+  env.state.mediaOffers = [{
+    id: 1,
+    pid: player.id,
+    kind: "regular",
+    days: 5,
+    fee: 500,
+    brandName: "Sponsor"
+  }];
+  env.state.hubPlusData = { "staff-rework": {
+    schemaVersion: 1,
+    mediaAutoAcceptSafeOffers: true
+  } };
+  let acceptCount = 0;
+  installStaffAction(env, {
+    advance: () => ({ ok: true }),
+    playerById: (state, id) => state.players.find((item) => item.id === id),
+    acceptMediaOffer: () => {
+      acceptCount += 1;
+      return { ok: true };
+    }
+  });
+
+  env.engine.advance(env.state);
+
+  assert.equal(acceptCount, 1);
 });
 
 test("Mental Coach reduces user-team form loss by its tier percentage", () => {

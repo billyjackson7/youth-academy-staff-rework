@@ -62,6 +62,11 @@ unaffected.
 Finance bill rows identify each hired staff member by their Staff Rework role
 and tier. The Staff tab shows each hired member's current tier effect beside
 their weekly wage; the tier selector labels the effect of the selected tier.
+The Notifications Staff Reports filter can narrow reports by source: Scout,
+Media Trainer, Youth Development Coach, Playstyle Coach, or Loan Manager.
+"All Staff Reports" shows every categorized report. The blocked-offer
+notification setting is available only while automatic acceptance or manual
+recommendation mode is enabled.
 
 Role effects by tier
 --------------------
@@ -75,14 +80,33 @@ regular scouting jobs.
 
 Mental Coach: On game advance, restores 5%/10%/15% of morale lost and adds
 3%/6%/10% to morale gained at Tiers I/II/III. It also restores 5%/10%/20% of
-morale losses caused by player-chat replies or refusals, and reduces form loss
-after defeats by 10%/20%/30%. The form-loss reduction stacks multiplicatively
-with the club's facility effect and applies only to your club's players.
+morale losses caused by player-chat replies, refusals, or accepting media offers,
+and reduces form loss after defeats by 10%/20%/30%. The form-loss reduction stacks
+multiplicatively with the club's facility effect and applies only to your club's players.
 
 Media Trainer: Increases club sponsorship income and follower growth by
 10%/20%/30%; reduces the cooldown after an accepted media offer by up to
 3/4/5 days. When Club Business is installed, supported income also receives
-the corresponding 10%/20%/30% boost.
+the corresponding 10%/20%/30% boost. Optional preferences, off by default at
+all tiers, offer two mutually exclusive ways to handle existing offers:
+automatically accept the highest-paying safe offer per player, or receive a
+mail recommendation for each player's highest-paying safe offer while keeping
+acceptance manual (this option is called Recommendation mode in the UI).
+Recommendation mail is sent when the recommendation set
+changes; its button opens the media-offers screen and marks the mentioned
+offers "Recommended by Media Trainer." Enabling recommendations turns off
+automatic acceptance, and enabling automatic acceptance turns off
+recommendations. Schedule conflicts and uncertain event participation are
+skipped. The schedule check includes Modifier's extra tournament calendar and
+Modifier: Tournaments; before their fields are drawn, the team is treated as a
+possible participant. The user can enable a Staff Report for players with no schedule-safe
+offer, and a separate report for players sent automatically. Reports include
+the selected offer and fee, the player's expected return/availability date,
+and the next known scheduled event. A report is generated once for a newly
+checked group of blocked offers; the same pending offers do not repeatedly
+trigger notices. The schedule check only covers fixtures and events currently
+known to the save, so it cannot guarantee that an unknown future event will
+not conflict.
 
 Assistant Coach: Reduces the training cooldown by 1/2/3 days and increases
 training gains by 5%/10%/15% at Tiers I/II/III. Every tier unlocks Auto-Train.

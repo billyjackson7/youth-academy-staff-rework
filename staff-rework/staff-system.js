@@ -28,6 +28,12 @@ const RENT_RATE = 0.015;
 const MAX_WAGE_WEEKS = 60;
 const MAX_RENT_MONTHS = 60;
 const TRAINING_STRATEGIES = ["random", "focus-repeat", "focus-varied"];
+const MEDIA_OFFER_SETTING_KEYS = [
+  "mediaAutoAcceptSafeOffers",
+  "mediaRecommendSafeOffers",
+  "mediaScheduleBlockedReports",
+  "mediaAutoAcceptReports"
+];
 const PLAYSTYLE_OPTIONS = [
   { id: "bruiser", name: "Bruiser" },
   { id: "relentless", name: "Relentless" },
@@ -57,20 +63,20 @@ const ROLES = {
     summary: "Softens morale losses, strengthens morale gains, cushions negative morale changes from player-chat replies and refusals, and reduces form loss after defeats.",
     names: ["Selene Ward", "Amir Nasser", "Liora Voss", "Jun Park", "Mara Quinn", "Idris Cole", "Yara Solis", "Evan Mori", "Nadia Fox", "Owen Reed"],
     tiers: {
-      bad: { wage: 5500, realWage: 180, fee: 0, realFee: 0, ego: 0.05, morale: 0.03, chat: 0.05, formLoss: 0.10, desc: "On each game advance, restores 5% of squad morale lost and adds 3% to morale gained; restores 5% of morale drops from player-chat replies or refusals; reduces form loss after defeats by 10%." },
-      mid: { wage: 11500, realWage: 360, fee: 0, realFee: 0, ego: 0.10, morale: 0.06, chat: 0.10, formLoss: 0.20, desc: "On each game advance, restores 10% of squad morale lost and adds 6% to morale gained; restores 10% of morale drops from player-chat replies or refusals; reduces form loss after defeats by 20%." },
-      best: { wage: 20000, realWage: 650, fee: 3680000, realFee: 168000, ego: 0.15, morale: 0.10, chat: 0.20, formLoss: 0.30, desc: "On each game advance, restores 15% of squad morale lost and adds 10% to morale gained; restores 20% of morale drops from player-chat replies or refusals; reduces form loss after defeats by 30%." }
+      bad: { wage: 5500, realWage: 180, fee: 0, realFee: 0, ego: 0.05, morale: 0.03, chat: 0.05, formLoss: 0.10, desc: "On each game advance, restores 5% of squad morale lost and adds 3% to morale gained; restores 5% of morale drops from player-chat replies, refusals, and accepted media offers; reduces form loss after defeats by 10%." },
+      mid: { wage: 11500, realWage: 360, fee: 0, realFee: 0, ego: 0.10, morale: 0.06, chat: 0.10, formLoss: 0.20, desc: "On each game advance, restores 10% of squad morale lost and adds 6% to morale gained; restores 10% of morale drops from player-chat replies, refusals, and accepted media offers; reduces form loss after defeats by 20%." },
+      best: { wage: 20000, realWage: 650, fee: 3680000, realFee: 168000, ego: 0.15, morale: 0.10, chat: 0.20, formLoss: 0.30, desc: "On each game advance, restores 15% of squad morale lost and adds 10% to morale gained; restores 20% of morale drops from player-chat replies, refusals, and accepted media offers; reduces form loss after defeats by 30%." }
     }
   },
   media_trainer: {
     name: "Media Trainer",
     max: 1,
-    summary: "Boosts club sponsorship and follower growth, reduces player media-offer cooldowns, and improves supported Club Business income.",
+    summary: "Boosts club sponsorship and follower growth, reduces player media-offer cooldowns, improves supported Club Business income, and can recommend or automatically accept schedule-safe media offers.",
     names: ["Kiko Monroe", "Vera Miles", "Rafi Bennett", "Talia Cruz", "Jules Park", "Zane Rivera", "Niko Salem", "Cleo Santos", "Rhea Morgan", "Davi Chen"],
     tiers: {
-      bad: { wage: 5000, realWage: 175, fee: 0, realFee: 0, sponsor: 0.10, followers: 0.10, cooldownDays: 3, desc: "10% more club sponsorship income and follower growth; reduces the cooldown after an accepted media offer by up to 3 days. With Club Business, supported income also receives a 10% boost." },
-      mid: { wage: 11000, realWage: 350, fee: 0, realFee: 0, sponsor: 0.20, followers: 0.20, cooldownDays: 4, desc: "20% more club sponsorship income and follower growth; reduces the cooldown after an accepted media offer by up to 4 days. With Club Business, supported income also receives a 20% boost." },
-      best: { wage: 21000, realWage: 680, fee: 4000000, realFee: 184000, sponsor: 0.30, followers: 0.30, cooldownDays: 5, desc: "30% more club sponsorship income and follower growth; reduces the cooldown after an accepted media offer by up to 5 days. With Club Business, supported income also receives a 30% boost." }
+      bad: { wage: 5000, realWage: 175, fee: 0, realFee: 0, sponsor: 0.10, followers: 0.10, cooldownDays: 3, desc: "10% more club sponsorship income and follower growth; reduces the cooldown after an accepted media offer by up to 3 days. With Club Business, supported income also receives a 10% boost. Optional preferences can recommend or auto-accept the highest-paying offer that passes schedule checks." },
+      mid: { wage: 11000, realWage: 350, fee: 0, realFee: 0, sponsor: 0.20, followers: 0.20, cooldownDays: 4, desc: "20% more club sponsorship income and follower growth; reduces the cooldown after an accepted media offer by up to 4 days. With Club Business, supported income also receives a 20% boost. Optional preferences can recommend or auto-accept the highest-paying offer that passes schedule checks." },
+      best: { wage: 21000, realWage: 680, fee: 4000000, realFee: 184000, sponsor: 0.30, followers: 0.30, cooldownDays: 5, desc: "30% more club sponsorship income and follower growth; reduces the cooldown after an accepted media offer by up to 5 days. With Club Business, supported income also receives a 30% boost. Optional preferences can recommend or auto-accept the highest-paying offer that passes schedule checks." }
     }
   },
   assistant_coach: {
@@ -163,6 +169,161 @@ function dateAdd(engine, date, days) {
   return result.toISOString().slice(0, 10);
 }
 
+function validDate(value) {
+  return /^\d{4}-\d{2}-\d{2}$/.test(String(value || "")) &&
+    Number.isFinite(new Date(String(value) + "T00:00:00Z").getTime());
+}
+
+function isWeekendDate(value) {
+  if (!validDate(value)) return null;
+  const day = new Date(String(value) + "T00:00:00Z").getUTCDay();
+  return day === 0 || day === 6;
+}
+
+function mediaOfferDates(engine, state, offer) {
+  const days = offer && offer.kind === "campaign"
+    ? Number(offer.weeks) * 7
+    : Number(offer && offer.days);
+  if (!validDate(state && state.currentDate) || !Number.isInteger(days) || days < 1 || days > 400) {
+    return null;
+  }
+  const awayUntil = dateAdd(engine, state.currentDate, days - 1);
+  return validDate(awayUntil) ? { from: state.currentDate, until: awayUntil } : null;
+}
+
+function eventAppliesToTeam(event, teamId) {
+  const field = Array.isArray(event && event.field) ? event.field : [];
+  const isListed = field.some((entry) => {
+    if (entry && typeof entry === "object") {
+      return String(entry.teamId == null ? entry.id : entry.teamId) === String(teamId);
+    }
+    return String(entry) === String(teamId);
+  });
+  return isListed ||
+    (!event.international && event.kind === "open") ||
+    (!!event.international && field.length === 0);
+}
+
+function addTournamentScheduleItems(items, events, teamId, userRegion) {
+  for (const event of Array.isArray(events) ? events : []) {
+    if (!event || event.stage === "done" || event.stage === "skipped" ||
+        event.status === "done" || event.status === "skipped" || event.skipped) continue;
+    if (event.region != null && userRegion != null &&
+        String(event.region) !== String(userRegion)) continue;
+    const field = Array.isArray(event.field) ? event.field : null;
+    const isListed = field && field.some((entry) => {
+      const id = entry && typeof entry === "object"
+        ? entry.teamId == null ? entry.id : entry.teamId
+        : entry;
+      return String(id) === String(teamId);
+    });
+    if (field && field.length && !isListed) continue;
+    items.push({
+      name: event.name || "Scheduled tournament",
+      from: event.startDate || null,
+      until: event.endDate || event.startDate || null,
+      uncertain: !validDate(event.startDate) || !validDate(event.endDate || event.startDate),
+      possible: !isListed
+    });
+  }
+}
+
+function mediaScheduleItems(engine, state, player) {
+  const items = [];
+  const teamId = state.userTeamId;
+  for (const fixture of Array.isArray(state.fixtures) ? state.fixtures : []) {
+    if (!fixture || fixture.played ||
+        (String(fixture.homeId) !== String(teamId) && String(fixture.awayId) !== String(teamId))) continue;
+    items.push({
+      name: fixture.name || "Scheduled match",
+      from: fixture.date || null,
+      until: fixture.date || null,
+      uncertain: !validDate(fixture.date)
+    });
+  }
+  for (const event of Array.isArray(state.events) ? state.events : []) {
+    if (!event || event.stage === "done" || event.stage === "skipped" ||
+        !eventAppliesToTeam(event, teamId)) continue;
+    items.push({
+      name: event.name || "Scheduled event",
+      from: event.startDate || null,
+      until: event.endDate || event.startDate || null,
+      uncertain: !validDate(event.startDate) || !validDate(event.endDate || event.startDate),
+      possible: !Array.isArray(event.field) || event.field.length === 0 ||
+        !event.field.some((entry) => String(entry && typeof entry === "object"
+          ? entry.teamId == null ? entry.id : entry.teamId
+          : entry) === String(teamId))
+    });
+  }
+  const modes = state.rlcModes;
+  for (const event of modes && Array.isArray(modes.events) ? modes.events : []) {
+    if (!event || event.stage === "done" || event.stage === "skipped") continue;
+    const mode = event.mode;
+    if (mode === "1v1" || mode === "2v2") {
+      const picks = modes.picks && (mode === "1v1" ? modes.picks.solo : modes.picks.duo);
+      if (!Array.isArray(picks) || !picks.some((id) => String(id) === String(player.id))) continue;
+    } else if (event.kind !== "ewc" && event.kind !== "ewclcq" &&
+        !eventAppliesToTeam(event, teamId)) {
+      continue;
+    }
+    items.push({
+      name: event.name || "Scheduled " + (mode || "event"),
+      from: event.startDate || null,
+      until: event.endDate || event.startDate || null,
+      uncertain: !validDate(event.startDate) || !validDate(event.endDate || event.startDate),
+      possible: event.kind === "ewc" || event.kind === "ewclcq"
+    });
+  }
+  addTournamentScheduleItems(items, state.uxMajors && state.uxMajors.events, teamId, state.userRegion);
+  addTournamentScheduleItems(items, state.customTournaments && state.customTournaments.events, teamId, state.userRegion);
+  return items;
+}
+
+function mediaScheduleStatus(engine, state, player, offer) {
+  const dates = mediaOfferDates(engine, state, offer);
+  if (!dates) {
+    return { safe: false, conflicts: [{ name: "Offer schedule could not be verified.", uncertain: true }] };
+  }
+  const conflicts = [];
+  let nextItem = null;
+  const weekendsOnly = offer.kind === "campaign";
+  for (const item of mediaScheduleItems(engine, state, player)) {
+    if (item.uncertain) {
+      conflicts.push(Object.assign({}, item, { uncertain: true }));
+      continue;
+    }
+    const first = item.from < dates.from ? dates.from : item.from;
+    const last = item.until > dates.until ? dates.until : item.until;
+    if (first <= last) {
+      let overlap = null;
+      let cursor = first;
+      let checked = 0;
+      while (cursor <= last && checked++ < 401) {
+        const weekend = isWeekendDate(cursor);
+        if (weekend === null) break;
+        if (!weekendsOnly || weekend) {
+          overlap = cursor;
+          break;
+        }
+        cursor = dateAdd(engine, cursor, 1);
+      }
+      if (overlap) {
+        conflicts.push(Object.assign({}, item, { date: overlap, uncertain: false }));
+        continue;
+      }
+    }
+    if (item.from > dates.until && (!nextItem || item.from < nextItem.from)) nextItem = item;
+  }
+  return {
+    safe: conflicts.length === 0,
+    from: dates.from,
+    awayUntil: dates.until,
+    availableDate: dateAdd(engine, dates.until, 1),
+    conflicts,
+    nextItem
+  };
+}
+
 function tierRank(tier) {
   const index = TIER_ORDER.indexOf(tier);
   return index < 0 ? 0 : index;
@@ -215,6 +376,12 @@ function addonData(hub, state) {
   if (typeof data.autoTrainEnabled !== "boolean") data.autoTrainEnabled = true;
   if (typeof data.autoFill !== "boolean") data.autoFill = true;
   if (typeof data.skipCapped !== "boolean") data.skipCapped = false;
+  for (const key of MEDIA_OFFER_SETTING_KEYS) {
+    if (typeof data[key] !== "boolean") data[key] = false;
+  }
+  if (!Array.isArray(data.mediaScheduleNotifiedOffers)) data.mediaScheduleNotifiedOffers = [];
+  if (!Array.isArray(data.mediaRecommendedOfferIds)) data.mediaRecommendedOfferIds = [];
+  if (typeof data.mediaRecommendationSignature !== "string") data.mediaRecommendationSignature = "";
   if (!TRAINING_STRATEGIES.includes(data.trainingStrategy)) data.trainingStrategy = "random";
   if (!PLAYSTYLE_IDS.includes(data.playstyleFocus)) data.playstyleFocus = PLAYSTYLE_IDS[0];
   if (!Number.isFinite(data.rentArrears)) data.rentArrears = 0;
@@ -491,6 +658,12 @@ function reportFor(hub, state, engine) {
     autoFill: assistantCoachTier >= 1 && !!data.autoFill,
     skipCapped: !!data.skipCapped,
     trainingStrategy: data.trainingStrategy,
+    mediaAutoAcceptSafeOffers: !!data.mediaAutoAcceptSafeOffers && !data.mediaRecommendSafeOffers,
+    mediaRecommendSafeOffers: !!data.mediaRecommendSafeOffers,
+    mediaScheduleBlockedReports: !!data.mediaScheduleBlockedReports,
+    mediaAutoAcceptReports: !!data.mediaAutoAcceptReports,
+    mediaPreferencesUnlocked: !!roleEffect(state, "media_trainer"),
+    mediaRecommendedOfferIds: data.mediaRecommendedOfferIds.slice(),
     playstyleFocus: data.playstyleFocus,
     playstyleOptions: PLAYSTYLE_OPTIONS,
     monthlyRent: rent,
@@ -572,6 +745,258 @@ function appendPlaystyleMail(state, mail) {
     resolved: false,
     type: "board"
   }, mail));
+}
+
+function mediaOfferKey(offer) {
+  return offer && offer.id != null ? String(offer.id) : null;
+}
+
+function mediaOfferPending(state, offer) {
+  return !!offer && !offer.accepted &&
+    (offer.expires == null || !validDate(offer.expires) || offer.expires >= state.currentDate);
+}
+
+function mediaOfferName(offer) {
+  const brand = offer && (offer.brandName || offer.brand);
+  const job = offer && offer.job;
+  return [brand, job].filter(Boolean).join(" - ") || "Media offer";
+}
+
+function staffText(text, variables) {
+  if (typeof tl === "function") return tl(text, variables);
+  return String(text).replace(/\{(\w+)\}/g, (match, key) =>
+    variables && variables[key] != null ? String(variables[key]) : match);
+}
+
+function moneyText(amount) {
+  return "$" + Math.round(Number(amount) || 0).toLocaleString("en-US");
+}
+
+function appendMediaOfferReport(state, sent, blocked, recommendations, recommendationMode) {
+  recommendations = recommendations || [];
+  if (!Array.isArray(state.inbox)) state.inbox = [];
+  const maxInboxId = state.inbox.reduce((max, message) =>
+    Math.max(max, Number(message && message.id) || 0), 0);
+  const id = Math.max(Number(state.nextId) || 1, maxInboxId + 1);
+  state.nextId = id + 1;
+  const lines = [];
+  for (const entry of sent) {
+    const next = entry.nextItem
+      ? staffText("They should be available before their next known schedule: {name} on {date}.", {
+        name: entry.nextItem.name,
+        date: entry.nextItem.date
+      })
+      : staffText("No later fixture or event was found in the current schedule.");
+    lines.push(staffText("{player} was sent to {offer} for {money}. Away through {until}; expected available from {available}.", {
+      player: entry.playerName,
+      offer: entry.offerName,
+      money: moneyText(entry.fee),
+      until: entry.awayUntil,
+      available: entry.availableDate
+    }) + " " + next);
+  }
+  for (const entry of blocked) {
+    const conflicts = entry.conflicts.map((item) => staffText("{name}{date}{possible}{uncertain}", {
+      name: item.name,
+      date: item.date ? staffText(" on {date}", { date: item.date }) : "",
+      possible: item.possible ? " (" + staffText("possible qualification") + ")" : "",
+      uncertain: item.uncertain ? " (" + staffText("date or participation uncertain") + ")" : ""
+    })).join("; ");
+    lines.push(staffText("No safe offer was found for {player}. Offers: {offers}. Schedule concerns: {conflicts}. You can still accept an offer manually, but the player may miss games.", {
+      player: entry.playerName,
+      offers: entry.offers.map((offer) => mediaOfferName(offer)).join(", "),
+      conflicts
+    }));
+  }
+  for (const entry of recommendations) {
+    const next = entry.nextItem
+      ? staffText("They should be available before their next known schedule: {name} on {date}.", {
+        name: entry.nextItem.name,
+        date: entry.nextItem.from
+      })
+      : staffText("No later fixture or event was found in the current schedule.");
+    lines.push(staffText("Media Trainer recommends {offer} for {player} ({money}) as the highest-paying offer that passes the current schedule check. Expected available from {available}.", {
+      player: entry.playerName,
+      offer: entry.offerName,
+      money: moneyText(entry.fee),
+      available: entry.availableDate
+    }) + " " + next);
+  }
+  const data = {};
+  if (sent.length || blocked.length) data.staffReworkMediaReport = { sent, blocked };
+  if (recommendations.length) {
+    data.staffReworkMediaRecommendationReport = { recommendations };
+  }
+  state.inbox.push({
+    id,
+    date: state.currentDate || null,
+    unread: true,
+    resolved: false,
+    type: "board",
+    link: "inbox",
+    title: recommendations.length
+      ? sent.length ? "Media Trainer automation and recommendations report" : "Media Trainer recommendations"
+      : recommendationMode ? "Media Trainer schedule report" : "Media Trainer automation report",
+    body: lines.join("\n\n"),
+    data
+  });
+}
+
+function playerHasActiveMediaAbsence(state, player) {
+  return !!(player && player.absence && player.absence.media &&
+    validDate(player.absence.until) && player.absence.until >= state.currentDate);
+}
+
+function processMediaOfferPreferences(hub, engine, state) {
+  if (!isManager(engine, state)) return;
+  const data = addonData(hub, state);
+  const trainer = roleEffect(state, "media_trainer");
+  if (!trainer) {
+    data.mediaRecommendedOfferIds = [];
+    data.mediaRecommendationSignature = "";
+    return;
+  }
+  const recommendationMode = data.mediaRecommendSafeOffers;
+  const autoAccept = data.mediaAutoAcceptSafeOffers && !recommendationMode;
+  if (recommendationMode) data.mediaAutoAcceptSafeOffers = false;
+  if (!autoAccept && !recommendationMode) {
+    data.mediaRecommendedOfferIds = [];
+    data.mediaRecommendationSignature = "";
+    return;
+  }
+  if (autoAccept && typeof engine.acceptMediaOffer !== "function") {
+    hub.log("Staff Rework cannot auto-accept media offers: engine hook unavailable.");
+    return;
+  }
+  const pending = (Array.isArray(state.mediaOffers) ? state.mediaOffers : [])
+    .filter((offer) => mediaOfferPending(state, offer) && mediaOfferKey(offer) != null);
+  if (!pending.length) {
+    data.mediaRecommendedOfferIds = [];
+    data.mediaRecommendationSignature = "";
+    data.mediaScheduleNotifiedOffers = [];
+    return;
+  }
+
+  const players = userSquad(engine, state);
+  const eligiblePlayerIds = new Set(players
+    .filter((player) => player && !player.retired)
+    .map((player) => String(player.id)));
+  const groupedOffers = new Map();
+  for (const offer of pending) {
+    const playerId = String(offer.pid);
+    if (!eligiblePlayerIds.has(playerId)) continue;
+    if (!groupedOffers.has(playerId)) groupedOffers.set(playerId, []);
+    groupedOffers.get(playerId).push(offer);
+  }
+
+  const sent = [];
+  const blocked = [];
+  const recommendations = [];
+  const pendingKeys = new Set(pending.map(mediaOfferKey).filter(Boolean));
+  const previouslyNotified = new Set(data.mediaScheduleNotifiedOffers);
+  data.mediaScheduleNotifiedOffers = data.mediaScheduleNotifiedOffers
+    .filter((key) => pendingKeys.has(key));
+
+  for (const [playerId, offers] of groupedOffers) {
+    const player = players.find((item) => String(item.id) === playerId);
+    if (!player || playerHasActiveMediaAbsence(state, player) ||
+        (validDate(player.mediaFreeOn) && player.mediaFreeOn > state.currentDate)) continue;
+    const ranked = offers.map((offer) => ({
+      offer,
+      schedule: mediaScheduleStatus(engine, state, player, offer)
+    })).sort((left, right) =>
+      (Number(right.offer.fee) || 0) - (Number(left.offer.fee) || 0) ||
+      String(left.offer.expires || "9999-12-31").localeCompare(String(right.offer.expires || "9999-12-31")) ||
+      String(left.offer.id).localeCompare(String(right.offer.id)));
+    const safeOffer = ranked.find((entry) => entry.schedule.safe);
+    if (!safeOffer) {
+      if (data.mediaScheduleBlockedReports) {
+        const unreported = offers.some((offer) => !previouslyNotified.has(mediaOfferKey(offer)));
+        if (unreported) {
+          const uniqueConflicts = new Map();
+          for (const entry of ranked) {
+            for (const conflict of entry.schedule.conflicts) {
+              const key = [conflict.name, conflict.date, conflict.uncertain].join("|");
+              if (!uniqueConflicts.has(key)) uniqueConflicts.set(key, conflict);
+            }
+          }
+          blocked.push({
+            playerId: player.id,
+            playerName: player.name || "Player",
+            offers,
+            conflicts: Array.from(uniqueConflicts.values())
+          });
+          for (const offer of offers) {
+            const key = mediaOfferKey(offer);
+            if (key != null && !data.mediaScheduleNotifiedOffers.includes(key)) {
+              data.mediaScheduleNotifiedOffers.push(key);
+            }
+          }
+        }
+      }
+      continue;
+    }
+
+    if (recommendationMode) {
+      recommendations.push({
+        playerId: player.id,
+        playerName: player.name || "Player",
+        offerId: safeOffer.offer.id,
+        offerName: mediaOfferName(safeOffer.offer),
+        fee: Number(safeOffer.offer.fee) || 0,
+        awayUntil: safeOffer.schedule.awayUntil,
+        availableDate: safeOffer.schedule.availableDate,
+        nextItem: safeOffer.schedule.nextItem
+          ? { name: safeOffer.schedule.nextItem.name, from: safeOffer.schedule.nextItem.from }
+          : null
+      });
+    }
+    if (!autoAccept) continue;
+
+    const result = engine.acceptMediaOffer(state, safeOffer.offer.id);
+    if (!result || !result.ok) {
+      hub.log("Staff Rework could not auto-accept media offer " +
+        safeOffer.offer.id + ": " + (result && result.error || "Offer acceptance failed."));
+      continue;
+    }
+    if (data.mediaAutoAcceptReports) {
+      const awayUntil = validDate(result.until) ? result.until
+        : validDate(player.absence && player.absence.until) ? player.absence.until
+          : safeOffer.schedule.awayUntil;
+      const availableDate = dateAdd(engine, awayUntil, 1);
+      const nextItem = mediaScheduleItems(engine, state, player)
+        .filter((item) => !item.uncertain && item.from > awayUntil)
+        .sort((left, right) => left.from.localeCompare(right.from))[0];
+      sent.push({
+        playerId: player.id,
+        playerName: player.name || "Player",
+        offerId: safeOffer.offer.id,
+        offerName: mediaOfferName(safeOffer.offer),
+        fee: Number(result.fee == null ? safeOffer.offer.fee : result.fee) || 0,
+        awayUntil,
+        availableDate,
+        nextItem: nextItem ? { name: nextItem.name, date: nextItem.from } : null
+      });
+    }
+  }
+  let reportRecommendations = [];
+  if (recommendationMode) {
+    data.mediaRecommendedOfferIds = recommendations.map((entry) => entry.offerId);
+    const signature = recommendations
+      .map((entry) => String(entry.playerId) + ":" + String(entry.offerId) + ":" + String(entry.fee))
+      .sort()
+      .join("|");
+    if (signature !== data.mediaRecommendationSignature) {
+      data.mediaRecommendationSignature = signature;
+      if (signature) reportRecommendations = recommendations;
+    }
+  } else {
+    data.mediaRecommendedOfferIds = [];
+    data.mediaRecommendationSignature = "";
+  }
+  if (sent.length || blocked.length || reportRecommendations.length) {
+    appendMediaOfferReport(state, sent, blocked, reportRecommendations, recommendationMode);
+  }
 }
 
 function processPlaystyleFixture(hub, engine, state, fixture, random) {
@@ -1168,12 +1593,25 @@ function install(hub) {
     const state = args[0];
     const offer = (state && state.mediaOffers || []).find((item) => item && item.id === args[1]);
     const player = offer && typeof engine.playerById === "function" ? engine.playerById(state, offer.pid) : null;
+    const moraleBefore = player ? Number(player.morale == null ? 70 : player.morale) : null;
     const result = original.apply(this, args);
-    const trainer = isManager(engine, state) ? roleEffect(state, "media_trainer") : null;
+    const manager = isManager(engine, state);
+    const trainer = manager ? roleEffect(state, "media_trainer") : null;
     if (result && result.ok && trainer && player && player.mediaFreeOn && result.until) {
       const restDays = Math.max(1, dateDistance(engine, result.until, player.mediaFreeOn));
       const shortened = Math.min(restDays - 1, trainer.tier.cooldownDays);
       if (shortened > 0) player.mediaFreeOn = dateAdd(engine, player.mediaFreeOn, -shortened);
+    }
+    const mentalCoach = manager ? roleEffect(state, "mental_coach") : null;
+    if (result && result.ok && mentalCoach && player && moraleBefore != null) {
+      const currentMorale = Number(player.morale == null ? 70 : player.morale);
+      if (currentMorale < moraleBefore) {
+        player.morale = clamp(
+          currentMorale + (moraleBefore - currentMorale) * mentalCoach.tier.chat,
+          0,
+          100
+        );
+      }
     }
     return result;
   }, false);
@@ -1325,6 +1763,7 @@ function install(hub) {
     restoreOrglessStaff(hub, engine, state);
     processNewPlaystyleFixtures(hub, engine, state, previouslyPlayed, random);
     applyMoraleCoach(engine, state, moraleBefore);
+    processMediaOfferPreferences(hub, engine, state);
     mitigateAbsence(engine, state, absencesBefore);
     adjustReportAccuracy(engine, state, jobsBefore);
     processRent(hub, engine, state);
@@ -1362,10 +1801,18 @@ function install(hub) {
     } else if (result === null && command.op === "settings") {
       const invalidStrategy = Object.prototype.hasOwnProperty.call(command, "trainingStrategy") &&
         !TRAINING_STRATEGIES.includes(command.trainingStrategy);
+      const invalidMediaSetting = MEDIA_OFFER_SETTING_KEYS.some((key) =>
+        Object.prototype.hasOwnProperty.call(command, key) && typeof command[key] !== "boolean");
+      const editsMediaSettings = MEDIA_OFFER_SETTING_KEYS.some((key) =>
+        Object.prototype.hasOwnProperty.call(command, key));
       const coach = roleEffect(state, "assistant_coach");
       const coachTier = coach ? tierRank(coach.member.tier) : -1;
       if (invalidStrategy) {
         result = { ok: false, error: "Invalid training slot strategy." };
+      } else if (invalidMediaSetting) {
+        result = { ok: false, error: "Media offer preferences must be enabled or disabled." };
+      } else if (editsMediaSettings && !roleEffect(state, "media_trainer")) {
+        result = { ok: false, error: "Hire a Media Trainer to edit media offer preferences." };
       } else if (typeof command.autoTrainEnabled === "boolean" && coachTier < 0) {
         result = { ok: false, error: "Hire an Assistant Coach to unlock Auto-Train." };
       } else if ((typeof command.autoFill === "boolean" || typeof command.skipCapped === "boolean") &&
@@ -1379,6 +1826,18 @@ function install(hub) {
         if (typeof command.autoFill === "boolean") data.autoFill = command.autoFill;
         if (typeof command.skipCapped === "boolean") data.skipCapped = command.skipCapped;
         if (typeof command.trainingStrategy === "string") data.trainingStrategy = command.trainingStrategy;
+        for (const key of MEDIA_OFFER_SETTING_KEYS) {
+          if (typeof command[key] === "boolean") data[key] = command[key];
+        }
+        if (command.mediaRecommendSafeOffers === true) {
+          data.mediaAutoAcceptSafeOffers = false;
+        } else if (command.mediaAutoAcceptSafeOffers === true) {
+          data.mediaRecommendSafeOffers = false;
+        }
+        if (!data.mediaRecommendSafeOffers) {
+          data.mediaRecommendedOfferIds = [];
+          data.mediaRecommendationSignature = "";
+        }
         result = { ok: true };
       }
     } else if (result === null && command.op === "pay-rent") {

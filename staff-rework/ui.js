@@ -19,6 +19,20 @@
   try {
     var previousMailBody = mailBodyHtml;
     mailBodyHtml = function (message) {
+      var recommendations = message && message.data &&
+        message.data.staffReworkMediaRecommendationReport;
+      if (recommendations && Array.isArray(recommendations.recommendations) &&
+          recommendations.recommendations.length) {
+        var recommendationBody = previousMailBody.apply(this, arguments);
+        var offerIds = recommendations.recommendations
+          .map(function (entry) { return entry && entry.offerId; })
+          .filter(function (id) { return id != null; })
+          .map(String)
+          .join(",");
+        return recommendationBody +
+          '<div class="srw-media-rec-mail"><button type="button" class="btn primary" data-srw-media-recommendations-open data-srw-media-offer-ids="' +
+          escHtml(offerIds) + '">' + escHtml(tl("View recommended media offers")) + "</button></div>";
+      }
       var expenses = message && message.data && message.data.rlcExpenses;
       if (!expenses) return previousMailBody.apply(this, arguments);
       try {
@@ -54,16 +68,38 @@
   }
 
   var staffInboxTab = "all";
+  var staffReportFilter = "all";
+  var staffReportFilters = [
+    { key: "all", label: "All Staff Reports" },
+    { key: "media-trainer", label: "Media Trainer" },
+    { key: "playstyle-coach", label: "Playstyle Coach" },
+    { key: "youth-development-coach", label: "Youth Development Coach" },
+    { key: "scout", label: "Scout" },
+    { key: "loan-manager", label: "Loan Manager" }
+  ];
   function isStaffReport(message) {
     var data = message && message.data;
     return !!data && (
       data.staffReworkPlaystyleReport != null ||
+      data.staffReworkMediaReport != null ||
+      data.staffReworkMediaRecommendationReport != null ||
       data.rlcYouthReport != null ||
       data.rlcYouthDevelopmentReport != null ||
       data.rlcYouthLoanId != null ||
-      data.rlcStaffLoanId != null ||
-      data.rlcExpenses != null
+      data.rlcStaffLoanId != null
     );
+  }
+
+  function staffReportCategory(message) {
+    var data = message && message.data;
+    if (!data) return null;
+    if (data.staffReworkMediaReport != null ||
+        data.staffReworkMediaRecommendationReport != null) return "media-trainer";
+    if (data.staffReworkPlaystyleReport != null) return "playstyle-coach";
+    if (data.rlcYouthDevelopmentReport != null) return "youth-development-coach";
+    if (data.rlcYouthReport != null) return "scout";
+    if (data.rlcYouthLoanId != null || data.rlcStaffLoanId != null) return "loan-manager";
+    return null;
   }
 
   if (typeof inboxPaneHtml === "function") {
@@ -74,6 +110,18 @@
       if (!inbox) return previousInboxPane.apply(this, arguments);
 
       var reports = inbox.filter(isStaffReport);
+      var selectedReports = staffReportFilter === "all" ? reports
+        : reports.filter(function (message) {
+          return staffReportCategory(message) === staffReportFilter;
+        });
+      var reportFilterOptions = staffReportFilters.map(function (filter) {
+        return '<option value="' + filter.key + '"' +
+          (filter.key === staffReportFilter ? " selected" : "") + ">" +
+          escHtml(tl(filter.label)) + "</option>";
+      }).join("");
+      var reportFilter = '<div class="srw-inbox-filter"><label><span>' +
+        escHtml(tl("Filter Staff Reports")) +
+        '</span><select data-srw-report-filter>' + reportFilterOptions + "</select></label></div>";
       var tabs = '<div class="ptabs srw-inbox-tabs">' +
         '<button type="button" class="ptab' + (staffInboxTab === "all" ? " active" : "") +
         '" data-srw-inbox-tab="all">' + escHtml(tl("All")) +
@@ -88,9 +136,13 @@
       }
 
       if (staffInboxTab !== "staff-reports") return tabs + previousInboxPane.apply(this, arguments);
-      career.inbox = reports;
+      if (!selectedReports.length) {
+        return tabs + reportFilter + '<div class="ib-split"><div class="ib-empty">' +
+          escHtml(tl("No reports match this filter.")) + "</div></div>";
+      }
+      career.inbox = selectedReports;
       try {
-        return tabs + previousInboxPane.apply(this, arguments);
+        return tabs + reportFilter + previousInboxPane.apply(this, arguments);
       } finally {
         career.inbox = inbox;
       }
@@ -107,12 +159,23 @@
       render();
     }, true);
 
+    document.addEventListener("change", function (event) {
+      var select = event.target;
+      if (!select || !select.matches || !select.matches("[data-srw-report-filter]")) return;
+      if (!staffReportFilters.some(function (filter) { return filter.key === select.value; })) return;
+      staffReportFilter = select.value;
+      render();
+    }, true);
+
     var staffInboxStyle = document.createElement("style");
     staffInboxStyle.textContent =
       ".srw-inbox-tabs{display:flex;gap:6px;padding:8px 22px;flex-wrap:wrap;border-bottom:1px solid var(--rule)}" +
       ".srw-inbox-tabs .ptab{color:var(--text);background:transparent;opacity:.7;border:0;border-bottom:2px solid transparent;cursor:pointer}" +
       ".srw-inbox-tabs .ptab.active{opacity:1;border-bottom-color:var(--text)}" +
-      ".srw-inbox-tabs .n{opacity:.7;margin-left:4px}";
+      ".srw-inbox-tabs .n{opacity:.7;margin-left:4px}" +
+      ".srw-inbox-filter{display:flex;justify-content:flex-end;padding:10px 22px;border-bottom:1px solid var(--rule)}" +
+      ".srw-inbox-filter label{display:flex;align-items:center;gap:8px;color:var(--text-dim);font-size:var(--f-small)}" +
+      ".srw-inbox-filter select{max-width:100%;padding:7px 10px;border:1px solid var(--rule);border-radius:7px;background:var(--panel-2);color:var(--text);font:inherit}";
     document.head.appendChild(staffInboxStyle);
   } else {
     console.error("[hub+] Staff Rework could not find the Notifications inbox");
@@ -321,6 +384,29 @@
         ? '<span class="srw-locked">' + escHtml(tl("Tier III Assistant Coach unlocks slot-selection strategies.")) + "</span>"
         : "";
     var strategy = model.trainingStrategy || "random";
+    var mediaAutomationEnabled = !!(model.mediaAutoAcceptSafeOffers || model.mediaRecommendSafeOffers);
+    var mediaPreferences = model.mediaPreferencesUnlocked
+      ? '<fieldset class="srw-options srw-media-options"><label><input type="checkbox" data-srw-setting="mediaAutoAcceptSafeOffers"' +
+        (model.mediaAutoAcceptSafeOffers ? " checked" : "") + "> " +
+        escHtml(tl("Automatically accept the highest-paying safe media offer")) + "</label>" +
+        '<label><input type="checkbox" data-srw-setting="mediaRecommendSafeOffers"' +
+        (model.mediaRecommendSafeOffers ? " checked" : "") + "> " +
+        escHtml(tl("Email me the highest-paying schedule-safe offer for each player (Recommendation mode; turns off auto-accept)")) + "</label>" +
+        '<label><input type="checkbox" data-srw-setting="mediaScheduleBlockedReports"' +
+        (mediaAutomationEnabled ? "" : " disabled") +
+        (model.mediaScheduleBlockedReports ? " checked" : "") + "> " +
+        escHtml(tl("Notify me when offers are blocked by the schedule or when players might miss games")) + "</label>" +
+        '<label><input type="checkbox" data-srw-setting="mediaAutoAcceptReports"' +
+        (!model.mediaAutoAcceptSafeOffers ? " disabled" : "") +
+        (model.mediaAutoAcceptReports ? " checked" : "") + "> " +
+        escHtml(tl("Report when players are automatically sent on media offers")) + "</label></fieldset>" +
+        '<span class="srw-locked">' +
+        escHtml(tl("Recommendation mode and automatic acceptance are mutually exclusive. New or changed recommendations are mailed once, with a button to open and highlight those offers.")) +
+        "</span>" +
+        (!mediaAutomationEnabled
+          ? '<span class="srw-locked">' + escHtml(tl("Enable automatic acceptance or recommendations to receive blocked-offer notifications.")) + "</span>"
+          : "")
+      : '<p class="srw-locked">' + escHtml(tl("Hire a Media Trainer to set media offer preferences.")) + "</p>";
     var rent = model.monthlyRent
       ? '<div class="srw-stat"><b>' + escHtml(money(model.monthlyRent)) + '</b><span>' + escHtml(tl("monthly facility rent")) + "</span></div>"
       : "";
@@ -351,6 +437,10 @@
       '<option value="focus-repeat"' + (strategy === "focus-repeat" ? " selected" : "") + '>' + escHtml(tl("Repeat the fastest-growing player in all five slots")) + "</option>" +
       '<option value="focus-varied"' + (strategy === "focus-varied" ? " selected" : "") + '>' + escHtml(tl("Prioritize growth, vary players before duplicates")) + "</option>" +
       "</select></label>" + preferenceNote + auto + "</fieldset></section>" +
+      '<section class="srw-settings"><div class="srw-settings-head"><h2>' +
+      escHtml(tl("Media offer preferences")) + "</h2><p>" +
+      escHtml(tl("The Media Trainer evaluates existing offers and skips known or uncertain schedule conflicts. Choose automatic acceptance or manual recommendations; offers are never created automatically.")) +
+      "</p></div>" + mediaPreferences + "</section>" +
       '<section class="srw-staff-section"><div class="srw-section-head"><div><h2>' + escHtml(tl("Your staff")) +
       '</h2><p>' + escHtml(tl("Manage your specialists and their contracts.")) + "</p></div></div>" +
       '<div class="srw-grid">' + cards + "</div></section></div></main>";
@@ -514,6 +604,61 @@
         : html + loanRows;
     };
   }
+
+  var openedMediaRecommendationIds = [];
+  if (typeof mediaDetailHtml === "function") {
+    var previousMediaDetailHtml = mediaDetailHtml;
+    mediaDetailHtml = function (offer) {
+      var html = previousMediaDetailHtml.apply(this, arguments);
+      var currentIds = S && S.staffRework && S.staffRework.mediaRecommendedOfferIds || [];
+      if (!Array.isArray(currentIds)) currentIds = [];
+      var recommendedIds = new Set(currentIds.concat(openedMediaRecommendationIds).map(String));
+      if (!offer || !recommendedIds.has(String(offer.id))) return html;
+      var badge = '<div class="srw-media-recommendation">' +
+        escHtml(tl("Recommended by Media Trainer")) + "</div>";
+      var index = html.indexOf('<div class="mo-mail">');
+      if (index < 0) index = html.indexOf('<div class="mo-foot-row">');
+      return index < 0 ? badge + html : html.slice(0, index) + badge + html.slice(index);
+    };
+  }
+
+  document.addEventListener("click", function (event) {
+    var target = event.target && event.target.closest
+      ? event.target.closest("[data-srw-media-recommendations-open]")
+      : null;
+    if (!target) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (event.stopImmediatePropagation) event.stopImmediatePropagation();
+    var ids = String(target.getAttribute("data-srw-media-offer-ids") || "")
+      .split(",").filter(Boolean);
+    var career = typeof C === "function" ? C() : null;
+    var offers = career && Array.isArray(career.mediaOffers) ? career.mediaOffers : [];
+    var available = ids.map(function (id) {
+      return offers.find(function (offer) {
+        var expiry = offer && String(offer.expires || "");
+        var expired = /^\d{4}-\d{2}-\d{2}$/.test(expiry) &&
+          career.currentDate && expiry < career.currentDate;
+        return offer && String(offer.id) === id && !offer.accepted && !expired;
+      });
+    }).filter(Boolean);
+    if (!available.length) {
+      showToast(tl("These recommended media offers are no longer available."), "error");
+      return;
+    }
+    if (typeof mediaPick === "undefined" || typeof bigList === "undefined" ||
+        typeof render !== "function") {
+      showToast(tl("The media offers screen is not available."), "error");
+      return;
+    }
+    openedMediaRecommendationIds = available.map(function (offer) { return String(offer.id); });
+    var offerId = available[0].id;
+    mediaPick = Number.isFinite(Number(offerId)) ? Number(offerId) : offerId;
+    bigList = "media";
+    if (typeof officeOpen !== "undefined") officeOpen = false;
+    if (typeof windowJustOpened !== "undefined") windowJustOpened = true;
+    render();
+  }, true);
 
   try {
     if (typeof transfersHtml === "function") {
@@ -737,5 +882,6 @@
     "@media(max-width:900px){.srw-settings{align-items:flex-start;flex-direction:column}.srw-options{justify-content:flex-start}.srw-grid{grid-template-columns:1fr}.srw-grid>.srw-card-multiple{grid-column:auto}.srw-loan-player-header,.srw-loan-player-row{grid-template-columns:minmax(130px,1fr) minmax(95px,.7fr) minmax(160px,1.5fr) auto;gap:8px}}" +
     "@media(max-width:560px){.srw-page{padding:18px}.srw-card{padding:17px}.srw-card .srw-member{grid-template-columns:minmax(0,1fr)}.srw-card .srw-member-actions{width:100%}.srw-member-actions .btn{flex:1}.srw-controls{grid-template-columns:1fr}.srw-hire-btn{grid-column:auto}.srw-arrears,.srw-ban{align-items:flex-start;flex-direction:column}.srw-loan-player-header{display:none}.srw-loan-player-row{grid-template-columns:minmax(0,1fr) minmax(90px,auto);gap:10px}.srw-loan-player-cell{display:flex;flex-direction:column;gap:3px}.srw-loan-mobile-label{display:block;color:var(--text-dim);font-size:10px;font-weight:700;text-transform:uppercase}.srw-loan-player-row>.srw-loan-player-cell:nth-child(3){grid-column:1/-1}.srw-loan-player-action{grid-column:1/-1;justify-content:flex-start!important}}";
   style.textContent += ".srw-fin-loans{padding:11px 0;border-top:1px solid var(--rule)}.srw-fin-loans-head{margin-bottom:5px;color:var(--text-dim);font-size:var(--f-tiny);font-weight:800;text-transform:uppercase;letter-spacing:.04em}.srw-fin-loan-row{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:8px 0;border-bottom:1px solid var(--rule)}.srw-fin-loan-row>div{min-width:0}.srw-fin-loan-row small{display:block;margin-top:3px;color:var(--text-dim);font-size:var(--f-tiny)}.srw-fin-loan-row>b{flex-shrink:0;white-space:nowrap}";
+  style.textContent += ".srw-media-rec-mail{margin-top:14px}.srw-media-recommendation{margin:10px 0;padding:9px 12px;border:1px solid var(--accent,#5b8def);border-radius:8px;background:color-mix(in srgb,var(--accent,#5b8def) 12%,transparent);color:var(--text);font-size:var(--f-small);font-weight:800}";
   document.head.appendChild(style);
 })();

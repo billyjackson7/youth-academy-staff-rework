@@ -15,8 +15,11 @@ function render(model, facilities, inbox) {
   const career = {
     inbox: Array.isArray(inbox) ? inbox : [],
     userTeamId: 1,
-    startDate: "2026-09-01"
+    startDate: "2026-09-01",
+    currentDate: "2026-09-01",
+    mediaOffers: model && Array.isArray(model.mediaOffers) ? model.mediaOffers : []
   };
+  const uiState = { mediaPick: null, bigList: null, officeOpen: true, windowJustOpened: false, renders: 0 };
   const sandbox = {
     console,
     tl: (text, vars) => String(text).replace(/\{(\w+)\}/g, (match, key) => (
@@ -25,7 +28,12 @@ function render(model, facilities, inbox) {
     fmtMoney: (value) => "$" + Math.round(Number(value) || 0).toLocaleString(),
     fmtDateShort: (value) => String(value),
     showToast: () => {},
-    render: () => {},
+    render: () => { uiState.renders += 1; },
+    mediaPick: uiState.mediaPick,
+    bigList: uiState.bigList,
+    officeOpen: uiState.officeOpen,
+    windowJustOpened: uiState.windowJustOpened,
+    mediaDetailHtml: (offer) => '<div class="mo-mail">Offer ' + offer.id + "</div>",
     tab: "staff-rework",
     tabInnerHtml: () => "",
     topbarHtml: () => "",
@@ -64,10 +72,13 @@ function render(model, facilities, inbox) {
     squadHtml: sandbox.squadHtml,
     financesViewHtml: sandbox.financesViewHtml,
     mailBodyHtml: sandbox.mailBodyHtml,
+    mediaDetailHtml: sandbox.mediaDetailHtml,
+    uiState,
     facilitiesWindowHtml: sandbox.facilitiesWindowHtml,
     inboxPaneHtml: sandbox.inboxPaneHtml,
     career,
-    listeners
+    listeners,
+    sandbox
   };
 }
 
@@ -166,6 +177,90 @@ test("an empty single-slot role shows the hire form", () => {
   assert.match(html, /data-srw-name="mental_coach"/);
   assert.match(html, /value="bad" selected/);
   assert.doesNotMatch(html, /srw-limit/);
+});
+
+test("Media Trainer preferences expose mutually exclusive auto-acceptance and recommendation modes", () => {
+  const html = render({
+    budget: 0,
+    totalWage: 0,
+    monthlyRent: 0,
+    rentArrears: 0,
+    facilityBanUntil: null,
+    autoTrainUnlocked: false,
+    autoTrainEnabled: false,
+    autoFill: false,
+    skipCapped: false,
+    trainingStrategy: "random",
+    mediaPreferencesUnlocked: true,
+    mediaAutoAcceptSafeOffers: false,
+    mediaRecommendSafeOffers: true,
+    mediaScheduleBlockedReports: true,
+    mediaAutoAcceptReports: true,
+    roles: []
+  }).html;
+
+  assert.match(html, /Media offer preferences/);
+  assert.match(html, /data-srw-setting="mediaAutoAcceptSafeOffers"/);
+  assert.match(html, /Automatically accept the highest-paying safe media offer/);
+  assert.match(html, /data-srw-setting="mediaAutoAcceptSafeOffers">/);
+  assert.match(html, /data-srw-setting="mediaRecommendSafeOffers" checked/);
+  assert.match(html, /Email me the highest-paying schedule-safe offer for each player \(Recommendation mode; turns off auto-accept\)/);
+  assert.match(html, /data-srw-setting="mediaScheduleBlockedReports"/);
+  assert.match(html, /data-srw-setting="mediaScheduleBlockedReports" checked/);
+  assert.match(html, /Notify me when offers are blocked by the schedule or when players might miss games/);
+  assert.match(html, /data-srw-setting="mediaAutoAcceptReports"/);
+  assert.match(html, /Report when players are automatically sent on media offers/);
+  assert.match(html, /Recommendation mode and automatic acceptance are mutually exclusive/);
+  assert.match(html, /known or uncertain schedule conflicts/);
+  const autoHtml = render({
+    roles: [],
+    mediaPreferencesUnlocked: true,
+    mediaAutoAcceptSafeOffers: true,
+    mediaRecommendSafeOffers: false
+  }).html;
+  assert.match(autoHtml, /data-srw-setting="mediaRecommendSafeOffers">/);
+  const idleHtml = render({
+    roles: [],
+    mediaPreferencesUnlocked: true,
+    mediaAutoAcceptSafeOffers: false,
+    mediaRecommendSafeOffers: false,
+    mediaScheduleBlockedReports: true
+  }).html;
+  assert.match(idleHtml, /data-srw-setting="mediaScheduleBlockedReports" disabled checked/);
+  assert.match(idleHtml, /Enable automatic acceptance or recommendations to receive blocked-offer notifications/);
+});
+
+test("recommendation mail opens the media screen and highlights the referenced offer", () => {
+  const rendered = render({
+    roles: [],
+    mediaRecommendedOfferIds: [42],
+    mediaOffers: [{ id: 42, pid: 11, accepted: false, expires: "2026-09-10" }]
+  });
+  const body = rendered.mailBodyHtml({
+    body: "Recommended offer details",
+    data: { staffReworkMediaRecommendationReport: { recommendations: [{ offerId: 42 }] } }
+  });
+  assert.match(body, /default mail/);
+  assert.match(body, /data-srw-media-recommendations-open/);
+  assert.match(body, /data-srw-media-offer-ids="42"/);
+
+  const target = {
+    disabled: false,
+    getAttribute: (name) => name === "data-srw-media-offer-ids" ? "42" : null,
+    closest: (selector) => selector === "[data-srw-media-recommendations-open]" ? target : null
+  };
+  const event = {
+    target,
+    preventDefault: () => {},
+    stopPropagation: () => {},
+    stopImmediatePropagation: () => {}
+  };
+  for (const listener of rendered.listeners.click) listener(event);
+  assert.equal(rendered.sandbox.bigList, "media");
+  assert.equal(rendered.sandbox.mediaPick, 42);
+  assert.equal(rendered.sandbox.officeOpen, false);
+  assert.match(rendered.mediaDetailHtml({ id: 42 }), /Recommended by Media Trainer/);
+  assert.doesNotMatch(rendered.mediaDetailHtml({ id: 43 }), /Recommended by Media Trainer/);
 });
 
 test("staff tier selectors label facility requirements and disable locked upgrades", () => {
@@ -362,7 +457,7 @@ test("Staff Rework displays facility rent without the incompatible Facility Rent
   assert.match(facilitiesWindowHtml(), /<div class="fac-card-foot">/);
 });
 
-test("Notifications Staff Reports tab filters Staff Rework, Youth Academy, and expense reports", () => {
+test("Notifications Staff Reports tab filters Staff Rework and Youth Academy reports", () => {
   const rendered = render({ roles: [] }, null, [
     { id: 1, title: "Playstyle report", data: { staffReworkPlaystyleReport: {} } },
     { id: 2, title: "Youth scouting report", data: { rlcYouthReport: 1 } },
@@ -372,11 +467,13 @@ test("Notifications Staff Reports tab filters Staff Rework, Youth Academy, and e
     { id: 6, title: "Non-youth loan report", data: { rlcStaffLoanId: 1, rlcStaffLoanMonth: "2026-11" } },
     { id: 7, title: "Loan offer", data: { rlcYouthLoanOffer: 1 } },
     { id: 8, title: "Non-youth loan offer", data: { rlcStaffLoanOffer: 1 } },
-    { id: 9, title: "Ordinary message", type: "news" }
+    { id: 9, title: "Ordinary message", type: "news" },
+    { id: 10, title: "Media Trainer automation report", data: { staffReworkMediaReport: {} } },
+    { id: 11, title: "Media Trainer recommendations", data: { staffReworkMediaRecommendationReport: { recommendations: [] } } }
   ]);
   const allHtml = rendered.inboxPaneHtml();
-  assert.match(allHtml, /data-srw-inbox-tab="all">All<span class="n">9<\/span>/);
-  assert.match(allHtml, /data-srw-inbox-tab="staff-reports">Staff Reports<span class="n">6<\/span>/);
+  assert.match(allHtml, /data-srw-inbox-tab="all">All<span class="n">11<\/span>/);
+  assert.match(allHtml, /data-srw-inbox-tab="staff-reports">Staff Reports<span class="n">7<\/span>/);
 
   const button = {
     getAttribute: () => "staff-reports",
@@ -389,18 +486,31 @@ test("Notifications Staff Reports tab filters Staff Rework, Youth Academy, and e
   });
 
   const reportsHtml = rendered.inboxPaneHtml();
+  assert.match(reportsHtml, /data-srw-report-filter/);
+  assert.match(reportsHtml, /Youth Development Coach/);
   for (const title of [
     "Playstyle report",
     "Youth scouting report",
     "Academy development report",
     "Loan monthly report",
-    "Monthly expense report",
-    "Non-youth loan report"
+    "Non-youth loan report",
+    "Media Trainer automation report",
+    "Media Trainer recommendations"
   ]) {
     assert.match(reportsHtml, new RegExp(title));
   }
-  assert.doesNotMatch(reportsHtml, /Loan offer|Ordinary message/);
-  assert.equal(rendered.career.inbox.length, 9);
+  assert.doesNotMatch(reportsHtml, /Monthly expense report|Loan offer|Ordinary message|Club Expenses/);
+  assert.equal(rendered.career.inbox.length, 11);
+
+  const mediaFilter = {
+    value: "media-trainer",
+    matches: (selector) => selector === "[data-srw-report-filter]"
+  };
+  for (const listener of rendered.listeners.change) listener({ target: mediaFilter });
+  const mediaReportsHtml = rendered.inboxPaneHtml();
+  assert.match(mediaReportsHtml, /Media Trainer automation report/);
+  assert.match(mediaReportsHtml, /Media Trainer recommendations/);
+  assert.doesNotMatch(mediaReportsHtml, /Playstyle report|Youth scouting report|Loan monthly report/);
 });
 
 test("non-youth loans render in Transfers and Squad, with shared capacity gating acceptance", () => {
