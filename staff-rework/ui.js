@@ -75,7 +75,8 @@
     { key: "playstyle-coach", label: "Playstyle Coach" },
     { key: "youth-development-coach", label: "Youth Development Coach" },
     { key: "scout", label: "Scout" },
-    { key: "loan-manager", label: "Loan Manager" }
+    { key: "loan-manager", label: "Loan Manager" },
+    { key: "financial-director", label: "Financial Director" }
   ];
   function isStaffReport(message) {
     var data = message && message.data;
@@ -86,7 +87,8 @@
       data.rlcYouthReport != null ||
       data.rlcYouthDevelopmentReport != null ||
       data.rlcYouthLoanId != null ||
-      data.rlcStaffLoanId != null
+      data.rlcStaffLoanId != null ||
+      data.rlcFinancialDirectorReport != null
     );
   }
 
@@ -98,6 +100,7 @@
     if (data.staffReworkPlaystyleReport != null) return "playstyle-coach";
     if (data.rlcYouthDevelopmentReport != null) return "youth-development-coach";
     if (data.rlcYouthReport != null) return "scout";
+    if (data.rlcFinancialDirectorReport != null) return "financial-director";
     if (data.rlcYouthLoanId != null || data.rlcStaffLoanId != null) return "loan-manager";
     return null;
   }
@@ -230,6 +233,32 @@
     return role.tiers.find(function (tier) { return TIER_RANK[tier.key] > currentRank; }) || null;
   }
 
+  function canAffordWeeklyWage(model, increase) {
+    var room = Number(model && model.weeklyWageRoom);
+    increase = Number(increase);
+    return Number.isFinite(room) && room >= 0 &&
+      Number.isFinite(increase) && increase >= 0 && increase <= room;
+  }
+
+  function weeklyWageWarning(model, increase) {
+    var room = model && model.weeklyWageRoom;
+    if (room == null || !Number.isFinite(Number(room))) {
+      return tl("Weekly wage budget room is unavailable; hiring and upgrades are disabled.");
+    }
+    if (Number(room) < 0) {
+      return tl("Your club is over its weekly wage budget. Reduce wages before hiring or upgrading.");
+    }
+    return tl("Not enough weekly wage budget room: {available} available; this action adds {increase} per week.", {
+      available: money(room),
+      increase: money(increase)
+    });
+  }
+
+  function wageWarningHtml(message) {
+    return '<small class="srw-wage-warning" data-srw-wage-warning' +
+      (message ? "" : " hidden") + ">" + escHtml(message || "") + "</small>";
+  }
+
   function tierBadge(member) {
     var key = tierKey(member);
     return '<span class="srw-tier srw-tier-' + key + '">' + escHtml(tl(member.tierLabel)) + "</span>";
@@ -237,19 +266,40 @@
 
   function roleCard(role, model) {
     var hired = role.hired || [];
+    var full = hired.length >= role.max && role.max > 1;
+    var selectedTier = suggestedTier(hired, full);
+    var selectedTierInfo = role.tiers.find(function (tier) { return tier.key === selectedTier; });
+    if (selectedTierInfo && selectedTierInfo.unlocked === false) {
+      var unlockedTiers = role.tiers.filter(function (tier) { return tier.unlocked !== false; });
+      selectedTier = unlockedTiers.length ? unlockedTiers[unlockedTiers.length - 1].key : "bad";
+    }
+    var selectedTierDef = role.tiers.find(function (tier) { return tier.key === selectedTier; });
+    var wageWarningText = "";
     var members = hired.map(function (member) {
       var memberMax = member.tier === "best";
       var currentTier = role.tiers.find(function (tier) { return tier.key === member.tier; });
       var currentEffect = currentTier ? tl(currentTier.desc) : "";
       var nextTier = nextRoleTier(role, member);
       var canUpgrade = !memberMax && canUpgradeRole(role, member);
+      var currentRank = TIER_RANK[tierKey(member)];
+      var selectedRank = TIER_RANK[selectedTier];
+      var affordableUpgrade = selectedTierDef && selectedRank > currentRank &&
+        canAffordWeeklyWage(model, selectedTierDef.wage - (Number(member.wage) || 0));
+      if (canUpgrade && selectedTierDef && selectedRank > currentRank && !affordableUpgrade) {
+        wageWarningText = weeklyWageWarning(model, selectedTierDef.wage - (Number(member.wage) || 0));
+      }
+      var upgradeEnabled = canUpgrade && !!affordableUpgrade;
       var upgradeTitle = memberMax ? tl("Tier III already reached")
         : !canUpgrade && nextTier
           ? tl("Requires {facility} (HQ Tier {tier})", {
             facility: tl(nextTier.requiredFacilityName),
             tier: nextTier.requiredFacilityTier
           })
-          : "";
+          : selectedRank <= currentRank
+            ? tl("Choose a higher tier to upgrade.")
+            : !affordableUpgrade
+              ? weeklyWageWarning(model, selectedTierDef.wage - (Number(member.wage) || 0))
+              : "";
       return '<div class="srw-member">' +
         '<div class="srw-member-main">' +
         '<div class="srw-member-title"><b>' + escHtml(member.name) + "</b>" + tierBadge(member) + "</div>" +
@@ -266,7 +316,10 @@
         '<div class="srw-member-actions">' +
         '<button class="btn sm srw-upgrade" data-srw-upgrade="' + escHtml(member.id) +
         '" data-srw-role="' + escHtml(role.key) + '"' +
-        (!canUpgrade ? ' disabled title="' + escHtml(upgradeTitle) + '"' : "") +
+        ' data-srw-can-upgrade="' + (canUpgrade ? "true" : "false") +
+        '" data-srw-current-wage="' + escHtml(Number(member.wage) || 0) +
+        '" data-srw-current-tier="' + escHtml(tierKey(member)) + '"' +
+        (!upgradeEnabled ? ' disabled title="' + escHtml(upgradeTitle) + '"' : "") +
         ">" + escHtml(tl("Upgrade")) + "</button>" +
         '<button class="btn sm srw-fire" data-srw-fire="' + escHtml(member.id) + '">' +
         escHtml(tl("Fire")) + "</button></div></div>";
@@ -285,21 +338,14 @@
           })
         : "";
       return '<option value="' + escHtml(tier.key) + '"' +
+        ' data-wage="' + escHtml(tier.wage) + '"' +
         (tier.unlocked === false ? " disabled" : "") + ">" + escHtml(tl(tier.label)) +
         escHtml(availability) + " - " +
         escHtml(hiringTerms) +
         "</option>";
     }).join("");
-    var full = hired.length >= role.max && role.max > 1;
     var maxTier = role.max === 1 && hired.some(function (member) { return member.tier === "best"; });
-    var selectedTier = suggestedTier(hired, full);
-    var selectedTierInfo = role.tiers.find(function (tier) { return tier.key === selectedTier; });
-    if (selectedTierInfo && selectedTierInfo.unlocked === false) {
-      var unlockedTiers = role.tiers.filter(function (tier) { return tier.unlocked !== false; });
-      selectedTier = unlockedTiers.length ? unlockedTiers[unlockedTiers.length - 1].key : "bad";
-    }
     options = options.replace('value="' + selectedTier + '"', 'value="' + selectedTier + '" selected');
-    var selectedTierDef = role.tiers.find(function (tier) { return tier.key === selectedTier; });
     var effectText = tl(selectedTierDef ? selectedTierDef.desc : (role.tiers[0] && role.tiers[0].desc || ""));
     var focusControl = "";
     if (role.key === "playstyle_coach" && hired.length) {
@@ -329,7 +375,7 @@
           '<select data-srw-tier="' + escHtml(role.key) + '">' + options + "</select></label></div>" +
           '<div class="srw-effect" data-srw-effect="' + escHtml(role.key) + '"><b>' +
           escHtml(tl("Selected tier effect")) + "</b>" +
-          escHtml(effectText) + "</div>");
+          escHtml(effectText) + "</div>" + wageWarningHtml(wageWarningText));
     } else if (maxTier) {
       field = '<div class="srw-limit"><b>' + escHtml(tl("Tier III already reached.")) +
         "</b><span>" + escHtml(tl("This role cannot be upgraded further.")) + "</span></div>";
@@ -345,6 +391,15 @@
       var heading = role.max === 1 && hired.length
         ? tl("Change {role}", { role: tl(role.name) })
         : hired.length ? tl("Hire another {role}", { role: tl(role.name) }) : tl("Hire {role}", { role: tl(role.name) });
+      var currentWage = role.max === 1 && hired.length ? Number(hired[0].wage) || 0 : 0;
+      var currentTierRank = role.max === 1 && hired.length ? TIER_RANK[tierKey(hired[0])] : -1;
+      var higherTierSelected = currentTierRank < 0 || TIER_RANK[selectedTier] > currentTierRank;
+      var wageAffordable = selectedTierDef &&
+        canAffordWeeklyWage(model, selectedTierDef.wage - currentWage);
+      var hireEnabled = higherTierSelected && wageAffordable;
+      if (higherTierSelected && selectedTierDef && !wageAffordable) {
+        wageWarningText = weeklyWageWarning(model, selectedTierDef.wage - currentWage);
+      }
       field = '<div class="srw-hire"><div class="srw-hire-head">' + escHtml(heading) + "</div>" +
         '<div class="srw-controls">' +
         '<label class="srw-field"><span>' + escHtml(tl("Tier")) + "</span>" +
@@ -352,8 +407,14 @@
         '<label class="srw-field"><span>' + escHtml(tl("Staff name")) + "</span>" +
         '<input data-srw-name="' + escHtml(role.key) + '" maxlength="50" placeholder="' +
         escHtml(tl("Optional")) + '"></label>' +
-        '<button class="btn primary srw-hire-btn" data-srw-hire="' + escHtml(role.key) + '">' +
+        '<button class="btn primary srw-hire-btn" data-srw-hire="' + escHtml(role.key) +
+        '" data-srw-current-wage="' + escHtml(currentWage) +
+        '" data-srw-current-tier="' + (currentTierRank < 0 ? "" : escHtml(tierKey(hired[0]))) + '"' +
+        (hireEnabled ? "" : ' disabled title="' + escHtml(!higherTierSelected
+          ? tl("Choose a higher tier to upgrade.")
+          : weeklyWageWarning(model, selectedTierDef && selectedTierDef.wage - currentWage)) + '"') + ">" +
         escHtml(role.max === 1 && hired.length ? tl("Upgrade / replace") : tl("Hire")) + "</button></div>" +
+        wageWarningHtml(wageWarningText) +
         '<div class="srw-effect" data-srw-effect="' + escHtml(role.key) + '"><b>' +
         escHtml(tl("Selected tier effect")) + "</b>" +
         escHtml(effectText) + "</div></div>";
@@ -385,13 +446,18 @@
         : "";
     var strategy = model.trainingStrategy || "random";
     var mediaAutomationEnabled = !!(model.mediaAutoAcceptSafeOffers || model.mediaRecommendSafeOffers);
+    var mediaOfferMode = model.mediaAutoAcceptSafeOffers ? "auto"
+      : model.mediaRecommendSafeOffers ? "recommend" : "manual";
     var mediaPreferences = model.mediaPreferencesUnlocked
-      ? '<fieldset class="srw-options srw-media-options"><label><input type="checkbox" data-srw-setting="mediaAutoAcceptSafeOffers"' +
-        (model.mediaAutoAcceptSafeOffers ? " checked" : "") + "> " +
-        escHtml(tl("Automatically accept the highest-paying safe media offer")) + "</label>" +
-        '<label><input type="checkbox" data-srw-setting="mediaRecommendSafeOffers"' +
-        (model.mediaRecommendSafeOffers ? " checked" : "") + "> " +
-        escHtml(tl("Email me the highest-paying schedule-safe offer for each player (Recommendation mode; turns off auto-accept)")) + "</label>" +
+      ? '<fieldset class="srw-options srw-media-options"><label class="srw-strategy"><span>' +
+        escHtml(tl("Media offer handling")) + '</span><select data-srw-media-mode>' +
+        '<option value="manual"' + (mediaOfferMode === "manual" ? " selected" : "") + ">" +
+        escHtml(tl("Manual — I choose whether to accept offers")) + "</option>" +
+        '<option value="auto"' + (mediaOfferMode === "auto" ? " selected" : "") + ">" +
+        escHtml(tl("Automatically accept the highest-paying safe offer")) + "</option>" +
+        '<option value="recommend"' + (mediaOfferMode === "recommend" ? " selected" : "") + ">" +
+        escHtml(tl("Email me the highest-paying safe offer for each player")) + "</option>" +
+        "</select></label>" +
         '<label><input type="checkbox" data-srw-setting="mediaScheduleBlockedReports"' +
         (mediaAutomationEnabled ? "" : " disabled") +
         (model.mediaScheduleBlockedReports ? " checked" : "") + "> " +
@@ -400,13 +466,28 @@
         (!model.mediaAutoAcceptSafeOffers ? " disabled" : "") +
         (model.mediaAutoAcceptReports ? " checked" : "") + "> " +
         escHtml(tl("Report when players are automatically sent on media offers")) + "</label></fieldset>" +
-        '<span class="srw-locked">' +
-        escHtml(tl("Recommendation mode and automatic acceptance are mutually exclusive. New or changed recommendations are mailed once, with a button to open and highlight those offers.")) +
-        "</span>" +
         (!mediaAutomationEnabled
           ? '<span class="srw-locked">' + escHtml(tl("Enable automatic acceptance or recommendations to receive blocked-offer notifications.")) + "</span>"
           : "")
       : '<p class="srw-locked">' + escHtml(tl("Hire a Media Trainer to set media offer preferences.")) + "</p>";
+    var financialPreferences = model.financialPreferencesUnlocked
+      ? '<fieldset class="srw-options srw-financial-options"><label><input type="checkbox" data-srw-setting="autoManageFinances"' +
+        (model.autoManageFinances ? " checked" : "") + "> " +
+        escHtml(tl("Automatically manage the transfer and wage budget split")) + "</label>" +
+        '<label class="srw-strategy"><span>' + escHtml(tl("Budget management policy")) +
+        '</span><select data-srw-financial-policy>' +
+        '<option value="shortfall"' + (model.autoManagePolicy === "shortfall" ? " selected" : "") + ">" +
+        escHtml(tl("Correct payroll shortfalls only")) + "</option>" +
+        '<option value="transfer-surplus"' + (model.autoManagePolicy === "transfer-surplus" ? " selected" : "") + ">" +
+        escHtml(tl("Keep payroll covered; move excess wage allowance to transfers")) + "</option>" +
+        "</select></label>" +
+        '<label><input type="checkbox" data-srw-setting="sendMonthlyExpenseReport"' +
+        (model.sendMonthlyExpenseReport ? " checked" : "") + "> " +
+        escHtml(tl("Send a monthly expense report to my inbox")) + "</label></fieldset>" +
+        '<span class="srw-locked">' +
+        escHtml(tl("Budget automation runs only when the full payroll and the game's budget split can be verified. Expense reports summarize recorded transactions and show weekly payroll separately; they do not represent a complete bank statement.")) +
+        "</span>"
+      : '<p class="srw-locked">' + escHtml(tl("Hire a Financial Director to unlock Financial Preferences.")) + "</p>";
     var rent = model.monthlyRent
       ? '<div class="srw-stat"><b>' + escHtml(money(model.monthlyRent)) + '</b><span>' + escHtml(tl("monthly facility rent")) + "</span></div>"
       : "";
@@ -414,6 +495,9 @@
       ? '<div class="srw-arrears">' + escHtml(tl("Outstanding rent: {money}", { money: money(model.rentArrears) })) +
         ' <button class="btn sm" data-srw-pay-rent>' + escHtml(tl("Pay now")) + "</button></div>"
       : "";
+    var wageRoom = model.weeklyWageRoom != null && Number.isFinite(Number(model.weeklyWageRoom))
+      ? money(model.weeklyWageRoom)
+      : tl("Unavailable");
     var ban = model.facilityBanUntil
       ? '<div class="srw-ban">' + escHtml(tl("Facility access suspended until {date}.", { date: model.facilityBanUntil })) + "</div>"
       : "";
@@ -422,7 +506,8 @@
       '</h1><p>' + escHtml(tl("Build your support team, choose their tiers and keep track of club costs.")) + "</p></div>" +
       '<div class="srw-stats"><div class="srw-stat"><b>' + escHtml(money(model.budget)) + '</b><span>' + escHtml(tl("club budget")) +
       '</span></div><div class="srw-stat"><b>' + escHtml(money(model.totalWage)) + '</b><span>' + escHtml(tl("weekly staff wages")) +
-      "</span></div>" + rent + "</div></header>" + ban + arrears +
+      '</span></div><div class="srw-stat"><b>' + escHtml(wageRoom) + '</b><span>' +
+      escHtml(tl("weekly wage budget room")) + "</span></div>" + rent + "</div></header>" + ban + arrears +
       '<section class="srw-settings"><div class="srw-settings-head"><h2>' + escHtml(tl("Training preferences")) + '</h2><p>' +
       escHtml(tl("Choose how your Assistant Coach fills all five slots when Auto-Fill and Auto-Train are enabled.")) +
       '</p></div><fieldset class="srw-options"><label><input type="checkbox" data-srw-setting="autoFill"' +
@@ -439,8 +524,12 @@
       "</select></label>" + preferenceNote + auto + "</fieldset></section>" +
       '<section class="srw-settings"><div class="srw-settings-head"><h2>' +
       escHtml(tl("Media offer preferences")) + "</h2><p>" +
-      escHtml(tl("The Media Trainer evaluates existing offers and skips known or uncertain schedule conflicts. Choose automatic acceptance or manual recommendations; offers are never created automatically.")) +
+      escHtml(tl("Choose how to handle existing offers. Offers with known or uncertain schedule conflicts are skipped; new offers are never created automatically.")) +
       "</p></div>" + mediaPreferences + "</section>" +
+      '<section class="srw-settings"><div class="srw-settings-head"><h2>' +
+      escHtml(tl("Financial Preferences")) + "</h2><p>" +
+      escHtml(tl("The Financial Director can help protect payroll, adjust the budget split under your chosen policy, and report on recorded monthly expenses.")) +
+      "</p></div>" + financialPreferences + "</section>" +
       '<section class="srw-staff-section"><div class="srw-section-head"><div><h2>' + escHtml(tl("Your staff")) +
       '</h2><p>' + escHtml(tl("Manage your specialists and their contracts.")) + "</p></div></div>" +
       '<div class="srw-grid">' + cards + "</div></section></div></main>";
@@ -849,6 +938,45 @@
       });
       var tier = role && role.tiers.find(function (item) { return item.key === target.value; });
       if (effect && tier) effect.textContent = tl(tier.desc);
+      if (card && role && tier) {
+        var selectedRank = TIER_RANK[tier.key];
+        var warningText = "";
+        var hireButton = card.querySelector("[data-srw-hire]");
+        if (hireButton) {
+          var currentTier = hireButton.getAttribute("data-srw-current-tier");
+          var currentRank = currentTier ? TIER_RANK[currentTier] : -1;
+          var currentWage = Number(hireButton.getAttribute("data-srw-current-wage")) || 0;
+          var higherTierSelected = currentRank < 0 || selectedRank > currentRank;
+          var wageAffordable = canAffordWeeklyWage(S.staffRework, tier.wage - currentWage);
+          hireButton.disabled = !higherTierSelected || !wageAffordable;
+          hireButton.title = !higherTierSelected
+            ? tl("Choose a higher tier to upgrade.")
+            : !wageAffordable ? weeklyWageWarning(S.staffRework, tier.wage - currentWage) : "";
+          if (higherTierSelected && !wageAffordable) {
+            warningText = weeklyWageWarning(S.staffRework, tier.wage - currentWage);
+          }
+        }
+        Array.prototype.forEach.call(card.querySelectorAll("[data-srw-upgrade]"), function (button) {
+          if (button.getAttribute("data-srw-can-upgrade") !== "true") return;
+          var memberTier = button.getAttribute("data-srw-current-tier");
+          var memberRank = TIER_RANK[memberTier];
+          var memberWage = Number(button.getAttribute("data-srw-current-wage")) || 0;
+          var higherTierSelected = selectedRank > memberRank;
+          var wageAffordable = canAffordWeeklyWage(S.staffRework, tier.wage - memberWage);
+          button.disabled = !higherTierSelected || !wageAffordable;
+          button.title = !higherTierSelected
+            ? tl("Choose a higher tier to upgrade.")
+            : !wageAffordable ? weeklyWageWarning(S.staffRework, tier.wage - memberWage) : "";
+          if (higherTierSelected && !wageAffordable && !warningText) {
+            warningText = weeklyWageWarning(S.staffRework, tier.wage - memberWage);
+          }
+        });
+        var warning = card.querySelector("[data-srw-wage-warning]");
+        if (warning) {
+          warning.textContent = warningText;
+          warning.hidden = !warningText;
+        }
+      }
       return;
     }
     if (target.matches("[data-srw-training-strategy]")) {
@@ -857,6 +985,18 @@
     }
     if (target.matches("[data-srw-playstyle-focus]")) {
       callStaff({ op: "playstyle-focus", focus: target.value });
+      return;
+    }
+    if (target.matches("[data-srw-financial-policy]")) {
+      callStaff({ op: "settings", autoManagePolicy: target.value });
+      return;
+    }
+    if (target.matches("[data-srw-media-mode]")) {
+      callStaff({
+        op: "settings",
+        mediaAutoAcceptSafeOffers: target.value === "auto",
+        mediaRecommendSafeOffers: target.value === "recommend"
+      });
       return;
     }
     if (!target.matches("[data-srw-setting]")) return;
@@ -883,5 +1023,6 @@
     "@media(max-width:560px){.srw-page{padding:18px}.srw-card{padding:17px}.srw-card .srw-member{grid-template-columns:minmax(0,1fr)}.srw-card .srw-member-actions{width:100%}.srw-member-actions .btn{flex:1}.srw-controls{grid-template-columns:1fr}.srw-hire-btn{grid-column:auto}.srw-arrears,.srw-ban{align-items:flex-start;flex-direction:column}.srw-loan-player-header{display:none}.srw-loan-player-row{grid-template-columns:minmax(0,1fr) minmax(90px,auto);gap:10px}.srw-loan-player-cell{display:flex;flex-direction:column;gap:3px}.srw-loan-mobile-label{display:block;color:var(--text-dim);font-size:10px;font-weight:700;text-transform:uppercase}.srw-loan-player-row>.srw-loan-player-cell:nth-child(3){grid-column:1/-1}.srw-loan-player-action{grid-column:1/-1;justify-content:flex-start!important}}";
   style.textContent += ".srw-fin-loans{padding:11px 0;border-top:1px solid var(--rule)}.srw-fin-loans-head{margin-bottom:5px;color:var(--text-dim);font-size:var(--f-tiny);font-weight:800;text-transform:uppercase;letter-spacing:.04em}.srw-fin-loan-row{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:8px 0;border-bottom:1px solid var(--rule)}.srw-fin-loan-row>div{min-width:0}.srw-fin-loan-row small{display:block;margin-top:3px;color:var(--text-dim);font-size:var(--f-tiny)}.srw-fin-loan-row>b{flex-shrink:0;white-space:nowrap}";
   style.textContent += ".srw-media-rec-mail{margin-top:14px}.srw-media-recommendation{margin:10px 0;padding:9px 12px;border:1px solid var(--accent,#5b8def);border-radius:8px;background:color-mix(in srgb,var(--accent,#5b8def) 12%,transparent);color:var(--text);font-size:var(--f-small);font-weight:800}";
+  style.textContent += ".srw-wage-warning{display:block;margin-top:9px;color:var(--danger,#b91c1c);font-size:var(--f-tiny);line-height:1.5}.srw-wage-warning[hidden]{display:none!important}";
   document.head.appendChild(style);
 })();

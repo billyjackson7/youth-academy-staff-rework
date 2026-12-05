@@ -10,7 +10,11 @@ function environment(options) {
     currentDate: "2026-09-01",
     userTeamId: 1,
     staff: [],
-    teams: [{ id: 1, budget: options && options.budget != null ? options.budget : 10000000 }],
+    teams: [{
+      id: 1,
+      budget: options && options.budget != null ? options.budget : 10000000,
+      wageBudget: options && options.wageBudget != null ? options.wageBudget : 1000000000
+    }],
     ledger: []
   };
   const snapshotHandlers = [];
@@ -18,6 +22,10 @@ function environment(options) {
     isPlayerCareer: (save) => save.mode === "player",
     realMoney: () => false,
     teamById: (save, id) => save.teams.find((team) => team.id === id),
+    wageBill: (save) => {
+      const staffWages = (save.staff || []).reduce((sum, member) => sum + (Number(member.wage) || 0), 0);
+      return { players: 0, staff: staffWages, creators: 0, total: staffWages };
+    },
     pushLedger: (save, kind, amount, note) => save.ledger.push({ date: save.currentDate, kind, amount, note }),
     applyFormLoss: (_save, player) => {
       player.form = Math.max(-5, Math.min(5, player.form - 1));
@@ -45,6 +53,10 @@ function installStaffAction(env, overrides) {
     FACILITIES: [],
     TRAIN_COOLDOWN_DAYS: 7,
     generateLeague: () => env.state,
+    wageBill: (state) => {
+      const staffWages = (state.staff || []).reduce((sum, member) => sum + (Number(member.wage) || 0), 0);
+      return { players: 0, staff: staffWages, creators: 0, total: staffWages };
+    },
     seedStaff: (state) => {
       if (!Array.isArray(state.staff)) state.staff = [];
       if (state.staff.length) return;
@@ -87,10 +99,16 @@ function installStaffAction(env, overrides) {
     applyUserResult: engine.applyUserResult,
     simulateFixture: engine.simulateFixture,
     simulateNextGame: engine.simulateNextGame,
+    contractInfo: () => ({ demand: 10000 }),
+    creatorDemand: (_state, creator) =>
+      creator && creator.demand != null ? creator.demand : 500,
     applyFormLoss: (_state, player) => {
       player.form = Math.max(-5, Math.min(5, player.form - 1));
     }
   };
+  if (typeof engine.setTransferBudget === "function") {
+    leagueHooks.setTransferBudget = engine.setTransferBudget;
+  }
   Object.assign(env.hub, {
     engine,
     onSnapshot: (handler) => { env.snapshotHandlers.push(handler); },
@@ -173,6 +191,213 @@ test("Tier II hiring has no signing fee and stores a staff wage", () => {
   assert.equal(env.state.staff[0].name, "Coach Example");
   assert.equal(env.state.staff[0].wage, 12500);
   assert.deepEqual(env.state.ledger, []);
+});
+
+test("Financial Director discounts player contract demands by tier", () => {
+  const env = environment();
+  const action = installStaffAction(env);
+  assert.equal(env.leagueHooks.contractInfo(env.state, "renew", 10).demand, 10000);
+
+  env.state.staff.push({
+    id: 1, role: "financial_director", tier: "bad", name: "Financial Director", wage: 5000
+  });
+  assert.equal(env.leagueHooks.contractInfo(env.state, "renew", 10).demand, 9500);
+  env.state.staff[0].tier = "mid";
+  assert.equal(env.leagueHooks.contractInfo(env.state, "buy", 10).demand, 9000);
+  env.state.staff[0].tier = "best";
+  assert.equal(env.leagueHooks.contractInfo(env.state, "renew", 10).demand, 8500);
+
+  env.state.staff = [];
+  assert.equal(env.leagueHooks.contractInfo(env.state, "renew", 10).demand, 10000);
+  assert.equal(action({ op: "unknown" }, env.state).staff.ok, false);
+});
+
+test("Financial Director discounts new content-creator DM demands by tier", () => {
+  const env = environment();
+  installStaffAction(env);
+  const creator = { demand: 500 };
+
+  assert.equal(env.leagueHooks.creatorDemand(env.state, creator), 500);
+  env.state.staff.push({
+    id: 1, role: "financial_director", tier: "bad", name: "Financial Director", wage: 5000
+  });
+  assert.equal(env.leagueHooks.creatorDemand(env.state, creator), 475);
+  creator.demand = 50;
+  assert.equal(env.leagueHooks.creatorDemand(env.state, creator), 48);
+
+  creator.demand = 500;
+  env.state.staff[0].tier = "mid";
+  assert.equal(env.leagueHooks.creatorDemand(env.state, creator), 450);
+  env.state.staff[0].tier = "best";
+  assert.equal(env.leagueHooks.creatorDemand(env.state, creator), 425);
+  env.state.staff = [];
+  assert.equal(env.leagueHooks.creatorDemand(env.state, creator), 500);
+});
+
+test("Financial Preferences require a Director and persist both user choices", () => {
+  const env = environment();
+  const action = installStaffAction(env);
+  const locked = action({
+    op: "settings",
+    autoManageFinances: true
+  }, env.state);
+  assert.equal(locked.staff.ok, false);
+
+  env.state.staff.push({
+    id: 1, role: "financial_director", tier: "bad", name: "Financial Director", wage: 5000
+  });
+  const saved = action({
+    op: "settings",
+    autoManageFinances: true,
+    autoManagePolicy: "transfer-surplus",
+    sendMonthlyExpenseReport: true
+  }, env.state);
+  assert.equal(saved.staff.ok, true);
+  const data = env.hub.data(env.state);
+  assert.equal(data.autoManageFinances, true);
+  assert.equal(data.autoManagePolicy, "transfer-surplus");
+  assert.equal(data.sendMonthlyExpenseReport, true);
+  assert.equal(data.financialReport.month, "2026-09");
+
+  env.state.staff = [];
+  const report = staff.reportFor(env.hub, env.state, env.engine);
+  assert.equal(report.financialPreferencesUnlocked, false);
+  assert.equal(report.autoManageFinances, false);
+  assert.equal(report.sendMonthlyExpenseReport, false);
+});
+
+test("invalid or duplicate Financial Director records are discarded", () => {
+  const env = environment();
+  installStaffAction(env);
+  env.state.staff = [
+    { id: 1, role: "financial_director", tier: "bad", name: "Duplicate", wage: 5000 },
+    { id: 1, role: "scout", tier: "bad", name: "Scout", wage: 4500 },
+    { id: 2, role: "financial_director", tier: "invalid", name: "Invalid", wage: 5000 }
+  ];
+
+  const report = staff.reportFor(env.hub, env.state, env.engine);
+
+  assert.equal(report.financialPreferencesUnlocked, false);
+  assert.deepEqual(env.state.staff.map((member) => member.role), ["scout"]);
+});
+
+test("Financial Director retries a failed monthly report without duplicating it", () => {
+  const env = environment();
+  let pushAttempts = 0;
+  const action = installStaffAction(env, {
+    advance: (state) => {
+      state.currentDate = "2026-10-01";
+      return { ok: true };
+    },
+    pushInbox: (state, message) => {
+      pushAttempts++;
+      if (pushAttempts === 1) throw new Error("Inbox temporarily unavailable.");
+      const id = Number(state.nextId) || 1;
+      state.nextId = id + 1;
+      state.inbox.push(Object.assign({
+        id, date: state.currentDate, unread: true, resolved: false
+      }, message));
+    }
+  });
+  env.state.inbox = [];
+  env.state.staff.push({
+    id: 1, role: "financial_director", tier: "bad", name: "Financial Director", wage: 5000
+  });
+  assert.equal(action({
+    op: "settings",
+    sendMonthlyExpenseReport: true
+  }, env.state).staff.ok, true);
+  env.engine.staffReworkRecordFinancialTransaction(
+    env.state, "facility", -1000, "Test facility expense", "2026-09-15"
+  );
+
+  env.engine.advance(env.state);
+  assert.equal(env.state.inbox.length, 0);
+  env.engine.advance(env.state);
+  assert.equal(env.state.inbox.length, 1);
+  assert.match(env.state.inbox[0].body, /Facility costs/);
+  assert.match(env.state.inbox[0].body, /Wages paid this month: The game does not provide a complete total\./);
+  assert.match(env.state.inbox[0].body, /Current weekly payroll at month end/);
+  assert.match(env.state.inbox[0].body, /About this report/);
+  assert.match(env.state.inbox[0].body, /Some wage payments are not recorded/);
+  assert.doesNotMatch(env.state.inbox[0].body, /Data reliability\/compatibility note|Total wages paid: Not fully recorded/);
+  env.engine.advance(env.state);
+  assert.equal(env.state.inbox.length, 1);
+  assert.equal(pushAttempts, 2);
+});
+
+test("Financial Director shortfall policy raises wage allocation to cover full payroll", () => {
+  const env = environment({ budget: 1000000, wageBudget: 10000 });
+  let applied = 0;
+  const action = installStaffAction(env, {
+    wageBill: () => ({ players: 20000, staff: 5000, creators: 0, total: 25000 }),
+    budgetSplit: () => ({ committed: 20000, maxTransfer: 10000000 }),
+    setTransferBudget: (state, requested) => {
+      applied++;
+      const team = state.teams[0];
+      const transfer = Math.min(10000000, Math.round(requested / 10000) * 10000);
+      const delta = transfer - team.budget;
+      let change = Math.floor(delta / 52 / 1000) * 1000;
+      const maximumChange = Math.round((team.wageBudget - 20000) / 1000) * 1000;
+      if (change > maximumChange) change = maximumChange;
+      const wage = team.wageBudget - change;
+      if (wage < 20000) return { ok: false, error: "Unsafe split." };
+      team.budget = transfer;
+      team.wageBudget = wage;
+      return { ok: true, split: { transfer, wage } };
+    }
+  });
+  env.state.staff.push({
+    id: 1, role: "financial_director", tier: "bad", name: "Financial Director", wage: 5000
+  });
+
+  const result = action({
+    op: "settings",
+    autoManageFinances: true,
+    autoManagePolicy: "shortfall"
+  }, env.state);
+
+  assert.equal(result.staff.ok, true);
+  assert.equal(applied, 1);
+  assert.equal(env.state.teams[0].wageBudget, 25000);
+  assert.equal(env.state.teams[0].budget, 220000);
+});
+
+test("manual budget slider changes are preserved until a later finance change", () => {
+  const env = environment({ budget: 1000000, wageBudget: 30000 });
+  let applied = 0;
+  const action = installStaffAction(env, {
+    wageBill: () => ({ players: 20000, staff: 5000, creators: 0, total: 25000 }),
+    budgetSplit: () => ({ committed: 20000, maxTransfer: 10000000 }),
+    setTransferBudget: (state, requested) => {
+      applied++;
+      const team = state.teams[0];
+      const transfer = Math.min(10000000, Math.round(requested / 10000) * 10000);
+      let change = Math.floor((transfer - team.budget) / 52 / 1000) * 1000;
+      const maximumChange = Math.round((team.wageBudget - 20000) / 1000) * 1000;
+      if (change > maximumChange) change = maximumChange;
+      const wage = team.wageBudget - change;
+      if (wage < 20000) return { ok: false, error: "Unsafe split." };
+      team.budget = transfer;
+      team.wageBudget = wage;
+      return { ok: true, split: { transfer, wage } };
+    }
+  });
+  env.state.staff.push({
+    id: 1, role: "financial_director", tier: "bad", name: "Financial Director", wage: 5000
+  });
+  assert.equal(action({
+    op: "settings",
+    autoManageFinances: true,
+    autoManagePolicy: "transfer-surplus"
+  }, env.state).staff.ok, true);
+  assert.equal(applied, 1);
+
+  assert.equal(env.engine.setTransferBudget(env.state, 300000).ok, true);
+  env.engine.advance(env.state);
+
+  assert.equal(applied, 2);
+  assert.equal(env.state.teams[0].budget, 300000);
 });
 
 test("Scout role descriptions show player-scouting speed and report precision by tier", () => {
@@ -1168,6 +1393,64 @@ test("single-slot roles are upgraded rather than duplicated", () => {
   assert.equal(invalidUpgrade.ok, false);
   assert.equal(env.state.teams[0].budget, budgetBeforeInvalidUpgrade);
   assert.equal(env.state.staff[0].tier, "best");
+});
+
+test("staff hires and upgrades must fit the weekly wage budget", () => {
+  const hireEnv = environment({ wageBudget: 0 });
+  installStaffAction(hireEnv);
+  const rejectedHire = staff.hire(hireEnv.hub, hireEnv.engine, hireEnv.state, {
+    role: "engineer",
+    tier: "bad"
+  });
+  assert.equal(rejectedHire.ok, false);
+  assert.match(rejectedHire.error, /weekly wage budget room/);
+  assert.equal(hireEnv.state.staff.length, 0);
+
+  const upgradeEnv = environment();
+  setFacilityTier(upgradeEnv, 6);
+  installStaffAction(upgradeEnv);
+  const first = staff.hire(upgradeEnv.hub, upgradeEnv.engine, upgradeEnv.state, {
+    role: "engineer",
+    tier: "bad"
+  });
+  assert.equal(first.ok, true);
+  const member = upgradeEnv.state.staff.find((item) => item.role === "engineer");
+  const currentWage = member.wage;
+  const bestWage = staff.reportFor(upgradeEnv.hub, upgradeEnv.state, upgradeEnv.engine)
+    .roles.find((role) => role.key === "engineer").tiers[2].wage;
+  const increase = bestWage - currentWage;
+  upgradeEnv.state.teams[0].wageBudget = currentWage + increase - 1;
+
+  const rejectedUpgrade = staff.hire(upgradeEnv.hub, upgradeEnv.engine, upgradeEnv.state, {
+    role: "engineer",
+    tier: "best"
+  });
+  assert.equal(rejectedUpgrade.ok, false);
+  assert.match(rejectedUpgrade.error, /weekly wage budget room/);
+  assert.equal(member.wage, currentWage);
+
+  upgradeEnv.state.teams[0].wageBudget = currentWage + increase;
+  const allowedUpgrade = staff.hire(upgradeEnv.hub, upgradeEnv.engine, upgradeEnv.state, {
+    role: "engineer",
+    tier: "best"
+  });
+  assert.equal(allowedUpgrade.ok, true);
+  assert.equal(member.wage, bestWage);
+});
+
+test("staff hiring is blocked when the existing weekly wage room is negative", () => {
+  const env = environment({ wageBudget: 299 });
+  installStaffAction(env);
+  env.state.staff.push({ id: 1, role: "engineer", tier: "bad", wage: 300 });
+
+  const result = staff.hire(env.hub, env.engine, env.state, {
+    role: "scout",
+    tier: "bad"
+  });
+
+  assert.equal(result.ok, false);
+  assert.match(result.error, /weekly wage budget room/);
+  assert.equal(env.state.staff.length, 1);
 });
 
 test("staff capacity is validated", () => {

@@ -347,7 +347,11 @@
           "</th></tr></thead><tbody>" + historyRows +
           "</tbody></table></details>"
         : "";
-      var canContract = data.rosterSpace > 0;
+      var contractWage = Number(data.academyContractWage);
+      if (!Number.isFinite(contractWage)) contractWage = 100;
+      var wageRoom = Number(data.weeklyWageRoom);
+      var canContract = data.rosterSpace > 0 && data.weeklyWageRoom != null &&
+        Number.isFinite(wageRoom) && wageRoom >= 0 && wageRoom >= contractWage;
       return '<div class="ya-roster-row"><div><b>' + esc(prospect.name) + '</b><span>' +
         esc(tl("Age")) + " " + esc(prospect.age) + " · " + esc(tl("Rating")) + " " + esc(prospect.rating) +
         " · " + esc(tl("Potential")) + " " + esc(potential) + '</span><small>' +
@@ -506,6 +510,11 @@
       return country.name === selectedCountry;
     });
     var costPreview = scoutSearchCostText(data);
+    var contractWage = Number(data.academyContractWage);
+    if (!Number.isFinite(contractWage)) contractWage = 100;
+    var wageRoom = data.weeklyWageRoom != null && Number.isFinite(Number(data.weeklyWageRoom))
+      ? money(data.weeklyWageRoom)
+      : tl("Unavailable");
     var panel = '<section class="ya-transfer"><header class="ya-header"><div><h2>' + esc(tl("Youth Academy")) +
       '</h2><p>' + esc(tl("Choose a country and playstyle. Paying for a Scout search sends one report; the Scout must be paid for again before the next search.")) +
       '</p></div><span class="ya-capacity">' + esc(tl("{n} of {max} academy places used", {
@@ -533,13 +542,21 @@
         n: data.placesUsed, max: data.capacity
       })) + '</h3><p class="ya-roster-note">' +
       esc(tl("If hired, the Youth Development Coach gives Academy prospects a weekly chance to improve.")) +
-      '</p><div class="ya-roster">' +
+        '</p><p class="ya-roster-note">' +
+        esc(tl("Signing an Academy prospect adds {wage} to weekly wages; remaining wage budget room: {room}.", {
+          wage: money(contractWage), room: wageRoom
+        })) + '</p><div class="ya-roster">' +
       rosterHtml(data) + '</div></div><div><header class="ya-reports-header"><h3>' + esc(tl("Scouting reports")) +
       '</h3><label>' + esc(tl("Filter reports by scout")) + '<select data-ya-report-filter>' +
       reportFilterOptions(data) + '</select></label></header><div class="ya-reports">' + reports + "</div></div></div>" +
       loanManagementHtml(data);
     if (data.placesUsed >= data.capacity) panel += '<div class="ya-notice">' + esc(tl("Academy capacity reached. Upgrade the facility to sign more players.")) + "</div>";
     if (!data.rosterSpace) panel += '<div class="ya-notice">' + esc(tl("The club's normal roster is full.")) + "</div>";
+    if (data.weeklyWageRoom == null || !Number.isFinite(Number(data.weeklyWageRoom))) {
+      panel += '<div class="ya-notice">' + esc(tl("Club wage budget could not be verified; signing is disabled.")) + "</div>";
+    } else if (Number(data.weeklyWageRoom) < 0 || Number(data.weeklyWageRoom) < contractWage) {
+      panel += '<div class="ya-notice">' + esc(tl("Not enough weekly wage budget room to sign Academy prospects.")) + "</div>";
+    }
     return panel + "</section>";
   }
 

@@ -3,15 +3,15 @@ Staff Rework
 
 For manager careers in RL Career Hub 0.2.0-beta.35.
 
-The add-on provides nine roles, each with three tiers: Scout, Mental Coach,
+The add-on provides ten roles, each with three tiers: Scout, Mental Coach,
 Media Trainer, Assistant Coach, Engineer, Physiotherapist, Youth Development
-Coach, Playstyle Coach, and Loan Manager. It adds tiered hiring costs and wages, scouting
+Coach, Playstyle Coach, Loan Manager, and Financial Director. It adds tiered hiring costs and wages, scouting
 upgrades, training bonuses and optional Auto-Train, sponsor/follower bonuses,
 facility discounts, monthly rent with arrears and a three-missed-payment
 eviction rule (followed by a 180-day facility ban), and staff management in a
 new Staff tab. HQ facility levels unlock higher staff tiers on a role-specific
 basis; the Engineer is exempt so Tier III can be hired early to reduce facility
-costs.
+costs. The Financial Director is also available without an HQ unlock.
 Tier I and Tier II roles have no signing fee in either economy mode; weekly
 wages still apply. Engineer has no signing fee at any tier. Tier III signing
 fees for other roles are reduced by 20%; all weekly wages are unchanged.
@@ -29,6 +29,7 @@ following minimum HQ tiers:
 Role                       Tier II unlock         Tier III unlock
 Assistant Coach            Bootcamp house (HQ Tier II)  Performance centre (HQ Tier IV)
 Engineer                   No HQ required         No HQ required
+Financial Director         No HQ required         No HQ required
 Scout                      Training centre (HQ Tier III)  Esports campus (HQ Tier V)
 Youth Development Coach    Training centre (HQ Tier III)  Esports campus (HQ Tier V)
 Loan Manager               Training centre (HQ Tier III)  Esports campus (HQ Tier V)
@@ -44,8 +45,8 @@ unlock are blocked until the required facility tier is restored.
 The add-on conflicts with rlc-staff, scout-levels, training-coach,
 media-warning, modifier-club, and modifier-club-engine. Staff Rework displays
 facility rent on facility cards and applies the Engineer's upkeep discount. It
-does not generate monthly expense mail; staff and facility costs remain
-recorded in the ledger. Club Business works with Staff Rework: the Engineer
+can optionally generate monthly expense reports; these summarize recorded
+ledger transactions rather than a complete bank statement. Club Business works with Staff Rework: the Engineer
 discounts facility purchases and upkeep, including Youth Academy construction
 and upgrades, while the Media Trainer boosts revenue.
 
@@ -63,7 +64,8 @@ Finance bill rows identify each hired staff member by their Staff Rework role
 and tier. The Staff tab shows each hired member's current tier effect beside
 their weekly wage; the tier selector labels the effect of the selected tier.
 The Notifications Staff Reports filter can narrow reports by source: Scout,
-Media Trainer, Youth Development Coach, Playstyle Coach, or Loan Manager.
+Media Trainer, Youth Development Coach, Playstyle Coach, Loan Manager, or
+Financial Director.
 "All Staff Reports" shows every categorized report. The blocked-offer
 notification setting is available only while automatic acceptance or manual
 recommendation mode is enabled.
@@ -88,16 +90,14 @@ Media Trainer: Increases club sponsorship income and follower growth by
 10%/20%/30%; reduces the cooldown after an accepted media offer by up to
 3/4/5 days. When Club Business is installed, supported income also receives
 the corresponding 10%/20%/30% boost. Optional preferences, off by default at
-all tiers, offer two mutually exclusive ways to handle existing offers:
-automatically accept the highest-paying safe offer per player, or receive a
-mail recommendation for each player's highest-paying safe offer while keeping
-acceptance manual (this option is called Recommendation mode in the UI).
+all tiers, let you choose manual handling, automatic acceptance of the
+highest-paying schedule-safe offer per player, or an email recommendation for
+each player's highest-paying safe offer while keeping acceptance manual.
 Recommendation mail is sent when the recommendation set
 changes; its button opens the media-offers screen and marks the mentioned
-offers "Recommended by Media Trainer." Enabling recommendations turns off
-automatic acceptance, and enabling automatic acceptance turns off
-recommendations. Schedule conflicts and uncertain event participation are
-skipped. The schedule check includes Modifier's extra tournament calendar and
+offers "Recommended by Media Trainer." Automatic acceptance and recommendations
+are mutually exclusive. Schedule conflicts and uncertain event participation
+are skipped. The schedule check includes Modifier's extra tournament calendar and
 Modifier: Tournaments; before their fields are drawn, the team is treated as a
 possible participant. The user can enable a Staff Report for players with no schedule-safe
 offer, and a separate report for players sent automatically. Reports include
@@ -223,6 +223,37 @@ ratings. When a non-youth loan ends or is recalled, low morale is restored to
 Happy (70), and wants-out/refusal flags are cleared. If the Loan Manager is
 downgraded, existing loans continue; new offers cannot be accepted until the
 active total is below the new capacity.
+
+Financial Director: Available without an HQ unlock. Weekly wages and Tier III
+signing fees match the corresponding Media Trainer tier. Tier I/II/III reduces
+player wage demands on new contracts and renewals by 5%/10%/15%; this does not
+change the wage the user enters in a negotiation. It also reduces content-creator
+DM demands by 5%/10%/15% when a new DM is opened. This is applied after the
+game's starting demand is calculated and rounded to a whole currency unit;
+existing DMs and user-entered offers are unchanged. Creator offers still use
+the game's normal wage-budget checks. No transfer-fee reduction is applied
+because the game does not expose a safe asking-price value to the add-on.
+
+Financial Preferences are unlocked while a Financial Director is employed.
+Auto-manage Finances is optional and off by default. The "Correct payroll
+shortfalls only" policy changes the budget split only when the wage allocation
+cannot cover the verified full weekly payroll; it does not move surplus wages
+into transfers. "Keep payroll covered; move excess wage allowance to transfers"
+sets the wage allocation to the minimum rounded amount that covers the verified
+weekly payroll and moves the rest to transfers. Both policies refuse to apply
+an unverified or unsafe split, do not run for Orgless clubs, and preserve manual
+slider changes until a later supported finance event or explicit preference
+change calls for recalculation. If the required split cannot be applied, the
+game's existing allocation is left unchanged and the failure is logged.
+
+Monthly expense reports are optional and off by default. They summarize
+transactions recorded while the preference is enabled, show player/staff/creator
+weekly payroll at month end (not total wages paid during the month), and compare
+transfer-allocation movement against recorded transactions. The game does not
+provide a complete total of wages paid or expose a separate bank balance, so
+reports are not a complete monthly cash statement. Youth Academy
+construction, upgrades, scout searches, and rent are included when Youth
+Academy is enabled.
 
 Names may be entered when hiring. This independent implementation does not
 bundle Career+'s coach database or its original source files.

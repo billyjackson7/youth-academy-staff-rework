@@ -19,6 +19,7 @@ function environment(options) {
       id: 1,
       region: "eu",
       budget: options && options.budget != null ? options.budget : 5000000,
+      wageBudget: options && options.wageBudget != null ? options.wageBudget : 1000000,
       playerIds: []
     }],
     players: [],
@@ -48,7 +49,13 @@ function environment(options) {
     },
     isPlayerCareer: () => false,
     teamById: (save, id) => save.teams.find((team) => team.id === id),
-    playerById: (save, id) => save.players.find((player) => player.id === id)
+    playerById: (save, id) => save.players.find((player) => player.id === id),
+    wageBill: (save) => {
+      const players = (save.players || []).reduce((sum, player) =>
+        String(player.teamId) === String(save.userTeamId) ? sum + (Number(player.wage) || 0) : sum, 0);
+      const staff = (save.staff || []).reduce((sum, member) => sum + (Number(member.wage) || 0), 0);
+      return { players, staff, creators: 0, total: players + staff };
+    }
   };
   const hub = {
     engine,
@@ -161,6 +168,22 @@ test("facility purchase and upgrades unlock the three academy capacities", () =>
   assert.equal(env.state.teams[0].budget, 8300000);
   assert.equal(env.state.ledger.length, 3);
   assert.equal(env.hub.data(env.state).youthAcademy.paid, 1700000);
+});
+
+test("Academy expenses are forwarded to Staff Rework finance reporting", () => {
+  const env = environment({ budget: 5000000 });
+  const recorded = [];
+  let refreshes = 0;
+  env.engine.staffReworkRecordFinancialTransaction = (...args) => recorded.push(args);
+  env.engine.staffReworkFinanceChanged = () => { refreshes++; };
+
+  const result = env.handlers.academy({ op: "buy" }, env.state);
+
+  assert.equal(result.rlc.ok, true);
+  assert.deepEqual(recorded[0], [
+    env.state, "facility", -200000, "Youth Academy Tier I", "2026-09-01"
+  ]);
+  assert.equal(refreshes, 1);
 });
 
 test("the Engineer discounts Academy build and upgrade prices", () => {
@@ -590,6 +613,22 @@ test("prospects enter the academy roster without contracts before receiving a 10
     prospect.rating);
   assert.equal(prospect.status, "academy");
 
+  env.state.teams[0].wageBudget = -1;
+  const negativeRoom = academySystem.signYouthContract(env.hub, env.engine, env.state, {
+    academyProspectId: prospect.id
+  });
+  assert.equal(negativeRoom.ok, false);
+  assert.match(negativeRoom.error, /weekly wage budget room/);
+  assert.equal(env.state.players.length, 0);
+
+  env.state.teams[0].wageBudget = 99;
+  const insufficientRoom = academySystem.signYouthContract(env.hub, env.engine, env.state, {
+    academyProspectId: prospect.id
+  });
+  assert.equal(insufficientRoom.ok, false);
+  assert.equal(env.state.players.length, 0);
+
+  env.state.teams[0].wageBudget = 100;
   const signed = academySystem.signYouthContract(env.hub, env.engine, env.state, {
     academyProspectId: prospect.id
   });

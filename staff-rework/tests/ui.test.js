@@ -12,6 +12,7 @@ function render(model, facilities, inbox) {
   let html = "";
   const styles = [];
   const listeners = {};
+  const hubCalls = [];
   const career = {
     inbox: Array.isArray(inbox) ? inbox : [],
     userTeamId: 1,
@@ -49,8 +50,15 @@ function render(model, facilities, inbox) {
     msgNeedsYou: () => false,
     isPlayerMode: () => false,
     localStorage: { getItem: () => null, setItem: () => {} },
-    hubPlus: { call: () => Promise.resolve({ ok: true }) },
-    S: { staffRework: model, youthAcademy: model.youthAcademy, facilities },
+    hubPlus: { call: (...args) => {
+      hubCalls.push(args);
+      return Promise.resolve({ ok: true });
+    } },
+    S: {
+      staffRework: Object.assign({ weeklyWageRoom: 1000000000 }, model),
+      youthAcademy: model.youthAcademy,
+      facilities
+    },
     facilitiesWindowHtml: () => '<div class="fac-card-foot"></div>',
     document: {
       createElement: () => ({ textContent: "" }),
@@ -78,6 +86,7 @@ function render(model, facilities, inbox) {
     inboxPaneHtml: sandbox.inboxPaneHtml,
     career,
     listeners,
+    hubCalls,
     sandbox
   };
 }
@@ -130,6 +139,61 @@ test("a full scout roster renders one clean row per scout", () => {
   assert.match(html, /value="best" selected/);
   assert.match(html, /data-srw-effect="scout"><b>Selected tier effect<\/b>Tier III effect\./);
   assert.doesNotMatch(html, /class="sr-card"/);
+});
+
+test("staff hire controls reflect weekly wage room", () => {
+  const model = {
+    weeklyWageRoom: 149,
+    budget: 1000000,
+    totalWage: 0,
+    roles: [role("engineer", "Engineer", 1, [], [
+      { key: "bad", label: "Tier I", fee: 0, wage: 150, desc: "Tier I effect." },
+      { key: "mid", label: "Tier II", fee: 0, wage: 300, desc: "Tier II effect." },
+      { key: "best", label: "Tier III", fee: 0, wage: 550, desc: "Tier III effect." }
+    ])]
+  };
+  const html = render(model).html;
+  assert.match(html, /weekly wage budget room/);
+  assert.match(html, /data-srw-hire="engineer"[^>]*disabled/);
+  assert.match(html, /Not enough weekly wage budget room: \$149 available; this action adds \$150 per week/);
+
+  model.weeklyWageRoom = 150;
+  const affordableHtml = render(model).html;
+  assert.doesNotMatch(affordableHtml, /data-srw-hire="engineer"[^>]*disabled/);
+  assert.match(affordableHtml, /data-srw-wage-warning hidden/);
+
+  const upgradeHtml = render({
+    weeklyWageRoom: 100,
+    budget: 1000000,
+    totalWage: 150,
+    roles: [role("engineer", "Engineer", 1, [
+      { id: 1, name: "Engineer One", tier: "bad", tierLabel: "Tier I", wage: 150 }
+    ], [
+      { key: "bad", label: "Tier I", fee: 0, wage: 150, desc: "Tier I effect." },
+      { key: "mid", label: "Tier II", fee: 0, wage: 300, desc: "Tier II effect." },
+      { key: "best", label: "Tier III", fee: 0, wage: 550, desc: "Tier III effect." }
+    ])]
+  }).html;
+  assert.match(upgradeHtml, /data-srw-hire="engineer"[^>]*disabled/);
+  assert.match(upgradeHtml, /Not enough weekly wage budget room: \$100 available; this action adds \$150 per week/);
+});
+
+test("Financial Preferences expose both policies only when a Director is hired", () => {
+  const unlocked = render({
+    roles: [],
+    financialPreferencesUnlocked: true,
+    autoManageFinances: true,
+    autoManagePolicy: "transfer-surplus",
+    sendMonthlyExpenseReport: false
+  }).html;
+  assert.match(unlocked, /data-srw-setting="autoManageFinances" checked/);
+  assert.match(unlocked, /value="shortfall"/);
+  assert.match(unlocked, /value="transfer-surplus" selected/);
+  assert.match(unlocked, /data-srw-setting="sendMonthlyExpenseReport"/);
+
+  const locked = render({ roles: [], financialPreferencesUnlocked: false }).html;
+  assert.match(locked, /Hire a Financial Director to unlock Financial Preferences/);
+  assert.doesNotMatch(locked, /data-srw-setting="autoManageFinances"/);
 });
 
 test("a full roster of Tier III scouts only offers the fire action", () => {
@@ -200,17 +264,15 @@ test("Media Trainer preferences expose mutually exclusive auto-acceptance and re
   }).html;
 
   assert.match(html, /Media offer preferences/);
-  assert.match(html, /data-srw-setting="mediaAutoAcceptSafeOffers"/);
-  assert.match(html, /Automatically accept the highest-paying safe media offer/);
-  assert.match(html, /data-srw-setting="mediaAutoAcceptSafeOffers">/);
-  assert.match(html, /data-srw-setting="mediaRecommendSafeOffers" checked/);
-  assert.match(html, /Email me the highest-paying schedule-safe offer for each player \(Recommendation mode; turns off auto-accept\)/);
+  assert.match(html, /data-srw-media-mode/);
+  assert.match(html, /<option value="manual">Manual — I choose whether to accept offers<\/option>/);
+  assert.match(html, /<option value="auto">Automatically accept the highest-paying safe offer<\/option>/);
+  assert.match(html, /<option value="recommend" selected>Email me the highest-paying safe offer for each player<\/option>/);
   assert.match(html, /data-srw-setting="mediaScheduleBlockedReports"/);
   assert.match(html, /data-srw-setting="mediaScheduleBlockedReports" checked/);
   assert.match(html, /Notify me when offers are blocked by the schedule or when players might miss games/);
   assert.match(html, /data-srw-setting="mediaAutoAcceptReports"/);
   assert.match(html, /Report when players are automatically sent on media offers/);
-  assert.match(html, /Recommendation mode and automatic acceptance are mutually exclusive/);
   assert.match(html, /known or uncertain schedule conflicts/);
   const autoHtml = render({
     roles: [],
@@ -218,7 +280,7 @@ test("Media Trainer preferences expose mutually exclusive auto-acceptance and re
     mediaAutoAcceptSafeOffers: true,
     mediaRecommendSafeOffers: false
   }).html;
-  assert.match(autoHtml, /data-srw-setting="mediaRecommendSafeOffers">/);
+  assert.match(autoHtml, /<option value="auto" selected>/);
   const idleHtml = render({
     roles: [],
     mediaPreferencesUnlocked: true,
@@ -228,6 +290,20 @@ test("Media Trainer preferences expose mutually exclusive auto-acceptance and re
   }).html;
   assert.match(idleHtml, /data-srw-setting="mediaScheduleBlockedReports" disabled checked/);
   assert.match(idleHtml, /Enable automatic acceptance or recommendations to receive blocked-offer notifications/);
+
+  const recommendationChange = render({ roles: [], mediaPreferencesUnlocked: true });
+  const target = {
+    value: "recommend",
+    matches: (selector) => selector === "[data-srw-media-mode]"
+  };
+  recommendationChange.listeners.change.forEach((listener) => {
+    listener({ target });
+  });
+  assert.deepEqual(JSON.parse(JSON.stringify(recommendationChange.hubCalls[0][2])), {
+    op: "settings",
+    mediaAutoAcceptSafeOffers: false,
+    mediaRecommendSafeOffers: true
+  });
 });
 
 test("recommendation mail opens the media screen and highlights the referenced offer", () => {
@@ -283,8 +359,8 @@ test("staff tier selectors label facility requirements and disable locked upgrad
     roles: [role("media_trainer", "Media Trainer", 1, [], tiers)]
   }).html;
 
-  assert.match(html, /value="mid">Tier II - Requires Gaming house \(HQ Tier 1\)/);
-  assert.match(html, /value="best" disabled>Tier III - Locked - requires Performance centre \(HQ Tier 4\)/);
+  assert.match(html, /value="mid" data-wage="300">Tier II - Requires Gaming house \(HQ Tier 1\)/);
+  assert.match(html, /value="best" data-wage="550" disabled>Tier III - Locked - requires Performance centre \(HQ Tier 4\)/);
 });
 
 test("grandfathered staff remain visible with a facility warning and disabled upgrade", () => {
@@ -457,7 +533,7 @@ test("Staff Rework displays facility rent without the incompatible Facility Rent
   assert.match(facilitiesWindowHtml(), /<div class="fac-card-foot">/);
 });
 
-test("Notifications Staff Reports tab filters Staff Rework and Youth Academy reports", () => {
+test("Notifications Staff Reports tab filters Staff Rework, Youth Academy, and Finance Director reports", () => {
   const rendered = render({ roles: [] }, null, [
     { id: 1, title: "Playstyle report", data: { staffReworkPlaystyleReport: {} } },
     { id: 2, title: "Youth scouting report", data: { rlcYouthReport: 1 } },
@@ -469,11 +545,12 @@ test("Notifications Staff Reports tab filters Staff Rework and Youth Academy rep
     { id: 8, title: "Non-youth loan offer", data: { rlcStaffLoanOffer: 1 } },
     { id: 9, title: "Ordinary message", type: "news" },
     { id: 10, title: "Media Trainer automation report", data: { staffReworkMediaReport: {} } },
-    { id: 11, title: "Media Trainer recommendations", data: { staffReworkMediaRecommendationReport: { recommendations: [] } } }
+    { id: 11, title: "Media Trainer recommendations", data: { staffReworkMediaRecommendationReport: { recommendations: [] } } },
+    { id: 12, title: "Financial Director report", data: { rlcFinancialDirectorReport: "1:2026-11" } }
   ]);
   const allHtml = rendered.inboxPaneHtml();
-  assert.match(allHtml, /data-srw-inbox-tab="all">All<span class="n">11<\/span>/);
-  assert.match(allHtml, /data-srw-inbox-tab="staff-reports">Staff Reports<span class="n">7<\/span>/);
+  assert.match(allHtml, /data-srw-inbox-tab="all">All<span class="n">12<\/span>/);
+  assert.match(allHtml, /data-srw-inbox-tab="staff-reports">Staff Reports<span class="n">8<\/span>/);
 
   const button = {
     getAttribute: () => "staff-reports",
@@ -495,12 +572,13 @@ test("Notifications Staff Reports tab filters Staff Rework and Youth Academy rep
     "Loan monthly report",
     "Non-youth loan report",
     "Media Trainer automation report",
-    "Media Trainer recommendations"
+    "Media Trainer recommendations",
+    "Financial Director report"
   ]) {
     assert.match(reportsHtml, new RegExp(title));
   }
   assert.doesNotMatch(reportsHtml, /Monthly expense report|Loan offer|Ordinary message|Club Expenses/);
-  assert.equal(rendered.career.inbox.length, 11);
+  assert.equal(rendered.career.inbox.length, 12);
 
   const mediaFilter = {
     value: "media-trainer",

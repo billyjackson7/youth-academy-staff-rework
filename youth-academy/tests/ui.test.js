@@ -95,6 +95,8 @@ test("Club Business, Transfers, and scout mail display Youth Academy content", (
     nextUpgradeCost: 500000,
     budget: 2000000,
     rosterSpace: 7,
+    weeklyWageRoom: 1000,
+    academyContractWage: 100,
     regions: [{ id: "eu", name: "Europe" }, { id: "apac", name: "Asia-Pacific" }],
     countries: [
       { name: "France", region: "eu", regionName: "Europe" },
@@ -293,6 +295,13 @@ test("Club Business, Transfers, and scout mail display Youth Academy content", (
   assert.match(transferHtml, /Found by: Scout A/);
   assert.match(transferHtml, /Playstyle: Bruiser · Ripple 1\.0/);
   assert.match(transferHtml, /Sign 2-year contract/);
+  assert.doesNotMatch(transferHtml, /data-ya-action="contract"[^>]*disabled/);
+  data.weeklyWageRoom = 99;
+  transferHtml = context.transfersHtml();
+  assert.match(transferHtml, /data-ya-action="contract"[^>]*disabled/);
+  assert.match(transferHtml, /Not enough weekly wage budget room to sign Academy prospects/);
+  data.weeklyWageRoom = 1000;
+  transferHtml = context.transfersHtml();
   assert.match(transferHtml, /Paying for a Scout search sends one report/);
   assert.match(transferHtml, /Filter reports by scout/);
   assert.match(transferHtml, /Second Prospect/);

@@ -445,9 +445,34 @@ function styleProfileForPlayer(state, player) {
   return targetStyle ? chooseStyleProfile(random, targetStyle) : null;
 }
 
-function recordExpense(state, amount, note) {
+function notifyStaffReworkFinanceChanged(hub, state) {
+  const engine = hub && hub.engine;
+  if (!engine || typeof engine.staffReworkFinanceChanged !== "function") return;
+  try {
+    engine.staffReworkFinanceChanged(state);
+  } catch (error) {
+    if (typeof hub.log === "function") {
+      hub.log("Youth Academy could not refresh Staff Rework finances: " + error.message);
+    }
+  }
+}
+
+function recordExpense(hub, state, amount, note) {
   if (!Array.isArray(state.ledger)) state.ledger = [];
-  state.ledger.push({ date: state.currentDate || null, kind: "facility", amount: -amount, note });
+  const entry = { date: state.currentDate || null, kind: "facility", amount: -amount, note };
+  state.ledger.push(entry);
+  const engine = hub && hub.engine;
+  if (engine && typeof engine.staffReworkRecordFinancialTransaction === "function") {
+    try {
+      engine.staffReworkRecordFinancialTransaction(
+        state, entry.kind, entry.amount, entry.note, entry.date
+      );
+    } catch (error) {
+      if (typeof hub.log === "function") {
+        hub.log("Youth Academy could not record a Staff Rework finance transaction: " + error.message);
+      }
+    }
+  }
 }
 
 function reportMail(state, report) {
@@ -769,7 +794,7 @@ function processMonthlyRent(hub, state) {
     const budget = Number(team.budget) || 0;
     if (totalDue > 0 && budget >= totalDue) {
       team.budget = Math.round(budget - totalDue);
-      recordExpense(state, totalDue, "Youth Academy rent and upkeep");
+      recordExpense(hub, state, totalDue, "Youth Academy rent and upkeep");
       academy.rentArrears = 0;
     } else if (rent > 0) {
       academy.rentArrears = arrears + rent;
@@ -801,7 +826,7 @@ function buyOrUpgrade(hub, engine, state, operation) {
   academy.tier = nextTier;
   academy.paid = (Number(academy.paid) || 0) + cost;
   if (!academy.rentMonth) academy.rentMonth = monthOf(state.currentDate);
-  recordExpense(state, cost, "Youth Academy Tier " + ["I", "II", "III"][nextTier - 1]);
+  recordExpense(hub, state, cost, "Youth Academy Tier " + ["I", "II", "III"][nextTier - 1]);
   return { ok: true, tier: nextTier, capacity: CAPACITY_BY_TIER[nextTier], cost };
 }
 
@@ -838,7 +863,7 @@ function assignScout(hub, engine, state, payload) {
     return { ok: false, error: "Not enough club budget for this Academy scout search." };
   }
   team.budget = Math.round((Number(team.budget) || 0) - cost);
-  recordExpense(state, cost, "Youth Academy scout search: " +
+  recordExpense(hub, state, cost, "Youth Academy scout search: " +
     (country || resolvedRegion.toUpperCase()) + " (" + SCOUT_TIER_LABELS[scout.tier] + ")");
   const assignment = {
     id: academy.nextScoutId++,
@@ -1821,6 +1846,20 @@ function signYouthContract(hub, engine, state, payload) {
   const academyProspect = academy.academyProspects.find((item) =>
     item && item.id === Number(payload.academyProspectId));
   if (!academyProspect) return { ok: false, error: "This academy player is no longer available." };
+  const wage = 100;
+  if (typeof engine.wageBill !== "function") {
+    return { ok: false, error: "Unable to verify the club's weekly wage budget." };
+  }
+  const wageBudget = Number(team.wageBudget);
+  const wageBill = engine.wageBill(state);
+  const currentWages = Number(wageBill && wageBill.total);
+  if (!Number.isFinite(wageBudget) || !Number.isFinite(currentWages)) {
+    return { ok: false, error: "Unable to verify the club's weekly wage budget." };
+  }
+  const wageRoom = wageBudget - currentWages;
+  if (wageRoom < 0 || wage > wageRoom) {
+    return { ok: false, error: "Not enough weekly wage budget room to sign this prospect." };
+  }
   const home = countryRegions.regionForCountry(academyProspect.nation);
   const isNewImport = home && team.region && regionKey(home) !== regionKey(team.region);
   if (importCount(engine, state, team) + reservedLoanImports(engine, state, team) +
@@ -1828,7 +1867,6 @@ function signYouthContract(hub, engine, state, payload) {
     return { ok: false, error: "The club's import limit is full." };
   }
 
-  const wage = 100;
   const id = nextPlayerId(state);
   const real = state.real === true;
   const styleProfile = academyProspect.styleProfile ||
@@ -1932,6 +1970,15 @@ function passProspect(hub, engine, state, payload) {
 function view(hub, engine, state) {
   const academy = academyData(hub, state);
   const team = currentTeam(engine, state);
+  let weeklyWageRoom = null;
+  if (team && typeof engine.wageBill === "function") {
+    const wageBudget = Number(team.wageBudget);
+    const wageBill = engine.wageBill(state);
+    const currentWages = Number(wageBill && wageBill.total);
+    if (Number.isFinite(wageBudget) && Number.isFinite(currentWages)) {
+      weeklyWageRoom = wageBudget - currentWages;
+    }
+  }
   const staffScouts = staffScoutsFor(hub, state);
   const capacity = CAPACITY_BY_TIER[academy.tier];
   const players = academy.youthIds.map((id) => findPlayer(state, engine, id)).filter((player) => {
@@ -1993,6 +2040,8 @@ function view(hub, engine, state) {
       ? academyPrice(hub, state, UPGRADE_COSTS[academy.tier])
       : null,
     budget: team ? Number(team.budget) || 0 : 0,
+    weeklyWageRoom,
+    academyContractWage: 100,
     rosterSpace: Math.max(0, ROSTER_MAX -
       (team && Array.isArray(team.playerIds) ? team.playerIds.length : 0) -
       (team ? reservedLoanSlots(state, team.id) : 0)),
@@ -2113,6 +2162,7 @@ function install(hub) {
         (typeof hub.has === "function" && !hub.has(state, "youth-academy"))) return;
     try {
       processMonthlyRent(hub, state);
+      notifyStaffReworkFinanceChanged(hub, state);
     } catch (error) {
       hub.log("Youth Academy rent processing failed: " + error.stack);
     }
@@ -2167,6 +2217,7 @@ function install(hub) {
       }
       try {
         processMonthlyRent(hub, state);
+        notifyStaffReworkFinanceChanged(hub, state);
       } catch (error) {
         hub.log("Youth Academy rent processing failed: " + error.stack);
       }
@@ -2286,15 +2337,29 @@ function install(hub) {
     payload = payload && typeof payload === "object" ? payload : {};
     if (!isManager(engine, state)) return { rlc: { ok: false, error: "Youth Academy is only available in Manager Career." } };
     if (payload.op === "buy" || payload.op === "upgrade") {
-      return { rlc: buyOrUpgrade(hub, engine, state, payload.op) };
+      const result = buyOrUpgrade(hub, engine, state, payload.op);
+      if (result.ok) notifyStaffReworkFinanceChanged(hub, state);
+      return { rlc: result };
     }
-    if (payload.op === "assign") return { rlc: assignScout(hub, engine, state, payload) };
+    if (payload.op === "assign") {
+      const result = assignScout(hub, engine, state, payload);
+      if (result.ok) notifyStaffReworkFinanceChanged(hub, state);
+      return { rlc: result };
+    }
     if (payload.op === "unassign") {
       return { rlc: unassignScout(hub, engine, state,
         payload.assignmentId == null ? payload.region : payload.assignmentId) };
     }
-    if (payload.op === "sign") return { rlc: signProspect(hub, engine, state, payload) };
-    if (payload.op === "contract") return { rlc: signYouthContract(hub, engine, state, payload) };
+    if (payload.op === "sign") {
+      const result = signProspect(hub, engine, state, payload);
+      if (result.ok) notifyStaffReworkFinanceChanged(hub, state);
+      return { rlc: result };
+    }
+    if (payload.op === "contract") {
+      const result = signYouthContract(hub, engine, state, payload);
+      if (result.ok) notifyStaffReworkFinanceChanged(hub, state);
+      return { rlc: result };
+    }
     if (payload.op === "loan-list") return { rlc: listYouthPlayerForLoan(hub, engine, state, payload) };
     if (payload.op === "loan-unlist") return { rlc: unlistYouthPlayerForLoan(hub, engine, state, payload) };
     if (payload.op === "loan-accept") return { rlc: acceptYouthLoanOffer(hub, engine, state, payload) };

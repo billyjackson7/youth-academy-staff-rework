@@ -5,6 +5,9 @@ const loanSystem = require("./loan-system");
 
 const TIER_ORDER = ["bad", "mid", "best"];
 const TIER_LABELS = { bad: "Tier I", mid: "Tier II", best: "Tier III" };
+const FINANCIAL_DIRECTOR_ROLE = "financial_director";
+const FINANCIAL_POLICY_KEYS = ["shortfall", "transfer-surplus"];
+const FINANCIAL_LEDGER_LIMIT = 1000;
 const HQ_FACILITY_NAMES = {
   1: "Gaming house",
   2: "Bootcamp house",
@@ -44,6 +47,7 @@ const PLAYSTYLE_OPTIONS = [
 ];
 const PLAYSTYLE_IDS = PLAYSTYLE_OPTIONS.map((style) => style.id);
 const PLAYSTYLE_CACHE = new WeakMap();
+let autoApplyingFinancialBudget = false;
 
 const ROLES = {
   scout: {
@@ -143,6 +147,17 @@ const ROLES = {
       bad: { wage: 5500, realWage: 180, fee: 0, realFee: 0, activeLoans: 2, desc: "Allows 2 active loans combined. Per completed host fixture, youth: 30% chance of +0.05 after a win / 15% after a loss; non-youth: 20% chance of +0.02 after a win / 10% after a loss. Appearance is not required; growth stops at reachable potential and 99." },
       mid: { wage: 11500, realWage: 370, fee: 0, realFee: 0, activeLoans: 3, desc: "Allows 3 active loans combined. Per completed host fixture, youth: 40% chance of +0.05 after a win / 20% after a loss; non-youth: 30% chance of +0.02 after a win / 15% after a loss. Appearance is not required; growth stops at reachable potential and 99." },
       best: { wage: 21500, realWage: 700, fee: 4400000, realFee: 200000, activeLoans: 5, desc: "Allows 5 active loans combined. Per completed host fixture, youth: 50% chance of +0.05 after a win / 25% after a loss; non-youth: 40% chance of +0.02 after a win / 20% after a loss. Appearance is not required; growth stops at reachable potential and 99." }
+    }
+  },
+  financial_director: {
+    name: "Financial Director",
+    max: 1,
+    summary: "Reduces player and content-creator wage demands during new negotiations. Financial Preferences can automatically manage the budget split and send monthly expense reports.",
+    names: ["Elena Cross", "Marcus Vale", "Nadia Laurent", "Theo Mercer", "Amara Wells", "Julian Park", "Mira Bennett", "Rafael Quinn", "Sana Reed", "Dorian Chen"],
+    tiers: {
+      bad: { wage: 5000, realWage: 175, fee: 0, realFee: 0, negotiationDiscount: 0.05, desc: "Reduces player demands on new contracts and renewals by 5%, and content-creator demands by 5% when a new DM is opened. Existing DMs and your entered offers are unchanged." },
+      mid: { wage: 11000, realWage: 350, fee: 0, realFee: 0, negotiationDiscount: 0.10, desc: "Reduces player demands on new contracts and renewals by 10%, and content-creator demands by 10% when a new DM is opened. Existing DMs and your entered offers are unchanged." },
+      best: { wage: 21000, realWage: 680, fee: 4000000, realFee: 184000, negotiationDiscount: 0.15, desc: "Reduces player demands on new contracts and renewals by 15%, and content-creator demands by 15% when a new DM is opened. Existing DMs and your entered offers are unchanged." }
     }
   }
 };
@@ -352,9 +367,50 @@ function teamFor(engine, state) {
     : null;
 }
 
+function weeklyWageRoom(engine, state, team) {
+  if (!team || typeof engine.wageBill !== "function") return null;
+  const budget = Number(team.wageBudget);
+  const bill = engine.wageBill(state);
+  const total = Number(bill && bill.total);
+  return Number.isFinite(budget) && Number.isFinite(total) ? budget - total : null;
+}
+
 function staffFor(state) {
   if (!Array.isArray(state.staff)) state.staff = [];
   return state.staff;
+}
+
+function financialDirectorFor(state) {
+  const roster = staffFor(state);
+  const kept = [];
+  let director = null;
+  for (const member of roster) {
+    if (!member || member.role !== FINANCIAL_DIRECTOR_ROLE) {
+      kept.push(member);
+      continue;
+    }
+    const id = Number(member.id);
+    const wage = Number(member.wage);
+    const duplicateId = roster.some((other) =>
+      other !== member && other && Number(other.id) === id);
+    const tierValid = !!(ROLES[FINANCIAL_DIRECTOR_ROLE].tiers[member.tier]);
+    const valid = Number.isInteger(id) && id > 0 && !duplicateId &&
+      typeof member.name === "string" && !!member.name.trim() &&
+      tierValid && member.wage !== null && member.wage !== undefined && member.wage !== "" &&
+      Number.isFinite(wage) && wage >= 0;
+    if (!valid || director) continue;
+    member.id = id;
+    director = member;
+    kept.push(member);
+  }
+  if (kept.length !== roster.length) state.staff = kept;
+  return director;
+}
+
+function financialDirectorDiscount(state) {
+  const director = financialDirectorFor(state);
+  const tier = director && ROLES[FINANCIAL_DIRECTOR_ROLE].tiers[director.tier];
+  return tier ? tier.negotiationDiscount : 0;
 }
 
 function addonData(hub, state) {
@@ -378,6 +434,12 @@ function addonData(hub, state) {
   if (typeof data.skipCapped !== "boolean") data.skipCapped = false;
   for (const key of MEDIA_OFFER_SETTING_KEYS) {
     if (typeof data[key] !== "boolean") data[key] = false;
+  }
+  if (typeof data.autoManageFinances !== "boolean") data.autoManageFinances = false;
+  if (typeof data.sendMonthlyExpenseReport !== "boolean") data.sendMonthlyExpenseReport = false;
+  if (!FINANCIAL_POLICY_KEYS.includes(data.autoManagePolicy)) data.autoManagePolicy = "shortfall";
+  if (!Number.isInteger(data.financialReportSequence) || data.financialReportSequence < 1) {
+    data.financialReportSequence = 1;
   }
   if (!Array.isArray(data.mediaScheduleNotifiedOffers)) data.mediaScheduleNotifiedOffers = [];
   if (!Array.isArray(data.mediaRecommendedOfferIds)) data.mediaRecommendedOfferIds = [];
@@ -479,6 +541,14 @@ function feeFor(engine, state, role, tier) {
   return isRealMoney(engine, state) ? def.realFee : def.fee;
 }
 
+function reduceNegotiatedWage(engine, state, requested) {
+  const discount = financialDirectorDiscount(state);
+  const amount = Number(requested);
+  if (!discount || !Number.isFinite(amount) || amount <= 0) return requested;
+  const increment = isRealMoney(engine, state) ? 50 : 500;
+  return Math.max(0, Math.round(amount * (1 - discount) / increment) * increment);
+}
+
 function recordLedger(engine, state, kind, amount, note) {
   if (typeof engine.pushLedger === "function") {
     engine.pushLedger(state, kind, amount, note);
@@ -486,6 +556,435 @@ function recordLedger(engine, state, kind, amount, note) {
   }
   if (!Array.isArray(state.ledger)) state.ledger = [];
   state.ledger.push({ date: state.currentDate || null, kind, amount, note: note || "" });
+}
+
+function validMonth(value) {
+  return /^\d{4}-\d{2}$/.test(String(value || ""));
+}
+
+function monthOfDate(value) {
+  return validDate(value) ? String(value).slice(0, 7) : null;
+}
+
+function isNextMonth(previous, current) {
+  if (!validMonth(previous) || !validMonth(current)) return false;
+  const date = new Date(previous + "-01T00:00:00Z");
+  date.setUTCMonth(date.getUTCMonth() + 1);
+  return date.toISOString().slice(0, 7) === current;
+}
+
+function finiteOrNull(value) {
+  const number = Number(value);
+  return Number.isFinite(number) ? number : null;
+}
+
+function financialSnapshot(engine, state) {
+  const team = teamFor(engine, state);
+  if (!team) return null;
+  const bill = typeof engine.wageBill === "function" ? engine.wageBill(state) : null;
+  return {
+    date: validDate(state.currentDate) ? state.currentDate : null,
+    teamId: String(team.id),
+    transferBudget: finiteOrNull(team.budget),
+    wageBudget: finiteOrNull(team.wageBudget),
+    payroll: bill && typeof bill === "object" ? {
+      players: finiteOrNull(bill.players),
+      staff: finiteOrNull(bill.staff),
+      creators: finiteOrNull(bill.creators),
+      total: finiteOrNull(bill.total)
+    } : null
+  };
+}
+
+function startFinancialReport(hub, engine, state, openingSnapshot) {
+  const data = addonData(hub, state);
+  const month = monthOfDate(state.currentDate);
+  if (!month) return null;
+  const snapshot = openingSnapshot || financialSnapshot(engine, state);
+  data.financialReport = {
+    month,
+    opening: snapshot,
+    closing: snapshot,
+    entries: [],
+    pendingEntries: [],
+    droppedEntries: 0
+  };
+  if (!Array.isArray(data.financialReportSent)) data.financialReportSent = [];
+  return data.financialReport;
+}
+
+function financeCategory(kind, note) {
+  const category = String(kind || "").toLowerCase();
+  const detail = String(note || "").toLowerCase();
+  if (category === "wages") {
+    if (detail.indexOf("staff rework wages") >= 0) return "Staff wages";
+    if (detail.indexOf("youth academy") >= 0) return "Youth Academy wages";
+    return "Recorded payroll charges (not full payroll)";
+  }
+  if (category === "transfer" || detail.indexOf("transfer fee") >= 0) return "Player transfer fees";
+  if (category === "contract" || detail.indexOf("contract signing") >= 0) return "Contract costs";
+  if (category === "medical" || detail.indexOf("medical") >= 0) return "Medical costs";
+  if (category === "travel" || detail.indexOf("travel") >= 0) return "Travel costs";
+  if (category === "marketing" || category === "commercial" ||
+      detail.indexOf("marketing") >= 0 || detail.indexOf("commercial") >= 0) {
+    return "Marketing and commercial costs";
+  }
+  if (category === "scout" || detail.indexOf("scout search") >= 0 ||
+      detail.indexOf("recruitment") >= 0) return "Recruitment and scouting costs";
+  if (category === "loan" || detail.indexOf("loan") >= 0) return "Loan and salary-share costs";
+  if (category === "facility") {
+    if (detail.indexOf("youth academy") >= 0 && detail.indexOf("rent") >= 0) return "Academy rent";
+    if (detail.indexOf("youth academy") >= 0 && detail.indexOf("search") >= 0) return "Academy scouting";
+    if (detail.indexOf("youth academy") >= 0) return "Academy facility costs";
+    if (detail.indexOf("rent") >= 0 || detail.indexOf("upkeep") >= 0) return "Facility rent";
+    if (detail.indexOf("upgrade") >= 0) return "Facility upgrades";
+    return "Facility costs";
+  }
+  if (category === "staff") return "Staff signing costs";
+  if (category === "bet" || category === "betting") return "Betting";
+  return "Other recorded club transactions";
+}
+
+function recordFinancialTransaction(hub, engine, state, kind, amount, note, date) {
+  if (!isManager(engine, state)) return;
+  const director = financialDirectorFor(state);
+  if (!director) return;
+  const data = addonData(hub, state);
+  if (!data.sendMonthlyExpenseReport) return;
+  const value = Number(amount);
+  const month = monthOfDate(date || state.currentDate);
+  if (!Number.isFinite(value) || value === 0 || !month) return;
+  let tracking = data.financialReport;
+  if (!tracking || typeof tracking !== "object" || !validMonth(tracking.month)) {
+    tracking = startFinancialReport(hub, engine, state);
+  }
+  if (!tracking) return;
+  const entry = {
+    month,
+    date: validDate(date || state.currentDate) ? (date || state.currentDate) : null,
+    kind: String(kind || "other"),
+    category: financeCategory(kind, note),
+    amount: Math.round(value),
+    note: typeof note === "string" ? note.slice(0, 200) : ""
+  };
+  if (!Number.isInteger(data.financialReportSequence)) data.financialReportSequence = 1;
+  entry.id = data.financialReportSequence++;
+  const target = month === tracking.month ? tracking.entries : tracking.pendingEntries;
+  if (!Array.isArray(target)) return;
+  if (target.length >= FINANCIAL_LEDGER_LIMIT) {
+    tracking.droppedEntries = (Number(tracking.droppedEntries) || 0) + 1;
+    return;
+  }
+  target.push(entry);
+}
+
+function formatFinancialMoney(engine, amount) {
+  if (typeof engine.fmtMoney === "function") return engine.fmtMoney(amount);
+  return "$" + Math.round(Number(amount) || 0).toLocaleString("en-US");
+}
+
+function formatFinancialPayroll(engine, amount) {
+  return amount == null ? "Unavailable" : formatFinancialMoney(engine, amount) + " / week";
+}
+
+function financialReportBody(engine, tracking, closing) {
+  const opening = tracking.opening || {};
+  const lines = Array.isArray(tracking.entries) ? tracking.entries : [];
+  const totals = new Map();
+  let recordedNet = 0;
+  let recordedExpenses = 0;
+  for (const entry of lines) {
+    if (!entry || !Number.isFinite(Number(entry.amount))) continue;
+    const amount = Number(entry.amount);
+    recordedNet += amount;
+    if (amount < 0) {
+      recordedExpenses += -amount;
+      totals.set(entry.category || "Other recorded club transactions",
+        (totals.get(entry.category || "Other recorded club transactions") || 0) - amount);
+    }
+  }
+  const sorted = Array.from(totals.entries()).sort((a, b) => b[1] - a[1]);
+  const top = sorted.slice(0, 3);
+  const categoryLines = sorted.length
+    ? sorted.map(([name, amount]) => "- " + name + ": " + formatFinancialMoney(engine, amount))
+    : ["- No expense transactions were recorded in the available ledger for this month."];
+  const topLines = top.length
+    ? top.map(([name, amount]) => "- " + name + ": " + formatFinancialMoney(engine, amount))
+    : ["- No recorded expenses."];
+  const transferChange = Number.isFinite(Number(opening.transferBudget)) &&
+    Number.isFinite(Number(closing && closing.transferBudget))
+    ? Number(closing.transferBudget) - Number(opening.transferBudget)
+    : null;
+  const ledgerNet = recordedNet;
+  const unexplained = transferChange == null ? null : transferChange - ledgerNet;
+  const payroll = closing && closing.payroll;
+  const transferText = (value) => value == null ? "Unavailable" : formatFinancialMoney(engine, value);
+  return [
+    "This month's overview",
+    "Recorded expenses: " + formatFinancialMoney(engine, recordedExpenses) + ".",
+    "Wages paid this month: The game does not provide a complete total.",
+    "Current weekly payroll at month end — players: " + formatFinancialPayroll(engine, payroll && payroll.players) +
+      "; staff: " + formatFinancialPayroll(engine, payroll && payroll.staff) +
+      "; creators: " + formatFinancialPayroll(engine, payroll && payroll.creators) + ".",
+    "",
+    "Top expenses",
+    topLines.join("\n"),
+    "",
+    "Category totals",
+    categoryLines.join("\n"),
+    "",
+    "Budget movement",
+    "Transfer allocation: " + transferText(opening.transferBudget) + " → " +
+      transferText(closing && closing.transferBudget) + ".",
+    "Weekly wage budget: " + transferText(opening.wageBudget) + " → " +
+      transferText(closing && closing.wageBudget) + ".",
+    "",
+    "Bank movement",
+    "A separate bank balance is not exposed by the game API. Transfer allocation change: " +
+      (transferChange == null ? "Unavailable" : formatFinancialMoney(engine, transferChange)) + ".",
+    "",
+    "Untracked balance changes",
+    unexplained == null
+      ? "Could not compare the observed transfer allocation with ledger activity."
+      : "Observed transfer allocation change minus recorded ledger net: " +
+        formatFinancialMoney(engine, unexplained) + ".",
+    "",
+    "About this report",
+    "Only expenses recorded by the game while this report was enabled are included. " +
+      "Some wage payments are not recorded, so the payroll above is the weekly amount at month end, " +
+      "not wages paid during the month. Unrecognized expenses are grouped as Other. " +
+      "Loan salary shares paid by another club are excluded unless recorded as a club expense." +
+      (Number(tracking.droppedEntries) > 0
+        ? " Some recorded expenses were omitted because the report's transaction limit was reached."
+        : "")
+  ].join("\n");
+}
+
+function sendFinancialReport(hub, engine, state, tracking, closing) {
+  if (!Array.isArray(state.inbox)) {
+    if (typeof hub.log === "function") hub.log("Staff Rework could not send the Financial Director report: inbox is unavailable.");
+    return false;
+  }
+  const pushInbox = typeof engine.pushInbox === "function"
+    ? engine.pushInbox
+    : typeof hub.get === "function" ? hub.get("league", "pushInbox") : null;
+  if (typeof pushInbox !== "function") {
+    if (typeof hub.log === "function") hub.log("Staff Rework could not send the Financial Director report: inbox API is unavailable.");
+    return false;
+  }
+  const clubId = String(state.userTeamId);
+  const reportKey = clubId + ":" + tracking.month;
+  const data = addonData(hub, state);
+  if (!Array.isArray(data.financialReportSent)) data.financialReportSent = [];
+  if (data.financialReportSent.includes(reportKey)) return true;
+  const maxId = state.inbox.reduce((max, message) =>
+    Math.max(max, Number(message && message.id) || 0), 0);
+  if (!Number.isInteger(state.nextId) || state.nextId <= maxId) state.nextId = maxId + 1;
+  try {
+    pushInbox.call(engine, state, {
+      type: "board",
+      title: "Financial Director - Monthly Expense Report",
+      body: financialReportBody(engine, tracking, closing),
+      data: { rlcFinancialDirectorReport: reportKey }
+    });
+  } catch (error) {
+    if (typeof hub.log === "function") {
+      hub.log("Staff Rework could not send the Financial Director report: " + error.message);
+    }
+    return false;
+  }
+  if (!state.inbox.some((message) =>
+    message && message.data && message.data.rlcFinancialDirectorReport === reportKey)) {
+    if (typeof hub.log === "function") hub.log("Staff Rework inbox API did not retain the Financial Director report.");
+    return false;
+  }
+  data.financialReportSent.push(reportKey);
+  if (data.financialReportSent.length > 120) {
+    data.financialReportSent.splice(0, data.financialReportSent.length - 120);
+  }
+  return true;
+}
+
+function processFinancialReportMonth(hub, engine, state) {
+  const data = addonData(hub, state);
+  if (!data.sendMonthlyExpenseReport || !financialDirectorFor(state)) return;
+  const currentMonth = monthOfDate(state.currentDate);
+  if (!currentMonth) return;
+  let tracking = data.financialReport;
+  if (!tracking || typeof tracking !== "object" || !validMonth(tracking.month)) {
+    startFinancialReport(hub, engine, state);
+    return;
+  }
+  if (tracking.month !== currentMonth) {
+    const normalRollover = isNextMonth(tracking.month, currentMonth);
+    if (normalRollover) {
+      const closing = tracking.closing || financialSnapshot(engine, state);
+      if (!sendFinancialReport(hub, engine, state, tracking, closing)) return;
+      const opening = closing || financialSnapshot(engine, state);
+      const next = startFinancialReport(hub, engine, state, opening);
+      if (next && Array.isArray(tracking.pendingEntries)) {
+        next.entries = tracking.pendingEntries.filter((entry) => entry && entry.month === currentMonth);
+      }
+    } else {
+      if (typeof hub.log === "function") {
+        hub.log("Staff Rework skipped a missed Financial Director report period to avoid stale inbox mail.");
+      }
+      const pending = Array.isArray(tracking.pendingEntries)
+        ? tracking.pendingEntries.filter((entry) => entry && entry.month === currentMonth)
+        : [];
+      const next = startFinancialReport(hub, engine, state);
+      if (next) next.entries = pending;
+    }
+    return;
+  }
+  tracking.closing = financialSnapshot(engine, state);
+}
+
+function disableFinancialPreferences(hub, state) {
+  const data = addonData(hub, state);
+  data.autoManageFinances = false;
+  data.sendMonthlyExpenseReport = false;
+  delete data.financialReport;
+}
+
+function syncFinancialPreferences(hub, engine, state) {
+  const data = addonData(hub, state);
+  if (!financialDirectorFor(state)) {
+    if (data.autoManageFinances || data.sendMonthlyExpenseReport) {
+      data.autoManageFinances = false;
+      data.sendMonthlyExpenseReport = false;
+      delete data.financialReport;
+    }
+    return false;
+  }
+  if (data.sendMonthlyExpenseReport) {
+    const tracking = data.financialReport;
+    if (!tracking || !validMonth(tracking.month)) {
+      startFinancialReport(hub, engine, state);
+    }
+  }
+  return true;
+}
+
+function financeSignature(engine, state, team) {
+  const bill = typeof engine.wageBill === "function" ? engine.wageBill(state) : null;
+  return [
+    team && team.id,
+    Number(team && team.budget),
+    Number(team && team.wageBudget),
+    Number(bill && bill.players),
+    Number(bill && bill.staff),
+    Number(bill && bill.creators),
+    Number(bill && bill.total)
+  ].join("|");
+}
+
+function simulateTransferBudget(engine, state, team, split, requestedTransfer) {
+  const real = isRealMoney(engine, state);
+  const weeks = Number(engine.BUDGET_WEEKS) || 52;
+  const transferStep = real ? 1000 : 10000;
+  const quantizedTransfer = real
+    ? Math.floor(requestedTransfer / transferStep) * transferStep
+    : Math.round(requestedTransfer / transferStep) * transferStep;
+  const target = clamp(quantizedTransfer,
+    0, Number(split.maxTransfer));
+  const delta = target - Number(team.budget);
+  let weeklyChange = real
+    ? Math.round(delta / weeks / 50) * 50
+    : Math.floor(delta / weeks / 1000) * 1000;
+  const maximumChange = Math.round((Number(team.wageBudget) - Number(split.committed)) / 1000) * 1000;
+  if (weeklyChange > maximumChange) weeklyChange = maximumChange;
+  return {
+    transfer: target,
+    wage: Number(team.wageBudget) - weeklyChange
+  };
+}
+
+function autoManageBudget(engine, state, policy) {
+  if (!isManager(engine, state)) return { ok: false, error: "Auto-manage Finances is only available in Manager Career." };
+  const team = teamFor(engine, state);
+  if (!team) return { ok: false, error: "No club found for Auto-manage Finances." };
+  if (team.orgless) {
+    return { ok: false, error: "Auto-manage Finances is unavailable for Orgless clubs." };
+  }
+  if (typeof engine.budgetSplit !== "function" ||
+      typeof engine.setTransferBudget !== "function" ||
+      typeof engine.wageBill !== "function") {
+    return { ok: false, error: "The game's budget or payroll API is unavailable." };
+  }
+  const split = engine.budgetSplit(state);
+  const bill = engine.wageBill(state);
+  const fullPayroll = Number(bill && bill.total);
+  const currentTransfer = Number(team.budget);
+  const currentWage = Number(team.wageBudget);
+  if (!split || !Number.isFinite(fullPayroll) || fullPayroll < 0 ||
+      !Number.isFinite(currentTransfer) || !Number.isFinite(currentWage) ||
+      !Number.isFinite(Number(split.committed)) || !Number.isFinite(Number(split.maxTransfer))) {
+    return { ok: false, error: "The club's full payroll and budget split could not be verified." };
+  }
+  const real = isRealMoney(engine, state);
+  const transferStep = real ? 1000 : 10000;
+  const wageStep = real ? 50 : 1000;
+  const minimumWage = Math.max(wageStep, Math.ceil(fullPayroll / wageStep) * wageStep);
+  const minimumTransfer = transferStep;
+  let targetWage = currentWage;
+  if (policy === "transfer-surplus") {
+    targetWage = minimumWage;
+  } else if (currentWage < fullPayroll) {
+    targetWage = minimumWage;
+  } else {
+    return { ok: true, unchanged: true };
+  }
+  const weeks = Number(engine.BUDGET_WEEKS) || 52;
+  let targetTransfer = currentTransfer + (currentWage - targetWage) * weeks;
+  if (currentTransfer <= 0 && targetTransfer < minimumTransfer) {
+    targetTransfer = minimumTransfer;
+  }
+  const predicted = simulateTransferBudget(engine, state, team, split, targetTransfer);
+  if (predicted.transfer < minimumTransfer || predicted.wage <= 0 ||
+      predicted.wage < fullPayroll) {
+    return { ok: false, error: "The current allocation cannot keep full payroll covered while both budgets stay positive." };
+  }
+  if (predicted.transfer === currentTransfer && predicted.wage === currentWage) {
+    return { ok: true, unchanged: true };
+  }
+  let result;
+  autoApplyingFinancialBudget = true;
+  try {
+    result = engine.setTransferBudget(state, predicted.transfer);
+  } catch (error) {
+    return { ok: false, error: "The game's budget split could not be applied: " + error.message };
+  } finally {
+    autoApplyingFinancialBudget = false;
+  }
+  const appliedSplit = result && result.ok && result.split;
+  const appliedBudget = appliedSplit && Number(appliedSplit.transfer);
+  const appliedWage = appliedSplit && Number(appliedSplit.wage);
+  if (!result || !result.ok || !Number.isFinite(appliedBudget) ||
+      !Number.isFinite(appliedWage) || appliedBudget < minimumTransfer ||
+      appliedWage <= 0 || appliedWage < fullPayroll) {
+    return {
+      ok: false,
+      error: result && result.error || "The game did not confirm a safe budget split."
+    };
+  }
+  return { ok: true, split: appliedSplit };
+}
+
+function recalculateFinances(hub, engine, state, force) {
+  if (!isManager(engine, state) || !financialDirectorFor(state)) return;
+  const data = addonData(hub, state);
+  if (!data.autoManageFinances) return;
+  const team = teamFor(engine, state);
+  if (!team) return;
+  const signature = financeSignature(engine, state, team) + "|" + data.autoManagePolicy;
+  if (!force && signature === data.lastFinancialAutoManageSignature) return;
+  const result = autoManageBudget(engine, state, data.autoManagePolicy);
+  if (!result.ok && typeof hub.log === "function") {
+    hub.log("Staff Rework Auto-manage Finances failed: " + result.error);
+  }
+  data.lastFinancialAutoManageSignature = financeSignature(engine, state, team) +
+    "|" + data.autoManagePolicy;
 }
 
 function chooseName(state, role) {
@@ -499,6 +998,7 @@ function chooseName(state, role) {
 function hire(hub, engine, state, command) {
   if (!isManager(engine, state)) return { ok: false, error: "Staff management is only available in Manager Career." };
   restoreOrglessStaff(hub, engine, state);
+  financialDirectorFor(state);
   command = command || {};
   const role = String(command.role || "");
   const tier = String(command.tier || "");
@@ -531,6 +1031,15 @@ function hire(hub, engine, state, command) {
 
   const team = teamFor(engine, state);
   if (!team) return { ok: false, error: "No club found." };
+  const room = weeklyWageRoom(engine, state, team);
+  if (room == null) {
+    return { ok: false, error: "Unable to verify the club's weekly wage budget." };
+  }
+  const wage = wageFor(engine, state, role, tier);
+  const replacedWage = target ? Number(target.wage) || 0 : 0;
+  if (room < 0 || wage - replacedWage > room) {
+    return { ok: false, error: "Not enough weekly wage budget room for this staff change." };
+  }
   const fee = feeFor(engine, state, role, tier);
   if (fee > 0 && (team.budget || 0) < fee) {
     return { ok: false, error: "Not enough club budget for the signing fee." };
@@ -547,7 +1056,7 @@ function hire(hub, engine, state, command) {
   if (target) {
     target.name = name;
     target.tier = tier;
-    target.wage = wageFor(engine, state, role, tier);
+    target.wage = wage;
     target.hiredOn = state.currentDate || null;
   } else {
     const listAll = staffFor(state);
@@ -557,7 +1066,7 @@ function hire(hub, engine, state, command) {
       role,
       tier,
       name,
-      wage: wageFor(engine, state, role, tier),
+      wage,
       hiredOn: state.currentDate || null
     });
   }
@@ -571,6 +1080,7 @@ function hire(hub, engine, state, command) {
 function fire(engine, state, staffId, hub) {
   if (!isManager(engine, state)) return { ok: false, error: "Staff management is only available in Manager Career." };
   if (hub) restoreOrglessStaff(hub, engine, state);
+  financialDirectorFor(state);
   const list = staffFor(state);
   const index = list.findIndex((member) => member && member.id === Number(staffId) && ROLES[member.role]);
   if (index < 0) return { ok: false, error: "Staff member not found." };
@@ -585,6 +1095,9 @@ function fire(engine, state, staffId, hub) {
     return { ok: false, error: member.name + " is currently scouting. Recall them first." };
   }
   list.splice(index, 1);
+  if (member.role === FINANCIAL_DIRECTOR_ROLE && hub) {
+    disableFinancialPreferences(hub, state);
+  }
   if (hub) persistOrglessStaff(hub, engine, state);
   return { ok: true };
 }
@@ -597,6 +1110,7 @@ function effectiveCooldown(engine, state) {
 
 function reportFor(hub, state, engine) {
   restoreOrglessStaff(hub, engine, state);
+  const financialPreferencesUnlocked = syncFinancialPreferences(hub, engine, state);
   const data = addonData(hub, state);
   const real = isRealMoney(engine, state);
   const facility = state.facility || null;
@@ -644,11 +1158,13 @@ function reportFor(hub, state, engine) {
   const engineer = roleEffect(state, "engineer");
   const rent = Math.round(baseRent * (1 - (engineer ? engineer.tier.discount : 0)));
   const team = teamFor(engine, state);
+  const room = weeklyWageRoom(engine, state, team);
   return {
     roles,
     roster: members,
     budget: team ? Number(team.budget) || 0 : 0,
     totalWage: members.reduce((sum, member) => sum + member.wage, 0),
+    weeklyWageRoom: room,
     realMoney: real,
     trainingCooldown: effectiveCooldown(engine, state),
     autoTrainUnlocked: !!assistantCoach,
@@ -664,6 +1180,10 @@ function reportFor(hub, state, engine) {
     mediaAutoAcceptReports: !!data.mediaAutoAcceptReports,
     mediaPreferencesUnlocked: !!roleEffect(state, "media_trainer"),
     mediaRecommendedOfferIds: data.mediaRecommendedOfferIds.slice(),
+    financialPreferencesUnlocked,
+    autoManageFinances: !!data.autoManageFinances,
+    sendMonthlyExpenseReport: !!data.sendMonthlyExpenseReport,
+    autoManagePolicy: data.autoManagePolicy,
     playstyleFocus: data.playstyleFocus,
     playstyleOptions: PLAYSTYLE_OPTIONS,
     monthlyRent: rent,
@@ -1343,6 +1863,101 @@ function install(hub) {
     if (result === false) throw new Error("Staff Rework failed to install beta.35 league hook: " + name);
   }
 
+  function replaceOptionalLeague(name, handler) {
+    if (typeof hub.get !== "function" || typeof hub.replace !== "function" ||
+        typeof hub.get("league", name) !== "function") {
+      hub.log("Staff Rework: optional beta.35 league hook unavailable: " + name);
+      return false;
+    }
+    const result = hub.replace("league", name, (original) => {
+      if (typeof original !== "function") {
+        throw new Error("Staff Rework could not wrap beta.35 league function: " + name);
+      }
+      return function () {
+        return handler.call(this, original, arguments);
+      };
+    });
+    if (result === false) hub.log("Staff Rework: failed to install optional league hook: " + name);
+    return result !== false;
+  }
+
+  replaceOptionalLeague("contractInfo", function (original, args) {
+    const result = original.apply(this, args);
+    const state = args[0];
+    if (!result || result.error || !isManager(engine, state) ||
+        !financialDirectorFor(state)) return result;
+    const requested = Number(result.demand);
+    if (!Number.isFinite(requested)) return result;
+    const demand = reduceNegotiatedWage(engine, state, requested);
+    return demand === requested ? result : Object.assign({}, result, { demand });
+  });
+
+  replaceOptionalLeague("creatorDemand", function (original, args) {
+    const requested = original.apply(this, args);
+    const state = args[0];
+    if (!isManager(engine, state)) return requested;
+    const discount = financialDirectorDiscount(state);
+    const amount = Number(requested);
+    if (!discount || !Number.isFinite(amount) || amount <= 0) return requested;
+    return Math.max(1, Math.round(amount * (1 - discount)));
+  });
+
+  replaceOptionalLeague("attemptContract", function (original, args) {
+    const result = original.apply(this, args);
+    if (result && result.ok) recalculateFinances(hub, engine, args[0], false);
+    return result;
+  });
+
+  replaceOptionalLeague("pushLedger", function (original, args) {
+    const result = original.apply(this, args);
+    try {
+      recordFinancialTransaction(hub, engine, args[0], args[1], args[2], args[3],
+        args[0] && args[0].currentDate);
+    } catch (error) {
+      hub.log("Staff Rework financial ledger tracking failed: " + error.message);
+    }
+    return result;
+  });
+
+  replaceOptionalLeague("setTransferBudget", function (original, args) {
+    const state = args[0];
+    const before = teamFor(engine, state);
+    const oldTransfer = Number(before && before.budget);
+    const oldWage = Number(before && before.wageBudget);
+    const result = original.apply(this, args);
+    const after = teamFor(engine, state);
+    const changed = after && (Number(after.budget) !== oldTransfer ||
+      Number(after.wageBudget) !== oldWage);
+    if (result !== false && !(result && result.ok === false) && changed &&
+        !autoApplyingFinancialBudget && isManager(engine, state) && financialDirectorFor(state)) {
+      const data = addonData(hub, state);
+      if (data.autoManageFinances) {
+        data.lastFinancialAutoManageSignature = financeSignature(engine, state, after) +
+          "|" + data.autoManagePolicy;
+      }
+    }
+    return result;
+  });
+
+  replaceOptionalLeague("completeTransfer", function (original, args) {
+    const result = original.apply(this, args);
+    if (result !== false && !(result && result.ok === false)) {
+      recalculateFinances(hub, engine, args[0], false);
+    }
+    return result;
+  });
+
+  if (typeof engine.staffReworkFinanceChanged !== "function") {
+    engine.staffReworkFinanceChanged = function (state) {
+      recalculateFinances(hub, engine, state, false);
+    };
+  }
+  if (typeof engine.staffReworkRecordFinancialTransaction !== "function") {
+    engine.staffReworkRecordFinancialTransaction = function (state, kind, amount, note, date) {
+      recordFinancialTransaction(hub, engine, state, kind, amount, note, date);
+    };
+  }
+
   const baseFacilityCost = engine.facilityUpgradeCost;
   clubBusinessCompat.install(hub, engine, {
     isManager: (state) => isManager(engine, state),
@@ -1770,6 +2385,9 @@ function install(hub) {
     processWages(hub, engine, state);
     runAutoTraining(hub, engine, state, random);
     persistOrglessStaff(hub, engine, state);
+    syncFinancialPreferences(hub, engine, state);
+    processFinancialReportMonth(hub, engine, state);
+    recalculateFinances(hub, engine, state, false);
     return result;
   }, true);
 
@@ -1803,16 +2421,32 @@ function install(hub) {
         !TRAINING_STRATEGIES.includes(command.trainingStrategy);
       const invalidMediaSetting = MEDIA_OFFER_SETTING_KEYS.some((key) =>
         Object.prototype.hasOwnProperty.call(command, key) && typeof command[key] !== "boolean");
+      const financialSettingKeys = ["autoManageFinances", "sendMonthlyExpenseReport"];
+      const invalidFinancialSetting = financialSettingKeys.some((key) =>
+        Object.prototype.hasOwnProperty.call(command, key) && typeof command[key] !== "boolean") ||
+        (Object.prototype.hasOwnProperty.call(command, "autoManagePolicy") &&
+          !FINANCIAL_POLICY_KEYS.includes(command.autoManagePolicy));
+      const editsFinancialSettings = financialSettingKeys.some((key) =>
+        Object.prototype.hasOwnProperty.call(command, key)) ||
+        Object.prototype.hasOwnProperty.call(command, "autoManagePolicy");
       const editsMediaSettings = MEDIA_OFFER_SETTING_KEYS.some((key) =>
         Object.prototype.hasOwnProperty.call(command, key));
+      const requestsFinancialFeature = command.autoManageFinances === true ||
+        command.sendMonthlyExpenseReport === true ||
+        Object.prototype.hasOwnProperty.call(command, "autoManagePolicy");
       const coach = roleEffect(state, "assistant_coach");
       const coachTier = coach ? tierRank(coach.member.tier) : -1;
       if (invalidStrategy) {
         result = { ok: false, error: "Invalid training slot strategy." };
       } else if (invalidMediaSetting) {
         result = { ok: false, error: "Media offer preferences must be enabled or disabled." };
+      } else if (invalidFinancialSetting) {
+        result = { ok: false, error: "Financial preferences contain an invalid value." };
       } else if (editsMediaSettings && !roleEffect(state, "media_trainer")) {
         result = { ok: false, error: "Hire a Media Trainer to edit media offer preferences." };
+      } else if (editsFinancialSettings && requestsFinancialFeature &&
+          !financialDirectorFor(state)) {
+        result = { ok: false, error: "Hire a Financial Director to edit financial preferences." };
       } else if (typeof command.autoTrainEnabled === "boolean" && coachTier < 0) {
         result = { ok: false, error: "Hire an Assistant Coach to unlock Auto-Train." };
       } else if ((typeof command.autoFill === "boolean" || typeof command.skipCapped === "boolean") &&
@@ -1828,6 +2462,28 @@ function install(hub) {
         if (typeof command.trainingStrategy === "string") data.trainingStrategy = command.trainingStrategy;
         for (const key of MEDIA_OFFER_SETTING_KEYS) {
           if (typeof command[key] === "boolean") data[key] = command[key];
+        }
+        const wasAutoManaging = data.autoManageFinances;
+        const wasReporting = data.sendMonthlyExpenseReport;
+        const oldPolicy = data.autoManagePolicy;
+        if (typeof command.autoManageFinances === "boolean") {
+          data.autoManageFinances = command.autoManageFinances;
+        }
+        if (typeof command.sendMonthlyExpenseReport === "boolean") {
+          data.sendMonthlyExpenseReport = command.sendMonthlyExpenseReport;
+        }
+        if (Object.prototype.hasOwnProperty.call(command, "autoManagePolicy")) {
+          data.autoManagePolicy = command.autoManagePolicy;
+        }
+        if (data.sendMonthlyExpenseReport && !wasReporting) {
+          startFinancialReport(hub, engine, state);
+        } else if (!data.sendMonthlyExpenseReport) {
+          delete data.financialReport;
+        }
+        if (!data.autoManageFinances) delete data.lastFinancialAutoManageSignature;
+        if (data.autoManageFinances &&
+            (!wasAutoManaging || oldPolicy !== data.autoManagePolicy)) {
+          recalculateFinances(hub, engine, state, true);
         }
         if (command.mediaRecommendSafeOffers === true) {
           data.mediaAutoAcceptSafeOffers = false;
@@ -1853,6 +2509,7 @@ function install(hub) {
       }
     } else if (result === null) result = { ok: false, error: "Unknown staff command." };
     persistOrglessStaff(hub, engine, state);
+    if (result && result.ok) recalculateFinances(hub, engine, state, false);
     return result.ok ? { staff: result } : { staff: result, save: false };
   });
 }
