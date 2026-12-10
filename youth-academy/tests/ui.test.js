@@ -6,6 +6,18 @@ const path = require("node:path");
 const test = require("node:test");
 const vm = require("node:vm");
 
+function levelBenefits() {
+  const costs = [200000, 500000, 1000000, 1200000, 1400000, 1600000, 1800000, 2000000, 3000000, 5000000];
+  return costs.map((cost, index) => ({
+    level: index + 1,
+    capacity: index + 2,
+    weeklyChancePercent: 15.5 + index * 0.5,
+    ratingGain: (index + 1) / 100,
+    retryChance: index === 8 ? 0.2 : index === 9 ? 1 : 0,
+    cost
+  }));
+}
+
 function renderWithAcademy(data) {
   const listeners = {};
   const regionLabel = { textContent: "" };
@@ -14,11 +26,16 @@ function renderWithAcademy(data) {
   const countryInput = { value: "" };
   const countryList = { innerHTML: "" };
   const scoutSelect = { value: "" };
+  const durationSelect = { value: "2" };
   const styleSelect = { value: "bruiser" };
+  const transferPage = { scrollTop: 0, scrollLeft: 0 };
+  const squadPage = { scrollTop: 0, scrollLeft: 0 };
+  const reportsScroller = { scrollTop: 0, scrollLeft: 0 };
   const actionCalls = [];
   const styles = [];
   const context = {
-    squadMarkup: '<div class="player-row" data-action="player-detail" data-pid="22">' +
+    squadMarkup: '<div class="fifa-tiles"><div class="tile tall">Training</div></div>' +
+      '<div class="player-row" data-action="player-detail" data-pid="22">' +
       "<span>Loan Prospect</span></div>" +
       '<div class="player-row" data-action="player-detail" data-pid="23">' +
       "<span>Regular Player</span></div>"
@@ -37,7 +54,11 @@ function renderWithAcademy(data) {
       "[data-ya-country]": countryInput,
       "[data-ya-country-list]": countryList,
       "[data-ya-scout]": scoutSelect,
-      "[data-ya-style]": styleSelect
+      "[data-ya-duration]": durationSelect,
+      "[data-ya-style]": styleSelect,
+      ".ya-transfer-page": transferPage,
+      ".ya-squad-page": squadPage,
+      ".ya-reports": reportsScroller
     })[selector] || null
   };
   Object.assign(context, {
@@ -52,6 +73,10 @@ function renderWithAcademy(data) {
     },
     transfersHtml: () => "<main><div>Transfers</div></main>",
     squadHtml: () => context.squadMarkup,
+    tileHtml: (tile) => '<div class="tile ' + tile.cls + '"' +
+      (tile.action ? ' data-action="' + tile.action + '"' : "") +
+      (tile.data || "") + "><span>" + tile.icon + "</span><b>" + tile.title +
+      "</b><small>" + tile.desc + "</small></div>",
     mailBodyHtml: () => "<div>Existing mail</div>",
     document,
     console,
@@ -78,12 +103,16 @@ function renderWithAcademy(data) {
   context.countryInput = countryInput;
   context.countryList = countryList;
   context.scoutSelect = scoutSelect;
+  context.durationSelect = durationSelect;
+  context.transferPage = transferPage;
+  context.squadPage = squadPage;
+  context.reportsScroller = reportsScroller;
   context.actionCalls = actionCalls;
   context.styles = styles;
   return context;
 }
 
-test("Club Business, Transfers, and scout mail display Youth Academy content", () => {
+test("Club Business, Squad Academy, and scout mail display Youth Academy content", async () => {
   const data = {
     tier: 1,
     capacity: 2,
@@ -93,10 +122,12 @@ test("Club Business, Transfers, and scout mail display Youth Academy content", (
     rentArrears: 0,
     initialCost: 200000,
     nextUpgradeCost: 500000,
+    levelBenefits: levelBenefits(),
     budget: 2000000,
     rosterSpace: 7,
     weeklyWageRoom: 1000,
-    academyContractWage: 100,
+    academyStarterWage: 200,
+    academySubWage: 100,
     regions: [{ id: "eu", name: "Europe" }, { id: "apac", name: "Asia-Pacific" }],
     countries: [
       { name: "France", region: "eu", regionName: "Europe" },
@@ -107,9 +138,9 @@ test("Club Business, Transfers, and scout mail display Youth Academy content", (
     clubRegion: "eu",
     clubRegionName: "Europe",
     scoutSearchCosts: [
-      { id: 1, tier: "best", sameRegionCost: 48000, differentRegionCost: 60000 },
-      { id: 2, tier: "mid", sameRegionCost: 24000, differentRegionCost: 48000 },
-      { id: 3, tier: "bad", sameRegionCost: 12000, differentRegionCost: 24000 }
+      { durationMonths: 2, sameRegionCost: 20000, differentRegionCost: 40000 },
+      { durationMonths: 4, sameRegionCost: 35000, differentRegionCost: 70000 },
+      { durationMonths: 6, sameRegionCost: 50000, differentRegionCost: 100000 }
     ],
     scouts: [
       { id: 1, name: "Scout A", tier: "best", assigned: true, busy: false },
@@ -125,6 +156,8 @@ test("Club Business, Transfers, and scout mail display Youth Academy content", (
       region: "eu",
       regionName: "Europe",
       playstyle: "any",
+      durationMonths: 6,
+      completionDate: "2027-02-15",
       nextReportMonth: "2026-11"
     }, {
       id: 2,
@@ -135,6 +168,7 @@ test("Club Business, Transfers, and scout mail display Youth Academy content", (
       region: "eu",
       regionName: "Europe",
       playstyle: "bruiser",
+      durationMonths: 4,
       nextReportMonth: "2026-11"
     }],
     players: [],
@@ -180,6 +214,7 @@ test("Club Business, Transfers, and scout mail display Youth Academy content", (
       scoutName: "Scout A",
       playstyle: "any",
       scoutTier: "best",
+      durationMonths: 6,
       coachBonus: 2,
       prospects: [{
         id: 1,
@@ -219,6 +254,10 @@ test("Club Business, Transfers, and scout mail display Youth Academy content", (
     }]
   };
   const context = renderWithAcademy(data);
+  const academyCss = context.styles.map((style) => style.textContent).join("");
+  assert.match(academyCss, /\.ya-transfer small[^}]*font-size:max\(var\(--f-tiny\),13px\)/);
+  assert.match(academyCss, /\.ya-mail th,.ya-mail td[^}]*font-size:max\(var\(--f-tiny\),13px\)/);
+  assert.match(academyCss, /\.ya-biz-card \.fac-card-desc,\.ya-biz-card \.fac-card-foot,\.ya-biz-card \.fac-card-price\{font-size:max\(var\(--f-small\),13px\)\}/);
 
   data.tier = 0;
   let businessHtml = context.BIG_LISTS["rlc-biz"].render();
@@ -226,8 +265,8 @@ test("Club Business, Transfers, and scout mail display Youth Academy content", (
   assert.match(businessHtml, /data-ya-business-pick/);
   assert.match(businessHtml, /Build a Youth Academy to scout and sign future players\./);
   assert.doesNotMatch(businessHtml, /class="ya-business"/);
-  assert.match(context.transfersHtml(), /Facility not built/);
-  assert.match(context.transfersHtml(), /disabled aria-disabled="true"/);
+  assert.match(context.squadHtml(), /Build the facility in Club Business to unlock scouting/);
+  assert.match(context.squadHtml(), /aria-disabled="true"/);
   const academyCard = {
     closest: (selector) => selector === "[data-ya-business-pick]" ? academyCard : null
   };
@@ -240,6 +279,10 @@ test("Club Business, Transfers, and scout mail display Youth Academy content", (
   assert.match(businessHtml, /class="fac-card ya-biz-card on/);
   assert.match(businessHtml, /data-ya-action="buy"/);
   assert.match(businessHtml, /Build for \$200000/);
+  assert.match(businessHtml, /Academy level benefits/);
+  assert.match(businessHtml, /\$5000000/);
+  assert.match(businessHtml, /20\.0%/);
+  assert.match(businessHtml, /100%/);
 
   const buyAction = {
     disabled: false,
@@ -272,44 +315,118 @@ test("Club Business, Transfers, and scout mail display Youth Academy content", (
 
   var transferHtml = context.transfersHtml();
   assert.match(transferHtml, /ya-transfer-page/);
-  assert.doesNotMatch(transferHtml, /<datalist/);
+  assert.doesNotMatch(transferHtml, /Search countries/);
+  assert.doesNotMatch(transferHtml, /data-ya-report-filter/);
+  var squadHtml = context.squadHtml();
+  assert.ok(squadHtml.indexOf("Training") < squadHtml.indexOf("Youth Academy"));
+  assert.match(squadHtml, /data-ya-squad-open/);
+  assert.doesNotMatch(squadHtml, /Search countries/);
   assert.match(context.styles[0].textContent, /ya-country-list\{max-height:180px;overflow-y:auto/);
   const openButton = {
     disabled: false,
-    closest: (selector) => selector === "[data-ya-open]" ? openButton : null
+    closest: (selector) => selector === "[data-ya-squad-open]" ? openButton : null
+  };
+  context.render = () => {
+    context.transferPage.scrollTop = 0;
+    context.squadPage.scrollTop = 0;
+    context.reportsScroller.scrollTop = 0;
   };
   context.listeners.click[0]({
     target: openButton,
     preventDefault: () => {},
     stopPropagation: () => {}
   });
-  transferHtml = context.transfersHtml();
-  assert.match(transferHtml, /Search countries/);
-  assert.match(transferHtml, /data-ya-scout/);
-  assert.match(transferHtml, /Scout C · Scout tier: I/);
-  assert.match(transferHtml, /data-ya-country-option="France"/);
-  assert.match(transferHtml, /data-assignment="1"/);
-  assert.match(transferHtml, /data-assignment="2"/);
-  assert.match(transferHtml, /Academy roster \(0\/2\)/);
-  assert.match(transferHtml, /Region: Europe · Country: France/);
-  assert.match(transferHtml, /Found by: Scout A/);
-  assert.match(transferHtml, /Playstyle: Bruiser · Ripple 1\.0/);
-  assert.match(transferHtml, /Sign 2-year contract/);
-  assert.doesNotMatch(transferHtml, /data-ya-action="contract"[^>]*disabled/);
+  assert.equal(context.squadPage.scrollTop, 0);
+  squadHtml = context.squadHtml();
+  assert.match(squadHtml, /Back to Squad/);
+  assert.match(squadHtml, /Academy level benefits/);
+  assert.match(squadHtml, /Retry chance after failure/);
+  assert.match(squadHtml, /Academy prospects develop weekly without a Coach/);
+  assert.match(squadHtml, /<td>20%<\/td>/);
+  assert.match(squadHtml, /<td>100%<\/td>/);
+  assert.match(squadHtml, /Monthly academy rent: \$15000/);
+  assert.match(squadHtml, /Search countries/);
+  assert.match(squadHtml, /data-ya-scout/);
+  assert.match(squadHtml, /Scout C · Scout tier: I/);
+  assert.match(squadHtml, /data-ya-country-option="France"/);
+  assert.match(squadHtml, /data-assignment="1"/);
+  assert.match(squadHtml, /data-assignment="2"/);
+  assert.match(squadHtml, /Academy roster \(0\/2\)/);
+  assert.match(squadHtml, /Region: Europe · Country: France/);
+  assert.match(squadHtml, /Found by: Scout A/);
+  assert.match(squadHtml, /Playstyle: Bruiser · Ripple 1\.0/);
+  assert.match(squadHtml, /Sign as starter \(2 years, \$200\/week\)/);
+  assert.match(squadHtml, /Sign as sub \(2 years, \$100\/week\)/);
+  assert.doesNotMatch(squadHtml, /data-ya-role="starter"[^>]*disabled/);
+  assert.doesNotMatch(squadHtml, /data-ya-role="sub"[^>]*disabled/);
+  const backButton = {
+    closest: (selector) => selector === "[data-ya-squad-back]" ? backButton : null
+  };
+  context.listeners.click[0]({
+    target: backButton,
+    preventDefault: () => {},
+    stopPropagation: () => {}
+  });
+  assert.doesNotMatch(context.squadHtml(), /Search countries/);
+  context.listeners.click[0]({
+    target: openButton,
+    preventDefault: () => {},
+    stopPropagation: () => {}
+  });
   data.weeklyWageRoom = 99;
-  transferHtml = context.transfersHtml();
-  assert.match(transferHtml, /data-ya-action="contract"[^>]*disabled/);
-  assert.match(transferHtml, /Not enough weekly wage budget room to sign Academy prospects/);
+  squadHtml = context.squadHtml();
+  assert.match(squadHtml, /data-ya-role="starter"[^>]*disabled/);
+  assert.match(squadHtml, /data-ya-role="sub"[^>]*disabled/);
+  assert.match(squadHtml, /Not enough weekly wage budget room for either contract option/);
+  data.weeklyWageRoom = 100;
+  squadHtml = context.squadHtml();
+  assert.match(squadHtml, /data-ya-role="starter"[^>]*disabled/);
+  assert.doesNotMatch(squadHtml, /data-ya-role="sub"[^>]*disabled/);
+  data.weeklyWageRoom = 200;
+  squadHtml = context.squadHtml();
+  assert.doesNotMatch(squadHtml, /data-ya-role="starter"[^>]*disabled/);
+  assert.doesNotMatch(squadHtml, /data-ya-role="sub"[^>]*disabled/);
   data.weeklyWageRoom = 1000;
-  transferHtml = context.transfersHtml();
-  assert.match(transferHtml, /Paying for a Scout search sends one report/);
-  assert.match(transferHtml, /Filter reports by scout/);
-  assert.match(transferHtml, /Second Prospect/);
-  assert.match(transferHtml, /Potential 88-92/);
-  assert.match(transferHtml, /Scout tier: III/);
-  assert.match(transferHtml, /Youth Coach potential boost: \+2/);
-  assert.match(transferHtml, /Anticipate\+ · Technical · Fury/);
-  assert.match(context.mailBodyHtml({ data: { rlcYouthReport: 1 } }), /Anticipate\+ · Technical · Fury/);
+  squadHtml = context.squadHtml();
+  assert.match(squadHtml, /Duration determines prospect quantity/);
+  assert.match(squadHtml, /2 months \(0-1 prospects\)/);
+  assert.match(squadHtml, /4 months \(1-2 prospects\)/);
+  assert.match(squadHtml, /6 months \(1-3 prospects\)/);
+  assert.match(squadHtml, /Tier I 70\/25\/5%.*Other regions shift 5 percentage points/);
+  assert.match(squadHtml, /not refunded if canceled/);
+  assert.match(squadHtml, /Assigned for 6 months; report due 2027-02-15/);
+  assert.match(squadHtml, /Cancel search/);
+  assert.match(squadHtml, /Filter reports by scout/);
+  assert.match(squadHtml, /Second Prospect/);
+  assert.match(squadHtml, /Potential 88-92/);
+  assert.match(squadHtml, /Scout tier: III/);
+  assert.match(squadHtml, /Youth Coach potential boost: \+2/);
+  assert.match(squadHtml, /Anticipate\+ · Technical · Fury/);
+  const contractButton = {
+    disabled: false,
+    getAttribute: (name) => ({
+      "data-ya-action": "contract",
+      "data-academy-prospect": "1",
+      "data-ya-role": "starter"
+    })[name] || null,
+    closest: (selector) => selector === "[data-ya-action]" ? contractButton : null
+  };
+  context.squadPage.scrollTop = 620;
+  context.listeners.click[0]({
+    target: contractButton,
+    preventDefault: () => {},
+    stopPropagation: () => {}
+  });
+  await new Promise((resolve) => setImmediate(resolve));
+  const contractCall = context.actionCalls[context.actionCalls.length - 1];
+  assert.equal(contractCall.op, "contract");
+  assert.equal(contractCall.academyProspectId, 1);
+  assert.equal(contractCall.role, "starter");
+  assert.equal(context.squadPage.scrollTop, 620);
+  const scoutingMail = context.mailBodyHtml({ data: { rlcYouthReport: 1 } });
+  assert.match(scoutingMail, /Anticipate\+ · Technical · Fury/);
+  assert.match(scoutingMail, /6-month search/);
+  assert.match(scoutingMail, /Squad &gt; Youth Academy/);
   const developmentMail = context.mailBodyHtml({ data: { rlcYouthDevelopmentReport: 5 } });
   assert.match(developmentMail, /Monthly Academy roster development for 2026-10/);
   assert.match(developmentMail, /Academy Prospect/);
@@ -320,18 +437,18 @@ test("Club Business, Transfers, and scout mail display Youth Academy content", (
   assert.match(developmentMail, /\+0\.80/);
   assert.match(developmentMail, /Successful rolls/);
   assert.match(developmentMail, />4</);
-  assert.match(transferHtml, /<summary>Rating history<\/summary>/);
-  assert.match(transferHtml, /2026-10/);
-  assert.match(transferHtml, /<td>17<\/td>/);
-  assert.match(transferHtml, /\+0\.80/);
-  assert.match(transferHtml, /Successful rolls/);
-  assert.match(transferHtml, /Youth Development Coach gives Academy prospects a weekly chance to improve/);
+  assert.match(squadHtml, /<summary>Rating history<\/summary>/);
+  assert.match(squadHtml, /2026-10/);
+  assert.match(squadHtml, /<td>17<\/td>/);
+  assert.match(squadHtml, /\+0\.80/);
+  assert.match(squadHtml, /Successful rolls/);
+  assert.match(squadHtml, /Academy prospects develop weekly without a Coach/);
 
   context.countryInput.value = "France";
   context.countryInput.closest = (selector) => selector === "[data-ya-country]" ? context.countryInput : null;
   context.listeners.input[0]({ target: context.countryInput });
   assert.equal(context.regionLabel.textContent, "Scout region: Europe");
-  assert.equal(context.costLabel.textContent, "Choose a country and Scout to see the exact search cost.");
+  assert.equal(context.costLabel.textContent, "Search cost for 2 months: $20000 · Same-region search");
   assert.equal(context.assignButton.disabled, true);
   assert.match(context.countryList.innerHTML, /data-ya-country-option="France"/);
   assert.doesNotMatch(context.countryList.innerHTML, /Japan/);
@@ -339,16 +456,16 @@ test("Club Business, Transfers, and scout mail display Youth Academy content", (
   context.scoutSelect.closest = (selector) => selector === "[data-ya-scout]" ? context.scoutSelect : null;
   context.listeners.change[0]({ target: context.scoutSelect });
   assert.equal(context.assignButton.disabled, false);
-  assert.equal(context.costLabel.textContent, "Scout search cost: $12000 · Same-region search");
-  transferHtml = context.transfersHtml();
-  assert.match(transferHtml, /Scout search cost:/);
-  assert.match(transferHtml, /Same-region search/);
-  assert.match(transferHtml, /\$12000/);
-  assert.ok(transferHtml.indexOf("Scout search cost:") < transferHtml.indexOf('data-ya-action="assign"'));
+  assert.equal(context.costLabel.textContent, "Search cost for 2 months: $20000 · Same-region search");
+  squadHtml = context.squadHtml();
+  assert.match(squadHtml, /Search cost for 2 months:/);
+  assert.match(squadHtml, /Same-region search/);
+  assert.match(squadHtml, /\$20000/);
+  assert.ok(squadHtml.indexOf("Search cost for 2 months:") < squadHtml.indexOf('data-ya-action="assign"'));
   context.countryInput.value = "Jap";
   context.listeners.input[0]({ target: context.countryInput });
   assert.equal(context.assignButton.disabled, true);
-  assert.equal(context.costLabel.textContent, "Choose a country and Scout to see the exact search cost.");
+  assert.equal(context.costLabel.textContent, "Choose a country and duration to see the exact search cost.");
   assert.match(context.countryList.innerHTML, /data-ya-country-option="Japan"/);
   assert.doesNotMatch(context.countryList.innerHTML, /France/);
   const japanChoice = {
@@ -362,8 +479,14 @@ test("Club Business, Transfers, and scout mail display Youth Academy content", (
   });
   assert.equal(context.countryInput.value, "Japan");
   assert.equal(context.regionLabel.textContent, "Scout region: Asia-Pacific");
-  assert.equal(context.costLabel.textContent, "Scout search cost: $24000 · Different-region search");
+  assert.equal(context.costLabel.textContent, "Search cost for 2 months: $40000 · Different-region search");
   assert.equal(context.assignButton.disabled, false);
+
+  context.durationSelect.value = "4";
+  context.durationSelect.closest = (selector) =>
+    selector === "[data-ya-duration]" ? context.durationSelect : null;
+  context.listeners.change[0]({ target: context.durationSelect });
+  assert.equal(context.costLabel.textContent, "Search cost for 4 months: $70000 · Different-region search");
 
   const assignAction = {
     disabled: false,
@@ -375,19 +498,20 @@ test("Club Business, Transfers, and scout mail display Youth Academy content", (
     preventDefault: () => {},
     stopPropagation: () => {}
   });
-  assert.equal(context.actionCalls[1].op, "assign");
-  assert.equal(context.actionCalls[1].country, "Japan");
-  assert.equal(context.actionCalls[1].playstyle, "bruiser");
-  assert.equal(context.actionCalls[1].scoutId, 3);
+  assert.equal(context.actionCalls[2].op, "assign");
+  assert.equal(context.actionCalls[2].country, "Japan");
+  assert.equal(context.actionCalls[2].playstyle, "bruiser");
+  assert.equal(context.actionCalls[2].durationMonths, 4);
+  assert.equal(context.actionCalls[2].scoutId, 3);
 
   const scoutFilter = {
     value: "1",
     closest: (selector) => selector === "[data-ya-report-filter]" ? scoutFilter : null
   };
   context.listeners.change[0]({ target: scoutFilter });
-  transferHtml = context.transfersHtml();
-  assert.match(transferHtml, /Alex Costa/);
-  assert.doesNotMatch(transferHtml, /Second Prospect/);
+  squadHtml = context.squadHtml();
+  assert.match(squadHtml, /Alex Costa/);
+  assert.doesNotMatch(squadHtml, /Second Prospect/);
 
   const allScoutsFilter = {
     value: "all",
@@ -395,13 +519,13 @@ test("Club Business, Transfers, and scout mail display Youth Academy content", (
   };
   context.listeners.change[0]({ target: allScoutsFilter });
   data.placesUsed = 1;
-  assert.match(context.transfersHtml(), /Academy roster \(1\/2\)/);
+  assert.match(context.squadHtml(), /Academy roster \(1\/2\)/);
   data.reports[0].prospects[0].status = "passed";
-  transferHtml = context.transfersHtml();
-  assert.doesNotMatch(transferHtml, /Alex Costa/);
-  assert.match(transferHtml, /Second Prospect/);
+  squadHtml = context.squadHtml();
+  assert.doesNotMatch(squadHtml, /Alex Costa/);
+  assert.match(squadHtml, /Second Prospect/);
   data.reports[1].prospects[0].status = "passed";
-  assert.match(context.transfersHtml(), /No prospects to review\./);
+  assert.match(context.squadHtml(), /No prospects to review\./);
 
   data.loanManager = { hired: true, capacity: 2, activeCount: 0 };
   data.players = [{
@@ -504,7 +628,8 @@ test("loaned Youth Academy players stay visible but disabled with fixtures remai
   };
   const context = renderWithAcademy(data);
 
-  context.squadMarkup = '<div class="player-row" data-action="player-detail" data-pid="22">' +
+  context.squadMarkup = '<div class="fifa-tiles"><div class="tile tall">Training</div></div>' +
+    '<div class="player-row" data-action="player-detail" data-pid="22">' +
     "<span>Loan Prospect</span></div>";
   let html = context.squadHtml();
   assert.match(html, /class="player-row ya-squad-loaned-player"/);
@@ -514,7 +639,7 @@ test("loaned Youth Academy players stay visible but disabled with fixtures remai
   assert.doesNotMatch(html, /data-ya-action="loan-list"/);
   assert.doesNotMatch(html, /ya-squad-loaned-list/);
 
-  context.squadMarkup = "<main>Squad roster</main>";
+  context.squadMarkup = '<div class="fifa-tiles"><div class="tile tall">Training</div></div><main>Squad roster</main>';
   html = context.squadHtml();
   assert.match(html, /class="ya-squad-loaned-list"/);
   assert.match(html, /data-ya-loaned-player="22" aria-disabled="true" tabindex="-1"/);

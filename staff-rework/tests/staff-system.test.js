@@ -22,6 +22,10 @@ function environment(options) {
     isPlayerCareer: (save) => save.mode === "player",
     realMoney: () => false,
     teamById: (save, id) => save.teams.find((team) => team.id === id),
+    playerView: (_save, player) => ({
+      ratingKnown: player.ratingKnown === true,
+      value: player.marketValue
+    }),
     wageBill: (save) => {
       const staffWages = (save.staff || []).reduce((sum, member) => sum + (Number(member.wage) || 0), 0);
       return { players: 0, staff: staffWages, creators: 0, total: staffWages };
@@ -91,6 +95,10 @@ function installStaffAction(env, overrides) {
     progressEvents: () => null,
     teamById: (state, id) => state.teams.find((team) => team.id === id),
     playerById: () => null,
+    playerView: (_state, player) => ({
+      ratingKnown: player.ratingKnown === true,
+      value: player.marketValue
+    }),
     facilityUpgradeCost: () => 0,
     facilityBoard: () => ({ list: [] }),
     buyFacility: () => ({ ok: true })
@@ -175,6 +183,264 @@ test("Staff Rework keeps empty Manager staff empty during the base save migratio
   };
   env.engine.seedStaff(playerState);
   assert.equal(playerState.staff.length, 3);
+});
+
+test("Data Analyst report preferences default on at their tier and enforce tier gates", () => {
+  const env = environment();
+  const action = installStaffAction(env);
+  assert.equal(staff.hire(env.hub, env.engine, env.state, {
+    role: "data_analyst", tier: "mid"
+  }).ok, true);
+
+  let report = staff.reportFor(env.hub, env.state, env.engine);
+  assert.deepEqual(report.analysisPreferences, {
+    monthlyAvailable: true,
+    monthlyEnabled: true,
+    opponentAvailable: false,
+    opponentEnabled: false
+  });
+  assert.equal(action({
+    op: "settings", analysisOpponentPreviewEnabled: true
+  }, env.state).staff.ok, false);
+
+  assert.equal(staff.hire(env.hub, env.engine, env.state, {
+    role: "data_analyst", tier: "best"
+  }).ok, true);
+  report = staff.reportFor(env.hub, env.state, env.engine);
+  assert.equal(report.analysisPreferences.opponentEnabled, true);
+
+  assert.equal(action({
+    op: "settings",
+    analysisMonthlyReportEnabled: false,
+    analysisOpponentPreviewEnabled: false
+  }, env.state).staff.ok, true);
+  report = staff.reportFor(env.hub, env.state, env.engine);
+  assert.equal(report.analysisPreferences.monthlyEnabled, false);
+  assert.equal(report.analysisPreferences.opponentEnabled, false);
+});
+
+test("Data Analyst monthly report summarizes the completed month once", () => {
+  const env = environment();
+  env.state.inbox = [];
+  env.state.nextId = 1;
+  env.state.teams[0].name = "Home Club";
+  env.state.teams.push({ id: 2, name: "Rival Club", region: "EU" });
+  const fixture = (id, date, homeGoals, awayGoals, homeWins, awayWins, points, assists) => ({
+    id, date, played: true, homeId: 1, awayId: 2,
+    homeGoals, awayGoals, homeWins, awayWins,
+    games: [{
+      homeLines: [
+        {
+          id: 99, name: "Standout", points, goals: homeGoals - 2,
+          assists, shots: 4, saves: points === 400 ? 3 : 1
+        },
+        { id: 98, name: "Contributor B", goals: 1, assists: 0, shots: 4 },
+        { id: 97, name: "Contributor C", goals: 0, assists: 1, shots: 4 },
+        {
+          id: 96, name: "Contributor D", goals: 0,
+          assists: points === 400 ? 1 : 0, shots: 4
+        }
+      ],
+      awayLines: []
+    }]
+  });
+  env.state.fixtures = [
+    fixture(7, "2026-08-05", 4, 2, 2, 1, 200, 0),
+    fixture(8, "2026-08-12", 4, 2, 2, 1, 200, 0),
+    fixture(9, "2026-08-20", 4, 2, 2, 1, 200, 0),
+    fixture(10, "2026-09-05", 2, 4, 1, 2, 400, 1),
+    fixture(11, "2026-09-12", 2, 4, 1, 2, 400, 1),
+    fixture(12, "2026-09-20", 2, 4, 1, 2, 400, 1)
+  ];
+  assert.equal(staff.hire(env.hub, env.engine, env.state, {
+    role: "data_analyst", tier: "mid"
+  }).ok, true);
+  installStaffAction(env, {
+    advance: (state) => {
+      state.currentDate = "2026-10-01";
+      return { ok: true };
+    },
+    pushInbox: (state, message) => {
+      state.inbox.push(Object.assign({ id: state.nextId++ }, message));
+    }
+  });
+
+  env.engine.advance(env.state);
+  env.engine.advance(env.state);
+
+  const reports = env.state.inbox.filter((message) =>
+    message.data && message.data.rlcDataAnalystMonthlyReport);
+  assert.equal(reports.length, 1);
+  assert.equal(reports[0].data.rlcDataAnalystMonthlyReport.month, "2026-09");
+  assert.equal(reports[0].data.rlcDataAnalystMonthlyReport.losses, 3);
+  assert.equal(reports[0].data.rlcDataAnalystMonthlyReport.players[0].name, "Standout");
+  assert.equal(reports[0].data.rlcDataAnalystMonthlyReport.comparisonMonth, "2026-08");
+  assert.equal(reports[0].data.rlcDataAnalystMonthlyReport.previous.fixtures, 3);
+  assert.equal(reports[0].data.rlcDataAnalystMonthlyReport.players[0].previousMonth.change, 200);
+  const monthlyReport = reports[0].data.rlcDataAnalystMonthlyReport;
+  assert.equal(monthlyReport.playerComparisonCount, 4);
+  const standoutChange = monthlyReport.playerChanges.find((player) =>
+    player.name === "Standout");
+  assert.deepEqual(standoutChange.goalContributions, {
+    previous: 2,
+    previousSamples: 3,
+    current: 1,
+    currentSamples: 3,
+    change: -1
+  });
+  assert.deepEqual(standoutChange.shotConversion, {
+    previous: 50,
+    previousGoals: 6,
+    previousShots: 12,
+    previousSamples: 3,
+    current: 0,
+    currentGoals: 0,
+    currentShots: 12,
+    currentSamples: 3,
+    change: -50
+  });
+  const concentration = monthlyReport.contributionConcentration;
+  assert.equal(concentration.available, true);
+  assert.equal(concentration.playersWithData, 4);
+  assert.equal(concentration.lineSamples, 12);
+  assert.equal(concentration.totalContributions, 12);
+  assert.equal(concentration.leaderCount, 3);
+  assert.equal(concentration.leadingContributions, 9);
+  assert.equal(concentration.leadingShare, 75);
+  assert.deepEqual(
+    concentration.leaders.map((player) => player.name),
+    ["Contributor B", "Contributor C", "Contributor D"]
+  );
+  assert.deepEqual(
+    monthlyReport.contributionConcentration.leaders.map((player) => player.contributions),
+    [3, 3, 3]
+  );
+  assert.equal(Object.prototype.hasOwnProperty.call(
+    reports[0].data.rlcDataAnalystMonthlyReport, "saveLeaders"
+  ), false);
+  assert.deepEqual(reports[0].data.rlcDataAnalystMonthlyReport.areasToWatch, [
+    "below_half_series_wins",
+    "negative_goal_difference",
+    "declining_goal_output",
+    "increasing_goals_conceded",
+    "declining_win_rate"
+  ]);
+});
+
+test("Data Analyst opponent preview is delivered before the fixture and deduplicated", () => {
+  const env = environment();
+  env.state.currentDate = "2026-09-10";
+  env.state.inbox = [];
+  env.state.nextId = 1;
+  env.state.teams[0].name = "Home Club";
+  env.state.teams.push(
+    { id: 2, name: "Opponent", region: "EU" },
+    { id: 3, name: "Other Club", region: "EU" }
+  );
+  env.state.players = [
+    { id: 20, name: "Opponent Star", teamId: 2 },
+    { id: 30, name: "Home Star", teamId: 1 }
+  ];
+  const upcoming = {
+    id: 12, date: "2026-09-12", played: false, homeId: 1, awayId: 2
+  };
+  env.state.fixtures = [{
+    id: 13,
+    date: "2026-09-05",
+    played: true,
+    homeId: 2,
+    awayId: 3,
+    homeGoals: 4,
+    awayGoals: 2,
+    homeWins: 2,
+    awayWins: 0,
+    games: [{ homeLines: [
+      { id: 20, name: "Opponent Star", points: 250, saves: 2 },
+      { id: 99, name: "Departed Opponent", points: 1000, saves: 20 }
+    ],
+      awayLines: [] }]
+  }, {
+    id: 11,
+    date: "2026-09-06",
+    played: true,
+    homeId: 1,
+    awayId: 2,
+    homeGoals: 3,
+    awayGoals: 2,
+    homeWins: 2,
+    awayWins: 1,
+    games: [{ homeLines: [{ id: 30, name: "Home Star", points: 150 }],
+      awayLines: [{ id: 20, name: "Opponent Star", points: 100, saves: 4 }] }]
+  }, upcoming];
+  assert.equal(staff.hire(env.hub, env.engine, env.state, {
+    role: "data_analyst", tier: "best"
+  }).ok, true);
+  installStaffAction(env, {
+    pushInbox: (state, message) => {
+      state.inbox.push(Object.assign({ id: state.nextId++ }, message));
+    }
+  });
+
+  env.engine.applyUserResult(env.state, upcoming);
+  env.engine.applyUserResult(env.state, upcoming);
+
+  const reports = env.state.inbox.filter((message) =>
+    message.data && message.data.rlcDataAnalystOpponentReport);
+  assert.equal(reports.length, 1);
+  assert.equal(reports[0].data.rlcDataAnalystOpponentReport.opponentName, "Opponent");
+  assert.equal(reports[0].data.rlcDataAnalystOpponentReport.wins, 1);
+  assert.deepEqual(reports[0].data.rlcDataAnalystOpponentReport.form, ["L", "W"]);
+  assert.equal(reports[0].data.rlcDataAnalystOpponentReport.players[0].name, "Opponent Star");
+  assert.equal(Object.prototype.hasOwnProperty.call(
+    reports[0].data.rlcDataAnalystOpponentReport, "saveLeaders"
+  ), false);
+  assert.equal(reports[0].data.rlcDataAnalystOpponentReport.keyFindings.find((finding) =>
+    finding.type === "leading_player").value, 175);
+  assert.equal(reports[0].data.rlcDataAnalystOpponentReport.keyFindings.some((finding) =>
+    finding.type === "save_leader"), false);
+  assert.equal(Object.prototype.hasOwnProperty.call(
+    reports[0].data.rlcDataAnalystOpponentReport, "playerComparisons"
+  ), false);
+  assert.equal(reports[0].data.rlcDataAnalystOpponentReport.headToHeadSamples, 1);
+  assert.equal(reports[0].data.rlcDataAnalystOpponentReport.players.some((player) =>
+    player.name === "Departed Opponent"), false);
+});
+
+test("Data Analyst market values cover all regions at every tier and exclude unknown ratings", () => {
+  const env = environment();
+  env.state.teams[0].region = "APAC";
+  env.state.teams.push(
+    { id: 2, name: "Regional Club", region: "APAC" },
+    { id: 3, name: "Far Club", region: "EU" }
+  );
+  env.state.players = [
+    { id: 11, teamId: 1, ratingKnown: true, marketValue: 2500000 },
+    { id: 12, teamId: 1, ratingKnown: false, marketValue: 1000000 },
+    { id: 22, teamId: 2, ratingKnown: true, marketValue: 1250000 },
+    { id: 33, teamId: 3, ratingKnown: true, marketValue: 5000000 }
+  ];
+  env.state.staff.push({
+    id: 1, role: "data_analyst", tier: "mid", name: "Analyst", wage: 11000
+  });
+  installStaffAction(env);
+
+  const snapshot = {};
+  env.snapshotHandlers[0](snapshot, env.state);
+  assert.deepEqual(snapshot.staffRework.marketValues, {
+    "11": 2500000, "22": 1250000, "33": 5000000
+  });
+
+  env.state.staff[0].tier = "bad";
+  env.snapshotHandlers[0](snapshot, env.state);
+  assert.deepEqual(snapshot.staffRework.marketValues, {
+    "11": 2500000, "22": 1250000, "33": 5000000
+  });
+
+  env.state.staff[0].tier = "best";
+  env.snapshotHandlers[0](snapshot, env.state);
+  assert.deepEqual(snapshot.staffRework.marketValues, {
+    "11": 2500000, "22": 1250000, "33": 5000000
+  });
 });
 
 test("Tier II hiring has no signing fee and stores a staff wage", () => {
@@ -363,6 +629,44 @@ test("Financial Director shortfall policy raises wage allocation to cover full p
   assert.equal(env.state.teams[0].budget, 220000);
 });
 
+test("Financial Director wage-priority policy minimizes transfers while keeping payroll covered", () => {
+  const env = environment({ budget: 1000000, wageBudget: 30000 });
+  let applied = 0;
+  const action = installStaffAction(env, {
+    wageBill: () => ({ players: 20000, staff: 5000, creators: 0, total: 25000 }),
+    budgetSplit: () => ({ committed: 20000, maxTransfer: 10000000 }),
+    setTransferBudget: (state, requested) => {
+      applied++;
+      const team = state.teams[0];
+      const transfer = Math.min(10000000, Math.round(requested / 10000) * 10000);
+      const delta = transfer - team.budget;
+      let change = Math.floor(delta / 52 / 1000) * 1000;
+      const maximumChange = Math.round((team.wageBudget - 20000) / 1000) * 1000;
+      if (change > maximumChange) change = maximumChange;
+      const wage = team.wageBudget - change;
+      if (wage < 20000) return { ok: false, error: "Unsafe split." };
+      team.budget = transfer;
+      team.wageBudget = wage;
+      return { ok: true, split: { transfer, wage } };
+    }
+  });
+  env.state.staff.push({
+    id: 1, role: "financial_director", tier: "bad", name: "Financial Director", wage: 5000
+  });
+
+  const result = action({
+    op: "settings",
+    autoManageFinances: true,
+    autoManagePolicy: "wage-priority"
+  }, env.state);
+
+  assert.equal(result.staff.ok, true);
+  assert.equal(applied, 1);
+  assert.equal(env.hub.data(env.state).autoManagePolicy, "wage-priority");
+  assert.equal(env.state.teams[0].budget, 10000);
+  assert.equal(env.state.teams[0].wageBudget, 50000);
+});
+
 test("manual budget slider changes are preserved until a later finance change", () => {
   const env = environment({ budget: 1000000, wageBudget: 30000 });
   let applied = 0;
@@ -418,8 +722,22 @@ test("Assistant Coach tier descriptions explain the Auto-Train preference unlock
 
   assert.match(coachRole.tiers[0].desc, /1 day.*5%.*Auto-Train runs only sessions you manually fill.*will not fill empty slots/);
   assert.match(coachRole.tiers[0].desc, /Auto-Fill, skip-ceiling, and slot-strategy preferences stay locked/);
-  assert.match(coachRole.tiers[1].desc, /2 days.*10%.*Auto-Fill.*skip-ceiling.*strategies stay locked/);
-  assert.match(coachRole.tiers[2].desc, /3 days.*15%.*all slot-selection strategies/);
+  assert.match(coachRole.tiers[1].desc, /2 days.*7%.*Auto-Fill.*skip-ceiling.*strategies stay locked/);
+  assert.match(coachRole.tiers[2].desc, /2 days.*10%.*all slot-selection strategies.*prioritize learning a selected kickoff strategy instead of training players/);
+});
+
+test("Assistant Coach tiers apply the documented cooldown and training-gain values", () => {
+  for (const [tier, cooldown, gain] of [
+    ["bad", 6, 1.05],
+    ["mid", 5, 1.07],
+    ["best", 5, 1.10]
+  ]) {
+    const env = environment();
+    env.state.staff.push({ id: 1, role: "assistant_coach", tier, name: "Coach", wage: 6000 });
+    installStaffAction(env, { trainingGain: () => ({ 10: 1 }) });
+    assert.equal(staff.reportFor(env.hub, env.state, env.engine).trainingCooldown, cooldown, tier);
+    assert.equal(env.engine.trainingGain(env.state)[10], gain, tier);
+  }
 });
 
 test("Engineer tiers describe their facility purchase and upkeep discounts", () => {
@@ -439,9 +757,9 @@ test("Youth Development Coach descriptions explain weekly Academy rating chances
     .find((role) => role.key === "youth_coach");
 
   assert.match(coachRole.summary, /reachable potential.*season-start rating decline.*Youth Academy prospect growth/);
-  assert.match(coachRole.tiers[0].desc, /aged 22 or younger.*15%.*aged 24\+.*age 15.*25% chance per roll to gain \+0\.25.*minimums of \+0\.05 and 5%/);
-  assert.match(coachRole.tiers[1].desc, /aged 22 or younger.*30%.*aged 24\+.*age 15.*35% chance per roll to gain \+0\.25.*minimums of \+0\.05 and 10%/);
-  assert.match(coachRole.tiers[2].desc, /aged 22 or younger.*50%.*aged 24\+.*age 15.*45% chance per roll to gain \+0\.25.*minimums of \+0\.05 and 15%/);
+  assert.match(coachRole.tiers[0].desc, /aged 22 or younger.*15%.*aged 24\+.*10% weekly growth chance and \+0\.25 rating per success at ages 15-17.*chance falls by 5 percentage points and gain by 0\.05 every three years.*floors of 5% and \+0\.05/);
+  assert.match(coachRole.tiers[1].desc, /aged 22 or younger.*30%.*aged 24\+.*20% weekly growth chance and \+0\.25 rating per success at ages 15-17.*chance falls by 5 percentage points and gain by 0\.05 every three years.*floors of 10% and \+0\.05/);
+  assert.match(coachRole.tiers[2].desc, /aged 22 or younger.*50%.*aged 24\+.*30% weekly growth chance and \+0\.25 rating per success at ages 15-17.*chance falls by 5 percentage points and gain by 0\.05 every three years.*floors of 15% and \+0\.05/);
 });
 
 test("Playstyle Coach tiers disclose the confirmed win and loss development odds", () => {
@@ -485,7 +803,9 @@ test("staff tier requirements follow the role-specific HQ mapping", () => {
     physio: [4, 5],
     youth_coach: [3, 5],
     playstyle_coach: [4, 6],
-    loan_manager: [3, 5]
+    loan_manager: [3, 5],
+    financial_director: [0, 0],
+    data_analyst: [0, 0]
   };
 
   for (const [key, [tier2HQ, tier3HQ]] of Object.entries(expected)) {
@@ -543,6 +863,12 @@ test("staff tier requirements follow the role-specific HQ mapping", () => {
     role: "engineer",
     tier: "best"
   }).ok, true, "Tier III Engineer is available without an HQ");
+
+  const analystEnv = environment();
+  assert.equal(staff.hire(analystEnv.hub, analystEnv.engine, analystEnv.state, {
+    role: "data_analyst",
+    tier: "best"
+  }).ok, true, "Tier III Data Analyst is available without an HQ");
 });
 
 test("higher-tier staff already hired remain active after losing their HQ unlock", () => {
@@ -1007,7 +1333,7 @@ test("Mental Coach preserves the facility form floor", () => {
 test("all Tier I staff roles have no signing fee in either economy", () => {
   const roles = [
     "scout", "mental_coach", "media_trainer", "assistant_coach", "engineer",
-    "physio", "youth_coach", "playstyle_coach", "loan_manager"
+    "physio", "youth_coach", "playstyle_coach", "loan_manager", "data_analyst"
   ];
 
   for (const realMoney of [false, true]) {
@@ -1029,7 +1355,7 @@ test("all Tier I staff roles have no signing fee in either economy", () => {
 test("all Tier II staff roles have no signing fee in either economy", () => {
   const roles = [
     "scout", "mental_coach", "media_trainer", "assistant_coach", "engineer",
-    "physio", "youth_coach", "playstyle_coach", "loan_manager"
+    "physio", "youth_coach", "playstyle_coach", "loan_manager", "data_analyst"
   ];
 
   for (const realMoney of [false, true]) {
@@ -1059,7 +1385,9 @@ test("Tier III signing fees are reduced by 20% in both economy modes", () => {
     physio: [3520000, 160000],
     youth_coach: [4400000, 200000],
     playstyle_coach: [4400000, 200000],
-    loan_manager: [4400000, 200000]
+    loan_manager: [4400000, 200000],
+    financial_director: [4000000, 184000],
+    data_analyst: [4000000, 184000]
   };
 
   for (const realMoney of [false, true]) {
@@ -1657,6 +1985,49 @@ test("assistant coach training settings unlock by tier", () => {
   }
 });
 
+test("kickoff training preference is Tier III-only and validates available strategies", () => {
+  const env = environment();
+  let spanishLearned = false;
+  const action = installStaffAction(env, {
+    kickoffBookView: () => ({
+      strats: ["delay", "fake", "directional", "spanish", "wall"]
+        .map((id) => ({ id, learned: id === "spanish" && spanishLearned }))
+    }),
+    trainKickoffStrat: () => ({ ok: true })
+  });
+  const data = env.hub.data(env.state);
+  env.state.staff.push({ id: 1, role: "assistant_coach", tier: "bad", name: "Coach", wage: 6000 });
+
+  let response = action({ op: "settings", kickoffTrainingEnabled: true }, env.state);
+  assert.equal(response.staff.ok, false);
+  assert.match(response.staff.error, /Tier III Assistant Coach/);
+  env.state.staff[0].tier = "mid";
+  response = action({ op: "settings", kickoffTrainingStrategy: "fake" }, env.state);
+  assert.equal(response.staff.ok, false);
+  assert.match(response.staff.error, /Tier III Assistant Coach/);
+
+  env.state.staff[0].tier = "best";
+  response = action({ op: "settings", kickoffTrainingEnabled: true }, env.state);
+  assert.equal(response.staff.ok, true);
+  response = action({ op: "settings", kickoffTrainingStrategy: "spanish" }, env.state);
+  assert.equal(response.staff.ok, true);
+  assert.equal(data.kickoffTrainingEnabled, true);
+  assert.equal(data.kickoffTrainingStrategy, "spanish");
+  response = action({ op: "settings", kickoffTrainingStrategy: "unknown" }, env.state);
+  assert.equal(response.staff.ok, false);
+  assert.equal(data.kickoffTrainingStrategy, "spanish");
+
+  const model = staff.reportFor(env.hub, env.state, env.engine);
+  assert.equal(model.kickoffTrainingUnlocked, true);
+  assert.equal(model.kickoffTrainingAvailable, true);
+  assert.equal(model.kickoffTrainingEnabled, true);
+  assert.equal(model.kickoffTrainingActive, true);
+  assert.deepEqual(model.kickoffTrainingOptions.map((option) => option.id),
+    ["delay", "fake", "directional", "spanish", "wall"]);
+  spanishLearned = true;
+  assert.equal(staff.reportFor(env.hub, env.state, env.engine).kickoffTrainingActive, false);
+});
+
 test("Auto-Train runs for Assistant Coach Tiers I, II, and III", () => {
   for (const tier of ["bad", "mid", "best"]) {
     const env = environment();
@@ -1684,6 +2055,87 @@ test("Auto-Train runs for Assistant Coach Tiers I, II, and III", () => {
     env.hub.engine.advance(state);
     assert.equal(runs, 1, tier);
   }
+});
+
+test("Auto-Train spends sessions on the selected kickoff strategy, then resumes player training", () => {
+  const env = environment();
+  const state = env.state;
+  state.staff.push({ id: 1, role: "assistant_coach", tier: "best", name: "Coach", wage: 24000 });
+  state.training = { lastDate: null, slots: [{ pid: 10 }] };
+  let ready = true;
+  let kickoffSessions = 0;
+  let playerTrainingRuns = 0;
+  installStaffAction(env, {
+    advance: () => ({ ok: true }),
+    trainingReady: () => ready,
+    trainingPlan: () => state.training.slots,
+    kickoffBookView: () => ({
+      strats: [{ id: "fake", learned: kickoffSessions >= 2 }]
+    }),
+    trainKickoffStrat: (_save, strategy) => {
+      assert.equal(strategy, "fake");
+      kickoffSessions += 1;
+      ready = false;
+      return { ok: true };
+    },
+    runTraining: () => {
+      playerTrainingRuns += 1;
+      ready = false;
+      return { ok: true };
+    }
+  });
+  Object.assign(env.hub.data(state), {
+    schemaVersion: 1,
+    autoTrainEnabled: true,
+    autoFill: false,
+    skipCapped: false,
+    trainingStrategy: "random",
+    kickoffTrainingEnabled: true,
+    kickoffTrainingStrategy: "fake",
+    wagePaidTo: state.currentDate,
+    rentMonth: state.currentDate.slice(0, 7)
+  });
+
+  env.hub.engine.advance(state);
+  assert.equal(kickoffSessions, 1);
+  assert.equal(playerTrainingRuns, 0);
+  ready = true;
+  env.hub.engine.advance(state);
+  assert.equal(kickoffSessions, 2);
+  assert.equal(playerTrainingRuns, 0);
+  ready = true;
+  env.hub.engine.advance(state);
+  assert.equal(kickoffSessions, 2);
+  assert.equal(playerTrainingRuns, 1);
+});
+
+test("saved kickoff preference does not fall back to player training when the game API is unavailable", () => {
+  const env = environment();
+  const state = env.state;
+  state.staff.push({ id: 1, role: "assistant_coach", tier: "best", name: "Coach", wage: 24000 });
+  state.training = { lastDate: null, slots: [{ pid: 10 }] };
+  let playerTrainingRuns = 0;
+  const logs = [];
+  installStaffAction(env, {
+    advance: () => ({ ok: true }),
+    trainingReady: () => true,
+    trainingPlan: () => state.training.slots,
+    runTraining: () => { playerTrainingRuns += 1; return { ok: true }; }
+  });
+  env.hub.log = (message) => logs.push(message);
+  Object.assign(env.hub.data(state), {
+    schemaVersion: 1,
+    autoTrainEnabled: true,
+    autoFill: false,
+    kickoffTrainingEnabled: true,
+    kickoffTrainingStrategy: "delay",
+    wagePaidTo: state.currentDate,
+    rentMonth: state.currentDate.slice(0, 7)
+  });
+
+  env.hub.engine.advance(state);
+  assert.equal(playerTrainingRuns, 0);
+  assert.match(logs[0], /kickoff-training APIs are unavailable/);
 });
 
 test("Auto-Train runs when ready before an advance clears training readiness", () => {
@@ -1980,7 +2432,7 @@ test("auto-fill completes all slots and follows the selected growth strategy", (
 test("assistant coach cooldown and training gain apply through engine hooks", () => {
   const env = environment();
   const state = env.state;
-  state.currentDate = "2026-09-05";
+  state.currentDate = "2026-09-06";
   state.training = { lastDate: "2026-09-01", slots: [{ pid: 10 }] };
   state.teams[0].playerIds = [10];
   state.teams[0].followers = 10000;
@@ -2054,6 +2506,8 @@ test("assistant coach cooldown and training gain apply through engine hooks", ()
     teamId: 1, age: 18, potential: 90, youthAcademyCoachBonusApplied: 3
   }), 90);
   assert.equal(env.engine.trainingReady(state), true);
+  assert.equal(staff.reportFor(env.hub, state, env.engine).trainingCooldown, 5);
+  assert.equal(env.engine.trainingGain(state)[10], 1.1);
   const result = env.engine.runTraining(state);
   assert.equal(result.ok, true);
   assert.equal(state.training.lastDate, state.currentDate);
@@ -2080,4 +2534,57 @@ test("assistant coach cooldown and training gain apply through engine hooks", ()
   assert.equal(state.facility, null);
   assert.ok(data.facilityBanUntil);
   assert.equal(env.engine.buyFacility(state, 2).ok, false);
+});
+
+test("kickoff menu readiness and training action use the Assistant Coach cooldown", () => {
+  const env = environment();
+  const state = env.state;
+  state.currentDate = "2026-09-06";
+  state.training = { lastDate: "2026-09-01", slots: [] };
+  state.staff.push({ id: 1, role: "assistant_coach", tier: "best", name: "Coach", wage: 24000 });
+  const daysBetween = (from, to) => Math.round(
+    (new Date(to + "T00:00:00Z") - new Date(from + "T00:00:00Z")) / 86400000
+  );
+  installStaffAction(env, {
+    daysBetween,
+    addDays: (date, days) => {
+      const result = new Date(date + "T00:00:00Z");
+      result.setUTCDate(result.getUTCDate() + days);
+      return result.toISOString().slice(0, 10);
+    },
+    kickoffBookView: (save) => {
+      const elapsed = daysBetween(save.training.lastDate, save.currentDate);
+      return {
+        club: true,
+        ready: elapsed >= 7,
+        daysLeft: Math.max(0, 7 - elapsed),
+        strats: [{ id: "delay", learned: false }]
+      };
+    },
+    trainKickoffStrat: (save) => {
+      if (daysBetween(save.training.lastDate, save.currentDate) < 7) {
+        return { ok: false, error: "cooldown" };
+      }
+      save.training.lastDate = save.currentDate;
+      save.training.lastKind = "kickoff";
+      return { ok: true };
+    }
+  });
+
+  const available = env.engine.kickoffBookView(state);
+  assert.equal(available.ready, true);
+  assert.equal(available.daysLeft, 0);
+  assert.equal(available.club, true);
+  const trained = env.engine.trainKickoffStrat(state, "delay");
+  assert.equal(trained.ok, true);
+  assert.equal(state.training.lastDate, state.currentDate);
+  assert.equal(state.training.lastKind, "kickoff");
+
+  state.currentDate = "2026-09-10";
+  const waiting = env.engine.kickoffBookView(state);
+  assert.equal(waiting.ready, false);
+  assert.equal(waiting.daysLeft, 1);
+  const premature = env.engine.trainKickoffStrat(state, "delay");
+  assert.equal(premature.ok, false);
+  assert.equal(state.training.lastDate, "2026-09-06");
 });

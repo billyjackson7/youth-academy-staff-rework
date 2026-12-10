@@ -6,7 +6,7 @@ const loanSystem = require("./loan-system");
 const TIER_ORDER = ["bad", "mid", "best"];
 const TIER_LABELS = { bad: "Tier I", mid: "Tier II", best: "Tier III" };
 const FINANCIAL_DIRECTOR_ROLE = "financial_director";
-const FINANCIAL_POLICY_KEYS = ["shortfall", "transfer-surplus"];
+const FINANCIAL_POLICY_KEYS = ["shortfall", "transfer-surplus", "wage-priority"];
 const FINANCIAL_LEDGER_LIMIT = 1000;
 const HQ_FACILITY_NAMES = {
   1: "Gaming house",
@@ -31,6 +31,13 @@ const RENT_RATE = 0.015;
 const MAX_WAGE_WEEKS = 60;
 const MAX_RENT_MONTHS = 60;
 const TRAINING_STRATEGIES = ["random", "focus-repeat", "focus-varied"];
+const KICKOFF_TRAINING_STRATEGIES = [
+  { id: "delay", name: "Delay", sessions: 1 },
+  { id: "fake", name: "Fake", sessions: 2 },
+  { id: "directional", name: "Directional", sessions: 2 },
+  { id: "spanish", name: "Spanish", sessions: 3 },
+  { id: "wall", name: "Wall", sessions: 3 }
+];
 const MEDIA_OFFER_SETTING_KEYS = [
   "mediaAutoAcceptSafeOffers",
   "mediaRecommendSafeOffers",
@@ -86,12 +93,12 @@ const ROLES = {
   assistant_coach: {
     name: "Assistant Coach",
     max: 1,
-    summary: "Improves training cadence and gains. Every tier unlocks Auto-Train; higher tiers unlock more training preferences.",
+    summary: "Improves training cadence and gains. Every tier unlocks Auto-Train; higher tiers unlock more training preferences, including kickoff-strategy training at Tier III.",
     names: ["Ari Novak", "Tessa Wren", "Ren Calder", "Kai Moreau", "Mina Brooks", "Ezra Kim", "Sami Ortega", "Ivy Chen", "Leo Finch", "Nora Vale"],
     tiers: {
       bad: { wage: 6000, realWage: 200, fee: 0, realFee: 0, cooldown: 1, gain: 0.05, auto: true, desc: "Shortens the training cooldown by 1 day and increases gains by 5%. Auto-Train runs only sessions you manually fill; it will not fill empty slots. Auto-Fill, skip-ceiling, and slot-strategy preferences stay locked." },
-      mid: { wage: 12500, realWage: 400, fee: 0, realFee: 0, cooldown: 2, gain: 0.10, auto: true, desc: "Shortens the training cooldown by 2 days and increases gains by 10%. Unlocks Auto-Train, Auto-Fill, and skip-ceiling; slot-selection strategies stay locked." },
-      best: { wage: 24000, realWage: 750, fee: 4800000, realFee: 224000, cooldown: 3, gain: 0.15, auto: true, desc: "Shortens the training cooldown by 3 days and increases gains by 15%. Unlocks Auto-Train, Auto-Fill, skip-ceiling, and all slot-selection strategies." }
+      mid: { wage: 12500, realWage: 400, fee: 0, realFee: 0, cooldown: 2, gain: 0.07, auto: true, desc: "Shortens the training cooldown by 2 days and increases gains by 7%. Unlocks Auto-Train, Auto-Fill, and skip-ceiling; slot-selection strategies stay locked." },
+      best: { wage: 24000, realWage: 750, fee: 4800000, realFee: 224000, cooldown: 2, gain: 0.10, auto: true, desc: "Shortens the training cooldown by 2 days and increases gains by 10%. Unlocks Auto-Train, Auto-Fill, skip-ceiling, all slot-selection strategies, and a preference to prioritize learning a selected kickoff strategy instead of training players until it is learned." }
     }
   },
   engineer: {
@@ -122,9 +129,9 @@ const ROLES = {
     summary: "Raises reachable potential for eligible young first-team players, cushions older players' season-start rating decline, and supports Youth Academy prospect growth.",
     names: ["Nia Okoye", "Tomas Vale", "Freya Sol", "Noah Idris", "Amara Keane", "Jae Moreno", "Kiana Brooks", "Tariq Bell", "Sana Wolfe", "Emil Park"],
     tiers: {
-      bad: { wage: 5500, realWage: 180, fee: 0, realFee: 0, potential: 1, decay: 0.15, desc: "Adds +1 to reachable potential for club players aged 22 or younger (up to 99); restores 15% of rating lost by players aged 24+ at season start. In Youth Academy at age 15, prospects have a 25% chance per roll to gain +0.25 rating each week. Each season they age in the Academy, both values fall by 0.05, to minimums of +0.05 and 5%. Rolls repeat after each success until one fails; growth is capped at potential." },
-      mid: { wage: 11500, realWage: 370, fee: 0, realFee: 0, potential: 2, decay: 0.30, desc: "Adds +2 to reachable potential for club players aged 22 or younger (up to 99); restores 30% of rating lost by players aged 24+ at season start. In Youth Academy at age 15, prospects have a 35% chance per roll to gain +0.25 rating each week. Each season they age in the Academy, both values fall by 0.05, to minimums of +0.05 and 10%. Rolls repeat after each success until one fails; growth is capped at potential." },
-      best: { wage: 21500, realWage: 700, fee: 4400000, realFee: 200000, potential: 3, decay: 0.50, desc: "Adds +3 to reachable potential for club players aged 22 or younger (up to 99); restores 50% of rating lost by players aged 24+ at season start. In Youth Academy at age 15, prospects have a 45% chance per roll to gain +0.25 rating each week. Each season they age in the Academy, both values fall by 0.05, to minimums of +0.05 and 15%. Rolls repeat after each success until one fails; growth is capped at potential." }
+      bad: { wage: 5500, realWage: 180, fee: 0, realFee: 0, potential: 1, decay: 0.15, desc: "Adds +1 to reachable potential for club players aged 22 or younger (up to 99); restores 15% of rating lost by players aged 24+ at season start. In the Youth Academy, adds a 10% weekly growth chance and +0.25 rating per success at ages 15-17. Its chance falls by 5 percentage points and gain by 0.05 every three years, to floors of 5% and +0.05. These bonuses stack with the Academy's level benefits; successful rolls repeat until a failed roll ends the week." },
+      mid: { wage: 11500, realWage: 370, fee: 0, realFee: 0, potential: 2, decay: 0.30, desc: "Adds +2 to reachable potential for club players aged 22 or younger (up to 99); restores 30% of rating lost by players aged 24+ at season start. In the Youth Academy, adds a 20% weekly growth chance and +0.25 rating per success at ages 15-17. Its chance falls by 5 percentage points and gain by 0.05 every three years, to floors of 10% and +0.05. These bonuses stack with the Academy's level benefits; successful rolls repeat until a failed roll ends the week." },
+      best: { wage: 21500, realWage: 700, fee: 4400000, realFee: 200000, potential: 3, decay: 0.50, desc: "Adds +3 to reachable potential for club players aged 22 or younger (up to 99); restores 50% of rating lost by players aged 24+ at season start. In the Youth Academy, adds a 30% weekly growth chance and +0.25 rating per success at ages 15-17. Its chance falls by 5 percentage points and gain by 0.05 every three years, to floors of 15% and +0.05. These bonuses stack with the Academy's level benefits; successful rolls repeat until a failed roll ends the week." }
     }
   },
   playstyle_coach: {
@@ -158,6 +165,17 @@ const ROLES = {
       bad: { wage: 5000, realWage: 175, fee: 0, realFee: 0, negotiationDiscount: 0.05, desc: "Reduces player demands on new contracts and renewals by 5%, and content-creator demands by 5% when a new DM is opened. Existing DMs and your entered offers are unchanged." },
       mid: { wage: 11000, realWage: 350, fee: 0, realFee: 0, negotiationDiscount: 0.10, desc: "Reduces player demands on new contracts and renewals by 10%, and content-creator demands by 10% when a new DM is opened. Existing DMs and your entered offers are unchanged." },
       best: { wage: 21000, realWage: 680, fee: 4000000, realFee: 184000, negotiationDiscount: 0.15, desc: "Reduces player demands on new contracts and renewals by 15%, and content-creator demands by 15% when a new DM is opened. Existing DMs and your entered offers are unchanged." }
+    }
+  },
+  data_analyst: {
+    name: "Data Analyst",
+    max: 1,
+    summary: "Unlocks the full Analysis tab. Higher tiers add optional monthly club and pre-match opponent reports.",
+    names: ["Avery Stone", "Mina Patel", "Elias Kim", "Nadia Brooks", "Ravi Chen", "Sofia Vale", "Theo Morgan", "Imani Park", "Luca Reed", "Zara Quinn"],
+    tiers: {
+      bad: { wage: 5000, realWage: 175, fee: 0, realFee: 0, desc: "Unlocks all features in the Analysis tab, using available recorded career data." },
+      mid: { wage: 11000, realWage: 350, fee: 0, realFee: 0, desc: "Adds an optional monthly report on your club's results, standout players, and areas to watch." },
+      best: { wage: 21000, realWage: 680, fee: 4000000, realFee: 184000, desc: "Adds an optional detailed preview of the next opponent before each user-club fixture." }
     }
   }
 };
@@ -422,6 +440,8 @@ function addonData(hub, state) {
     data.autoFill = typeof legacy.autoFill === "boolean" ? legacy.autoFill : true;
     data.skipCapped = typeof legacy.skipCapped === "boolean" ? legacy.skipCapped : false;
     data.trainingStrategy = "random";
+    data.kickoffTrainingEnabled = false;
+    data.kickoffTrainingStrategy = "delay";
     data.wagePaidTo = state.currentDate || null;
     data.rentMonth = String(state.currentDate || "").slice(0, 7) || null;
     data.rentArrears = 0;
@@ -432,6 +452,7 @@ function addonData(hub, state) {
   if (typeof data.autoTrainEnabled !== "boolean") data.autoTrainEnabled = true;
   if (typeof data.autoFill !== "boolean") data.autoFill = true;
   if (typeof data.skipCapped !== "boolean") data.skipCapped = false;
+  if (typeof data.kickoffTrainingEnabled !== "boolean") data.kickoffTrainingEnabled = false;
   for (const key of MEDIA_OFFER_SETTING_KEYS) {
     if (typeof data[key] !== "boolean") data[key] = false;
   }
@@ -445,6 +466,9 @@ function addonData(hub, state) {
   if (!Array.isArray(data.mediaRecommendedOfferIds)) data.mediaRecommendedOfferIds = [];
   if (typeof data.mediaRecommendationSignature !== "string") data.mediaRecommendationSignature = "";
   if (!TRAINING_STRATEGIES.includes(data.trainingStrategy)) data.trainingStrategy = "random";
+  if (!KICKOFF_TRAINING_STRATEGIES.some((strategy) => strategy.id === data.kickoffTrainingStrategy)) {
+    data.kickoffTrainingStrategy = "delay";
+  }
   if (!PLAYSTYLE_IDS.includes(data.playstyleFocus)) data.playstyleFocus = PLAYSTYLE_IDS[0];
   if (!Number.isFinite(data.rentArrears)) data.rentArrears = 0;
   if (!Number.isFinite(data.rentMissedMonths)) data.rentMissedMonths = 0;
@@ -571,6 +595,12 @@ function isNextMonth(previous, current) {
   const date = new Date(previous + "-01T00:00:00Z");
   date.setUTCMonth(date.getUTCMonth() + 1);
   return date.toISOString().slice(0, 7) === current;
+}
+
+function previousMonth(current) {
+  const date = new Date(current + "-01T00:00:00Z");
+  date.setUTCMonth(date.getUTCMonth() - 1);
+  return date.toISOString().slice(0, 7);
 }
 
 function finiteOrNull(value) {
@@ -840,6 +870,532 @@ function processFinancialReportMonth(hub, engine, state) {
   tracking.closing = financialSnapshot(engine, state);
 }
 
+function dataAnalystFor(state) {
+  return roleEffect(state, "data_analyst");
+}
+
+function syncDataAnalystPreferences(hub, state) {
+  const data = addonData(hub, state);
+  const analyst = dataAnalystFor(state);
+  if (!analyst) return data;
+  const rank = tierRank(analyst.member.tier);
+  if (rank >= 1 && typeof data.analysisMonthlyReportEnabled !== "boolean") {
+    data.analysisMonthlyReportEnabled = true;
+    data.analysisMonthlyReportAnchor = monthOfDate(state.currentDate);
+  }
+  if (rank >= 2 && typeof data.analysisOpponentPreviewEnabled !== "boolean") {
+    data.analysisOpponentPreviewEnabled = true;
+  }
+  if (!Array.isArray(data.analysisOpponentReportsSent)) {
+    data.analysisOpponentReportsSent = [];
+  }
+  return data;
+}
+
+function analystTeamName(engine, state, id) {
+  const team = typeof engine.teamById === "function"
+    ? engine.teamById(state, id)
+    : (Array.isArray(state.teams) ? state.teams : [])
+      .find((entry) => entry && String(entry.id) === String(id));
+  return team && team.name ? String(team.name) : "Unknown club";
+}
+
+function reportFixtureKey(fixture) {
+  if (fixture && fixture.id != null) return "fixture:" + String(fixture.id);
+  return "fixture:" + [fixture && fixture.date, fixture && fixture.homeId, fixture && fixture.awayId]
+    .map((value) => String(value == null ? "" : value)).join(":");
+}
+
+function analystPlayerLines(fixtures, teamId, engine, state, currentRosterOnly) {
+  const players = new Map();
+  const rosterIds = currentRosterOnly
+    ? new Set((Array.isArray(state.players) ? state.players : []).filter((player) => player && !player.retired &&
+      String(player.teamId) === String(teamId)).map((player) => String(player.id)))
+    : null;
+  for (const fixture of fixtures) {
+    for (const game of Array.isArray(fixture.games) ? fixture.games : []) {
+      if (!game) continue;
+      const sides = [
+        { teamId: fixture.homeId, lines: game.homeLines },
+        { teamId: fixture.awayId, lines: game.awayLines }
+      ];
+      for (const side of sides) {
+        if (String(side.teamId) !== String(teamId)) continue;
+        for (const line of Array.isArray(side.lines) ? side.lines : []) {
+          if (!line || line.id == null ||
+              rosterIds && !rosterIds.has(String(line.id))) continue;
+          const playerModel = typeof engine.playerById === "function"
+            ? engine.playerById(state, line.id)
+            : null;
+          let player = players.get(String(line.id));
+          if (!player) {
+            player = {
+              id: line.id,
+              name: String(line.name || playerModel && playerModel.name || "Unknown player"),
+              games: 0,
+              points: 0, pointsGames: 0,
+              goals: 0, goalsGames: 0,
+              assists: 0, assistsGames: 0,
+              shots: 0, shotsGames: 0,
+              saves: 0, savesGames: 0,
+              contributions: 0, contributionGames: 0,
+              conversionGoals: 0, conversionShots: 0, conversionGames: 0
+            };
+            players.set(String(line.id), player);
+          }
+          player.games++;
+          for (const key of ["points", "goals", "assists", "shots", "saves"]) {
+            if (line[key] == null || !Number.isFinite(Number(line[key]))) continue;
+            player[key] += Number(line[key]);
+            player[key + "Games"]++;
+          }
+          const goalsRecorded = line.goals != null && Number.isFinite(Number(line.goals));
+          const assistsRecorded = line.assists != null && Number.isFinite(Number(line.assists));
+          if (goalsRecorded && assistsRecorded) {
+            player.contributions += Number(line.goals) + Number(line.assists);
+            player.contributionGames++;
+          }
+          const shotsRecorded = line.shots != null && Number.isFinite(Number(line.shots));
+          if (goalsRecorded && shotsRecorded) {
+            player.conversionGoals += Number(line.goals);
+            player.conversionShots += Number(line.shots);
+            player.conversionGames++;
+          }
+          if (player.name === "Unknown player" && (line.name || playerModel && playerModel.name)) {
+            player.name = String(line.name || playerModel.name);
+          }
+        }
+      }
+    }
+  }
+  return Array.from(players.values()).map((player) => Object.assign(player, {
+    pointsPerGame: player.pointsGames ? player.points / player.pointsGames : null,
+    goalsPerGame: player.goalsGames ? player.goals / player.goalsGames : null,
+    assistsPerGame: player.assistsGames ? player.assists / player.assistsGames : null,
+    contributionsPerGame: player.contributionGames
+      ? player.contributions / player.contributionGames : null,
+    shotsPerGame: player.shotsGames ? player.shots / player.shotsGames : null,
+    savesPerGame: player.savesGames ? player.saves / player.savesGames : null,
+    shotConversion: player.conversionGames && player.conversionShots > 0
+      ? player.conversionGoals / player.conversionShots * 100 : null
+  }));
+}
+
+function rankAnalystPlayers(players, limit) {
+  const metric = players.some((player) => player.pointsPerGame != null)
+    ? "pointsPerGame" : "contributionsPerGame";
+  return {
+    metric,
+    players: rankAnalystPlayersByMetric(players, metric, limit)
+  };
+}
+
+function rankAnalystPlayersByMetric(players, metric, limit) {
+  const ranked = players.filter((player) => player[metric] != null)
+    .sort((a, b) => b[metric] - a[metric] || a.name.localeCompare(b.name));
+  return Number.isInteger(limit) ? ranked.slice(0, limit) : ranked;
+}
+
+function analystRateChange(current, previous) {
+  if (current == null || previous == null) return null;
+  const currentRate = Number(Number(current).toFixed(1));
+  const previousRate = Number(Number(previous).toFixed(1));
+  return Number((currentRate - previousRate).toFixed(1));
+}
+
+function analystContributionConcentration(players) {
+  const comparablePlayers = players.filter((player) => player.contributionGames > 0);
+  const totalContributions = comparablePlayers.reduce((total, player) =>
+    total + player.contributions, 0);
+  const candidates = comparablePlayers.filter((player) => player.contributions > 0);
+  const leaders = rankAnalystPlayersByMetric(candidates, "contributions", 3);
+  const leadingContributions = leaders.reduce((total, player) =>
+    total + player.contributions, 0);
+  return {
+    available: totalContributions > 0,
+    playersWithData: comparablePlayers.length,
+    lineSamples: comparablePlayers.reduce((total, player) =>
+      total + player.contributionGames, 0),
+    totalContributions,
+    leaderCount: leaders.length,
+    leadingContributions,
+    leadingShare: totalContributions
+      ? leadingContributions / totalContributions * 100 : null,
+    leaders: leaders.map((player) => ({
+      name: player.name,
+      contributions: player.contributions,
+      contributionGames: player.contributionGames,
+      share: totalContributions
+        ? player.contributions / totalContributions * 100 : null
+    }))
+  };
+}
+
+function analystClubPeriod(fixtures, teamId) {
+  let wins = 0;
+  let losses = 0;
+  let seriesSamples = 0;
+  let goalsFor = 0;
+  let goalsAgainst = 0;
+  let goalSamples = 0;
+  const form = [];
+  const recentFirst = fixtures.slice().sort((a, b) =>
+    String(b.date).localeCompare(String(a.date)));
+  for (const fixture of recentFirst) {
+    const isHome = String(fixture.homeId) === String(teamId);
+    const teamWins = Number(isHome ? fixture.homeWins : fixture.awayWins);
+    const opponentWins = Number(isHome ? fixture.awayWins : fixture.homeWins);
+    if (fixture.homeWins != null && fixture.awayWins != null &&
+        Number.isFinite(teamWins) && Number.isFinite(opponentWins) && teamWins !== opponentWins) {
+      seriesSamples++;
+      if (teamWins > opponentWins) {
+        wins++;
+        form.push("W");
+      } else {
+        losses++;
+        form.push("L");
+      }
+    }
+    const rawScored = isHome ? fixture.homeGoals : fixture.awayGoals;
+    const rawConceded = isHome ? fixture.awayGoals : fixture.homeGoals;
+    const scored = Number(rawScored);
+    const conceded = Number(rawConceded);
+    if (rawScored != null && rawConceded != null &&
+        Number.isFinite(scored) && Number.isFinite(conceded)) {
+      goalsFor += scored;
+      goalsAgainst += conceded;
+      goalSamples++;
+    }
+  }
+  return {
+    fixtures: fixtures.length,
+    wins,
+    losses,
+    seriesSamples,
+    winRate: seriesSamples ? wins / seriesSamples * 100 : null,
+    goalsFor,
+    goalsAgainst,
+    goalSamples,
+    goalsForPerFixture: goalSamples ? goalsFor / goalSamples : null,
+    goalsAgainstPerFixture: goalSamples ? goalsAgainst / goalSamples : null,
+    goalDifferencePerFixture: goalSamples ? (goalsFor - goalsAgainst) / goalSamples : null,
+    form
+  };
+}
+
+function monthlyAnalystReport(state, month, engine) {
+  const teamId = state.userTeamId;
+  const fixtures = (Array.isArray(state.fixtures) ? state.fixtures : []).filter((fixture) =>
+    fixture && fixture.played && validDate(fixture.date) &&
+    String(fixture.date).slice(0, 7) === month &&
+    (String(fixture.homeId) === String(teamId) || String(fixture.awayId) === String(teamId)))
+    .sort((a, b) => String(a.date).localeCompare(String(b.date)));
+  const comparisonMonth = previousMonth(month);
+  const previousFixtures = (Array.isArray(state.fixtures) ? state.fixtures : []).filter((fixture) =>
+    fixture && fixture.played && validDate(fixture.date) &&
+    String(fixture.date).slice(0, 7) === comparisonMonth &&
+    (String(fixture.homeId) === String(teamId) || String(fixture.awayId) === String(teamId)))
+    .sort((a, b) => String(a.date).localeCompare(String(b.date)));
+  const current = analystClubPeriod(fixtures, teamId);
+  const previous = analystClubPeriod(previousFixtures, teamId);
+  const currentPlayers = analystPlayerLines(fixtures, teamId, engine, state);
+  const previousPlayers = analystPlayerLines(previousFixtures, teamId, engine, state);
+  const previousPlayersById = new Map(previousPlayers.map((player) => [String(player.id), player]));
+  const rankedPlayers = rankAnalystPlayers(currentPlayers, 5);
+  let playerComparisonCount = 0;
+  const playerChanges = currentPlayers.map((player) => {
+    const previousPlayer = previousPlayersById.get(String(player.id));
+    if (!previousPlayer) return null;
+    const goalContributions = analystRateChange(
+      player.contributionsPerGame, previousPlayer.contributionsPerGame
+    );
+    const shotConversion = analystRateChange(
+      player.shotConversion, previousPlayer.shotConversion
+    );
+    if (goalContributions == null && shotConversion == null) return null;
+    playerComparisonCount++;
+    const hasChange = (goalContributions != null && goalContributions !== 0) ||
+      (shotConversion != null && shotConversion !== 0);
+    if (!hasChange) return null;
+    return {
+      id: player.id,
+      name: player.name,
+      goalContributions: goalContributions == null ? null : {
+        previous: previousPlayer.contributionsPerGame,
+        previousSamples: previousPlayer.contributionGames,
+        current: player.contributionsPerGame,
+        currentSamples: player.contributionGames,
+        change: goalContributions
+      },
+      shotConversion: shotConversion == null ? null : {
+        previous: previousPlayer.shotConversion,
+        previousGoals: previousPlayer.conversionGoals,
+        previousShots: previousPlayer.conversionShots,
+        previousSamples: previousPlayer.conversionGames,
+        current: player.shotConversion,
+        currentGoals: player.conversionGoals,
+        currentShots: player.conversionShots,
+        currentSamples: player.conversionGames,
+        change: shotConversion
+      }
+    };
+  }).filter(Boolean).sort((a, b) => a.name.localeCompare(b.name));
+  const contributionConcentration = analystContributionConcentration(currentPlayers);
+  const players = rankedPlayers.players.map((player) => {
+    const previousPlayer = previousPlayersById.get(String(player.id));
+    const previousValue = previousPlayer && previousPlayer[rankedPlayers.metric] != null
+      ? previousPlayer[rankedPlayers.metric] : null;
+    return Object.assign({}, player, {
+      metric: rankedPlayers.metric,
+      previousMonth: previousPlayer ? {
+        games: previousPlayer.games,
+        pointsPerGame: previousPlayer.pointsPerGame,
+        contributionsPerGame: previousPlayer.contributionsPerGame,
+        comparableValue: previousValue,
+        change: previousValue == null ? null : player[rankedPlayers.metric] - previousValue
+      } : null
+    });
+  });
+  const areasToWatch = [];
+  if (current.seriesSamples >= 3 && current.wins * 2 < current.seriesSamples) {
+    areasToWatch.push("below_half_series_wins");
+  }
+  if (current.goalSamples > 0 && current.goalsAgainst > current.goalsFor) {
+    areasToWatch.push("negative_goal_difference");
+  }
+  if (current.goalSamples >= 3 && previous.goalSamples >= 3 &&
+      current.goalsForPerFixture < previous.goalsForPerFixture) {
+    areasToWatch.push("declining_goal_output");
+  }
+  if (current.goalSamples >= 3 && previous.goalSamples >= 3 &&
+      current.goalsAgainstPerFixture > previous.goalsAgainstPerFixture) {
+    areasToWatch.push("increasing_goals_conceded");
+  }
+  if (current.seriesSamples >= 3 && previous.seriesSamples >= 3 &&
+      current.winRate < previous.winRate) {
+    areasToWatch.push("declining_win_rate");
+  }
+  if (!areasToWatch.length) {
+    areasToWatch.push(current.seriesSamples || current.goalSamples
+      ? "no_clear_warning"
+      : "insufficient_match_data");
+  }
+  return Object.assign({
+    month,
+    comparisonMonth,
+    clubName: analystTeamName(engine, state, teamId),
+    current,
+    previous,
+    playerMetric: rankedPlayers.metric,
+    players,
+    playerChanges,
+    playerComparisonCount,
+    contributionConcentration,
+    areasToWatch
+  }, current);
+}
+
+function sendDataAnalystReport(hub, engine, state, key, title, payload, dataKey) {
+  if (!Array.isArray(state.inbox)) {
+    if (typeof hub.log === "function") hub.log("Staff Rework could not send a Data Analyst report: inbox is unavailable.");
+    return false;
+  }
+  const pushInbox = typeof engine.pushInbox === "function"
+    ? engine.pushInbox
+    : typeof hub.get === "function" ? hub.get("league", "pushInbox") : null;
+  if (typeof pushInbox !== "function") {
+    if (typeof hub.log === "function") hub.log("Staff Rework could not send a Data Analyst report: inbox API is unavailable.");
+    return false;
+  }
+  if (state.inbox.some((message) => message && message.data && message.data[dataKey] &&
+      message.data[dataKey].key === key)) return true;
+  const maxId = state.inbox.reduce((max, message) =>
+    Math.max(max, Number(message && message.id) || 0), 0);
+  if (!Number.isInteger(state.nextId) || state.nextId <= maxId) state.nextId = maxId + 1;
+  try {
+    pushInbox.call(engine, state, {
+      type: "board",
+      title,
+      body: "A Data Analyst report is ready to review.",
+      data: { [dataKey]: Object.assign({ key }, payload) }
+    });
+  } catch (error) {
+    if (typeof hub.log === "function") {
+      hub.log("Staff Rework could not send a Data Analyst report: " + error.message);
+    }
+    return false;
+  }
+  if (!state.inbox.some((message) => message && message.data && message.data[dataKey] &&
+      message.data[dataKey].key === key)) {
+    if (typeof hub.log === "function") hub.log("Staff Rework inbox API did not retain the Data Analyst report.");
+    return false;
+  }
+  return true;
+}
+
+function processDataAnalystMonthlyReport(hub, engine, state) {
+  const analyst = dataAnalystFor(state);
+  if (!analyst || tierRank(analyst.member.tier) < 1) return;
+  const data = syncDataAnalystPreferences(hub, state);
+  if (!data.analysisMonthlyReportEnabled) return;
+  const currentMonth = monthOfDate(state.currentDate);
+  if (!currentMonth) return;
+  if (!validMonth(data.analysisMonthlyReportAnchor)) {
+    data.analysisMonthlyReportAnchor = currentMonth;
+    return;
+  }
+  if (data.analysisMonthlyReportAnchor === currentMonth) return;
+  const reportMonth = isNextMonth(data.analysisMonthlyReportAnchor, currentMonth)
+    ? data.analysisMonthlyReportAnchor
+    : previousMonth(currentMonth);
+  const key = String(state.userTeamId) + ":" + reportMonth;
+  if (!sendDataAnalystReport(hub, engine, state, key,
+    "Data Analyst - Monthly Club Report",
+    monthlyAnalystReport(state, reportMonth, engine),
+    "rlcDataAnalystMonthlyReport")) return;
+  data.analysisMonthlyReportAnchor = currentMonth;
+}
+
+function opponentAnalystReport(engine, state, fixture, teamId) {
+  const isHome = String(fixture.homeId) === String(teamId);
+  const opponentId = isHome ? fixture.awayId : fixture.homeId;
+  const beforeDate = String(fixture.date || "");
+  const prior = (Array.isArray(state.fixtures) ? state.fixtures : []).filter((entry) =>
+    entry && entry.played && validDate(entry.date) && String(entry.date) < beforeDate &&
+    (String(entry.homeId) === String(opponentId) || String(entry.awayId) === String(opponentId)))
+    .sort((a, b) => String(b.date).localeCompare(String(a.date))).slice(0, 5);
+  const clubRecent = (Array.isArray(state.fixtures) ? state.fixtures : []).filter((entry) =>
+    entry && entry.played && validDate(entry.date) && String(entry.date) < beforeDate &&
+    (String(entry.homeId) === String(teamId) || String(entry.awayId) === String(teamId)))
+    .sort((a, b) => String(b.date).localeCompare(String(a.date))).slice(0, 5);
+  const opponentPeriod = analystClubPeriod(prior, opponentId);
+  const clubPeriod = analystClubPeriod(clubRecent, teamId);
+  const opponentPlayers = analystPlayerLines(prior, opponentId, engine, state, true);
+  const opponentRanking = rankAnalystPlayers(opponentPlayers, 3);
+  const headToHead = (Array.isArray(state.fixtures) ? state.fixtures : []).filter((entry) =>
+    entry && entry.played && validDate(entry.date) && String(entry.date) < beforeDate &&
+    ((String(entry.homeId) === String(teamId) && String(entry.awayId) === String(opponentId)) ||
+     (String(entry.awayId) === String(teamId) && String(entry.homeId) === String(opponentId))))
+    .sort((a, b) => String(b.date).localeCompare(String(a.date))).slice(0, 5);
+  let headToHeadWins = 0;
+  let headToHeadLosses = 0;
+  for (const entry of headToHead) {
+    const userHome = String(entry.homeId) === String(teamId);
+    const userWins = Number(userHome ? entry.homeWins : entry.awayWins);
+    const opponentWins = Number(userHome ? entry.awayWins : entry.homeWins);
+    if (entry.homeWins == null || entry.awayWins == null ||
+        !Number.isFinite(userWins) || !Number.isFinite(opponentWins) ||
+        userWins === opponentWins) continue;
+    if (userWins > opponentWins) headToHeadWins++;
+    else headToHeadLosses++;
+  }
+  const keyFindings = [];
+  const latestForm = opponentPeriod.form.slice(0, 3);
+  if (latestForm.length === 3 && latestForm.every((result) => result === latestForm[0])) {
+    keyFindings.push({
+      type: "form_streak",
+      result: latestForm[0],
+      count: latestForm.length
+    });
+  } else if (opponentPeriod.seriesSamples >= 3) {
+    keyFindings.push({
+      type: "recent_record",
+      wins: opponentPeriod.wins,
+      losses: opponentPeriod.losses,
+      samples: opponentPeriod.seriesSamples
+    });
+  }
+  if (opponentPeriod.goalSamples >= 3) {
+    keyFindings.push({
+      type: "goal_difference",
+      goalsFor: opponentPeriod.goalsFor,
+      goalsAgainst: opponentPeriod.goalsAgainst,
+      samples: opponentPeriod.goalSamples
+    });
+  }
+  const leadingPlayer = opponentRanking.players[0];
+  if (leadingPlayer) {
+    keyFindings.push({
+      type: "leading_player",
+      name: leadingPlayer.name,
+      metric: opponentRanking.metric,
+      value: leadingPlayer[opponentRanking.metric],
+      samples: opponentRanking.metric === "pointsPerGame"
+        ? leadingPlayer.pointsGames : leadingPlayer.contributionGames
+    });
+  }
+  if (headToHeadWins + headToHeadLosses >= 3) {
+    keyFindings.push({
+      type: "head_to_head",
+      wins: headToHeadWins,
+      losses: headToHeadLosses,
+      samples: headToHeadWins + headToHeadLosses
+    });
+  }
+  if (!keyFindings.length) keyFindings.push({ type: "insufficient_data" });
+  return {
+    fixtureKey: reportFixtureKey(fixture),
+    fixtureDate: fixture.date || null,
+    opponentId,
+    opponentName: analystTeamName(engine, state, opponentId),
+    priorFixtures: prior.length,
+    form: opponentPeriod.form,
+    wins: opponentPeriod.wins,
+    losses: opponentPeriod.losses,
+    goalSamples: opponentPeriod.goalSamples,
+    goalsFor: opponentPeriod.goalsFor,
+    goalsAgainst: opponentPeriod.goalsAgainst,
+    goalsForPerFixture: opponentPeriod.goalsForPerFixture,
+    goalsAgainstPerFixture: opponentPeriod.goalsAgainstPerFixture,
+    opponentRecentPeriod: opponentPeriod,
+    clubRecentFixtureCount: clubRecent.length,
+    clubRecentPeriod: clubPeriod,
+    playerMetric: opponentRanking.metric,
+    keyFindings,
+    headToHeadSamples: headToHeadWins + headToHeadLosses,
+    headToHeadWins,
+    headToHeadLosses,
+    players: opponentRanking.players
+  };
+}
+
+function sendOpponentAnalystReport(hub, engine, state, fixture) {
+  if (!fixture || fixture.played || !validDate(fixture.date)) return false;
+  const analyst = dataAnalystFor(state);
+  if (!analyst || tierRank(analyst.member.tier) < 2) return false;
+  const data = syncDataAnalystPreferences(hub, state);
+  if (!data.analysisOpponentPreviewEnabled) return false;
+  const teamId = state.userTeamId;
+  if (String(fixture.homeId) !== String(teamId) && String(fixture.awayId) !== String(teamId)) return false;
+  const fixtureKey = reportFixtureKey(fixture);
+  if (data.analysisOpponentReportsSent.includes(fixtureKey)) return true;
+  const payload = opponentAnalystReport(engine, state, fixture, teamId);
+  const key = String(state.userTeamId) + ":" + fixtureKey;
+  if (!sendDataAnalystReport(hub, engine, state, key,
+    "Data Analyst - Opponent Match Preview",
+    payload,
+    "rlcDataAnalystOpponentReport")) return false;
+  data.analysisOpponentReportsSent.push(fixtureKey);
+  if (data.analysisOpponentReportsSent.length > 200) {
+    data.analysisOpponentReportsSent.splice(0, data.analysisOpponentReportsSent.length - 200);
+  }
+  return true;
+}
+
+function processUpcomingOpponentAnalystReport(hub, engine, state) {
+  const data = syncDataAnalystPreferences(hub, state);
+  if (!data.analysisOpponentPreviewEnabled || !dataAnalystFor(state)) return;
+  const today = validDate(state.currentDate) ? String(state.currentDate) : null;
+  if (!today) return;
+  const teamId = state.userTeamId;
+  const upcoming = (Array.isArray(state.fixtures) ? state.fixtures : [])
+    .filter((fixture) => fixture && !fixture.played && validDate(fixture.date) &&
+      String(fixture.date) >= today && dateDistance(engine, today, fixture.date) <= 7 &&
+      (String(fixture.homeId) === String(teamId) || String(fixture.awayId) === String(teamId)))
+    .sort((a, b) => String(a.date).localeCompare(String(b.date)));
+  if (upcoming.length) sendOpponentAnalystReport(hub, engine, state, upcoming[0]);
+}
+
 function disableFinancialPreferences(hub, state) {
   const data = addonData(hub, state);
   data.autoManageFinances = false;
@@ -927,18 +1483,23 @@ function autoManageBudget(engine, state, policy) {
   const wageStep = real ? 50 : 1000;
   const minimumWage = Math.max(wageStep, Math.ceil(fullPayroll / wageStep) * wageStep);
   const minimumTransfer = transferStep;
-  let targetWage = currentWage;
-  if (policy === "transfer-surplus") {
-    targetWage = minimumWage;
-  } else if (currentWage < fullPayroll) {
-    targetWage = minimumWage;
-  } else {
-    return { ok: true, unchanged: true };
-  }
   const weeks = Number(engine.BUDGET_WEEKS) || 52;
-  let targetTransfer = currentTransfer + (currentWage - targetWage) * weeks;
-  if (currentTransfer <= 0 && targetTransfer < minimumTransfer) {
+  let targetTransfer;
+  if (policy === "wage-priority") {
     targetTransfer = minimumTransfer;
+  } else {
+    let targetWage = currentWage;
+    if (policy === "transfer-surplus") {
+      targetWage = minimumWage;
+    } else if (currentWage < fullPayroll) {
+      targetWage = minimumWage;
+    } else {
+      return { ok: true, unchanged: true };
+    }
+    targetTransfer = currentTransfer + (currentWage - targetWage) * weeks;
+    if (currentTransfer <= 0 && targetTransfer < minimumTransfer) {
+      targetTransfer = minimumTransfer;
+    }
   }
   const predicted = simulateTransferBudget(engine, state, team, split, targetTransfer);
   if (predicted.transfer < minimumTransfer || predicted.wage <= 0 ||
@@ -1073,6 +1634,7 @@ function hire(hub, engine, state, command) {
 
   const data = addonData(hub, state);
   if (role === "assistant_coach") data.autoTrainEnabled = true;
+  if (role === "data_analyst") syncDataAnalystPreferences(hub, state);
   persistOrglessStaff(hub, engine, state);
   return { ok: true, fee, wage: wageFor(engine, state, role, tier), name };
 }
@@ -1108,15 +1670,37 @@ function effectiveCooldown(engine, state) {
   return Math.max(1, base - (coach ? coach.tier.cooldown || 0 : 0));
 }
 
+function kickoffTrainingBook(engine, state) {
+  if (typeof engine.kickoffBookView !== "function" ||
+      typeof engine.trainKickoffStrat !== "function") return null;
+  const book = engine.kickoffBookView(state);
+  return book && Array.isArray(book.strats) ? book : null;
+}
+
+function kickoffTrainingOptions(book) {
+  if (!book) return [];
+  return KICKOFF_TRAINING_STRATEGIES.filter((strategy) =>
+    book.strats.some((entry) => entry && entry.id === strategy.id));
+}
+
 function reportFor(hub, state, engine) {
   restoreOrglessStaff(hub, engine, state);
   const financialPreferencesUnlocked = syncFinancialPreferences(hub, engine, state);
+  const analystPreferences = syncDataAnalystPreferences(hub, state);
   const data = addonData(hub, state);
+  const analyst = dataAnalystFor(state);
+  const analystTier = analyst ? tierRank(analyst.member.tier) : -1;
   const real = isRealMoney(engine, state);
   const facility = state.facility || null;
   const currentFacilityTier = facilityTierFor(state);
   const assistantCoach = roleEffect(state, "assistant_coach");
   const assistantCoachTier = assistantCoach ? tierRank(assistantCoach.member.tier) : -1;
+  const kickoffBook = kickoffTrainingBook(engine, state);
+  const kickoffOptions = kickoffTrainingOptions(kickoffBook);
+  const selectedKickoffStrategy = kickoffBook && kickoffBook.strats.find((entry) =>
+    entry && entry.id === data.kickoffTrainingStrategy);
+  const kickoffTrainingActive = assistantCoachTier >= 2 && !!data.kickoffTrainingEnabled &&
+    !!selectedKickoffStrategy && !selectedKickoffStrategy.learned;
   const members = staffFor(state).filter((member) => member && ROLES[member.role]).map((member) => {
     const def = ROLES[member.role];
     const tier = def.tiers[TIER_ORDER[tierRank(member.tier)]];
@@ -1170,10 +1754,16 @@ function reportFor(hub, state, engine) {
     autoTrainUnlocked: !!assistantCoach,
     autoFillUnlocked: assistantCoachTier >= 1,
     trainingStrategyUnlocked: assistantCoachTier >= 2,
+    kickoffTrainingUnlocked: assistantCoachTier >= 2,
+    kickoffTrainingAvailable: kickoffOptions.length > 0,
+    kickoffTrainingActive,
     autoTrainEnabled: !!data.autoTrainEnabled,
     autoFill: assistantCoachTier >= 1 && !!data.autoFill,
     skipCapped: !!data.skipCapped,
     trainingStrategy: data.trainingStrategy,
+    kickoffTrainingEnabled: !!data.kickoffTrainingEnabled,
+    kickoffTrainingStrategy: data.kickoffTrainingStrategy,
+    kickoffTrainingOptions: kickoffOptions,
     mediaAutoAcceptSafeOffers: !!data.mediaAutoAcceptSafeOffers && !data.mediaRecommendSafeOffers,
     mediaRecommendSafeOffers: !!data.mediaRecommendSafeOffers,
     mediaScheduleBlockedReports: !!data.mediaScheduleBlockedReports,
@@ -1184,6 +1774,12 @@ function reportFor(hub, state, engine) {
     autoManageFinances: !!data.autoManageFinances,
     sendMonthlyExpenseReport: !!data.sendMonthlyExpenseReport,
     autoManagePolicy: data.autoManagePolicy,
+    analysisPreferences: {
+      monthlyAvailable: analystTier >= 1,
+      monthlyEnabled: analystTier >= 1 && !!analystPreferences.analysisMonthlyReportEnabled,
+      opponentAvailable: analystTier >= 2,
+      opponentEnabled: analystTier >= 2 && !!analystPreferences.analysisOpponentPreviewEnabled
+    },
     playstyleFocus: data.playstyleFocus,
     playstyleOptions: PLAYSTYLE_OPTIONS,
     monthlyRent: rent,
@@ -1755,12 +2351,41 @@ function fillTrainingSlots(hub, engine, state, rand) {
   }
 }
 
+function runPrioritizedKickoffTraining(hub, engine, state, data) {
+  const book = kickoffTrainingBook(engine, state);
+  if (!book) {
+    if (typeof hub.log === "function") {
+      hub.log("Staff Rework cannot prioritize kickoff training: kickoff-training APIs are unavailable.");
+    }
+    return true;
+  }
+  const strategy = book.strats.find((entry) =>
+    entry && entry.id === data.kickoffTrainingStrategy);
+  if (!strategy) {
+    if (typeof hub.log === "function") {
+      hub.log("Staff Rework cannot prioritize kickoff training: selected strategy is unavailable.");
+    }
+    return true;
+  }
+  if (strategy.learned) return false;
+  const result = engine.trainKickoffStrat(state, data.kickoffTrainingStrategy);
+  if (!result || result.ok !== true) {
+    if (typeof hub.log === "function") {
+      hub.log("Staff Rework could not train kickoff strategy " + data.kickoffTrainingStrategy +
+        (result && result.error ? ": " + result.error : "."));
+    }
+  }
+  return true;
+}
+
 function runAutoTraining(hub, engine, state, rand) {
   restoreOrglessStaff(hub, engine, state);
   const coach = roleEffect(state, "assistant_coach");
   const data = addonData(hub, state);
   if (!coach || !coach.tier.auto || !data.autoTrainEnabled ||
       typeof engine.trainingReady !== "function" || !engine.trainingReady(state)) return;
+  if (tierRank(coach.member.tier) >= 2 && data.kickoffTrainingEnabled &&
+      runPrioritizedKickoffTraining(hub, engine, state, data)) return;
   if (tierRank(coach.member.tier) >= 1 && data.autoFill) {
     fillTrainingSlots(hub, engine, state, rand);
   }
@@ -1823,11 +2448,31 @@ function beforeAbsences(engine, state) {
   return new Map(userSquad(engine, state).map((player) => [player.id, player.absence && player.absence.until || null]));
 }
 
+function analystMarketValues(engine, state, report) {
+  const analystRole = report.roles.find((role) => role.key === "data_analyst");
+  const analyst = analystRole && analystRole.hired[0];
+  if (!analyst) return {};
+
+  const teams = Array.isArray(state.teams) ? state.teams : [];
+  const careerTeamIds = new Set(teams.filter((team) =>
+    team && team.id != null).map((team) => String(team.id)));
+  const values = {};
+  (Array.isArray(state.players) ? state.players : []).forEach((player) => {
+    if (!player || player.id == null || player.retired ||
+        !careerTeamIds.has(String(player.teamId))) return;
+    const view = engine.playerView(state, player);
+    if (!view || view.ratingKnown !== true || view.value == null) return;
+    const value = Number(view.value);
+    if (Number.isFinite(value)) values[String(player.id)] = value;
+  });
+  return values;
+}
+
 function install(hub) {
   const engine = hub.engine;
   const required = ["generateLeague", "advance", "startScouting", "trainingReady", "trainingDaysLeft",
     "trainingGain", "runTraining", "trainingPlan", "trainableIds", "setTrainingSlot",
-    "teamById", "playerById", "facilityUpgradeCost", "facilityBoard", "buyFacility"];
+    "teamById", "playerById", "playerView", "facilityUpgradeCost", "facilityBoard", "buyFacility"];
   const missing = required.filter((name) => typeof engine[name] !== "function");
   if (missing.length) throw new Error("Staff Rework requires beta.35 engine hooks: " + missing.join(", "));
   const loanController = loanSystem.install(hub, engine);
@@ -2091,6 +2736,46 @@ function install(hub) {
     return Math.max(0, effectiveCooldown(engine, state) - dateDistance(engine, state.training.lastDate, state.currentDate));
   }, true);
 
+  wrap("kickoffBookView", function (original, args) {
+    const result = original.apply(this, args);
+    const state = args[0];
+    if (!result || !isManager(engine, state) || !roleEffect(state, "assistant_coach")) return result;
+    const lastDate = state.training && state.training.lastDate;
+    const daysLeft = lastDate
+      ? Math.max(0, effectiveCooldown(engine, state) - dateDistance(engine, lastDate, state.currentDate))
+      : 0;
+    return Object.assign({}, result, {
+      ready: daysLeft === 0,
+      daysLeft
+    });
+  }, false);
+
+  wrap("trainKickoffStrat", function (original, args) {
+    const state = args[0];
+    const training = state && state.training;
+    const coach = isManager(engine, state) ? roleEffect(state, "assistant_coach") : null;
+    if (!coach || !training || !training.lastDate) return original.apply(this, args);
+
+    const elapsed = dateDistance(engine, training.lastDate, state.currentDate);
+    const assistantCooldown = effectiveCooldown(engine, state);
+    const baseCooldown = Number(engine.TRAIN_COOLDOWN_DAYS) || 7;
+    if (elapsed < assistantCooldown || elapsed >= baseCooldown) {
+      return original.apply(this, args);
+    }
+
+    const lastDate = training.lastDate;
+    training.lastDate = dateAdd(engine, state.currentDate, -baseCooldown);
+    let result;
+    try {
+      result = original.apply(this, args);
+    } catch (error) {
+      training.lastDate = lastDate;
+      throw error;
+    }
+    if (!result || result.ok !== true) training.lastDate = lastDate;
+    return result;
+  }, false);
+
   wrap("trainingGain", function (original, args) {
     const result = original.apply(this, args);
     const state = args[0];
@@ -2299,6 +2984,9 @@ function install(hub) {
     const handler = function (original, args) {
       const state = args[0];
       restoreOrglessStaff(hub, engine, state);
+      if (isManager(engine, state) && args[1]) {
+        sendOpponentAnalystReport(hub, engine, state, args[1]);
+      }
       const before = state ? beforeAbsences(engine, state) : new Map();
       const moraleBefore = state ? captureMorale(engine, state) : new Map();
       const fixture = args[1];
@@ -2319,6 +3007,9 @@ function install(hub) {
       replaceLeague(name, function (original, args) {
         const state = args[0];
         const fixture = args[1];
+        if (isManager(engine, state) && fixture) {
+          sendOpponentAnalystReport(hub, engine, state, fixture);
+        }
         const previouslyPlayed = snapshotPlayedFixtures(state, fixture);
         const randomIndex = name === "applyUserResult" ? 3 : 2;
         const random = typeof args[randomIndex] === "function" ? args[randomIndex] : Math.random;
@@ -2348,6 +3039,9 @@ function install(hub) {
         ? null
         : (Array.isArray(state.fixtures) ? state.fixtures : [])
           .find((item) => item && String(item.id) === String(fixtureId));
+      if (name === "nextUserSeries" && fixtureBefore && !fixtureBefore.played) {
+        sendOpponentAnalystReport(hub, engine, state, fixtureBefore);
+      }
       const result = original.apply(this, args);
       restoreOrglessStaff(hub, engine, state);
       processNewPlaystyleFixtures(hub, engine, state, previouslyPlayed, random);
@@ -2373,6 +3067,7 @@ function install(hub) {
       playerId: job && job.playerId,
       scoutId: job && job.scoutId
     }));
+    processUpcomingOpponentAnalystReport(hub, engine, state);
     runAutoTraining(hub, engine, state, random);
     const result = original.apply(this, args);
     restoreOrglessStaff(hub, engine, state);
@@ -2387,6 +3082,8 @@ function install(hub) {
     persistOrglessStaff(hub, engine, state);
     syncFinancialPreferences(hub, engine, state);
     processFinancialReportMonth(hub, engine, state);
+    processDataAnalystMonthlyReport(hub, engine, state);
+    processUpcomingOpponentAnalystReport(hub, engine, state);
     recalculateFinances(hub, engine, state, false);
     return result;
   }, true);
@@ -2397,7 +3094,9 @@ function install(hub) {
         PLAYSTYLE_CACHE.set(state, snapshot.playstyles);
       }
       patchFinanceStaffRows(snapshot, state);
-      snapshot.staffRework = reportFor(hub, state, engine);
+      const report = reportFor(hub, state, engine);
+      report.marketValues = analystMarketValues(engine, state, report);
+      snapshot.staffRework = report;
     }
   });
 
@@ -2419,6 +3118,12 @@ function install(hub) {
     } else if (result === null && command.op === "settings") {
       const invalidStrategy = Object.prototype.hasOwnProperty.call(command, "trainingStrategy") &&
         !TRAINING_STRATEGIES.includes(command.trainingStrategy);
+      const invalidKickoffTrainingSetting =
+        (Object.prototype.hasOwnProperty.call(command, "kickoffTrainingEnabled") &&
+          typeof command.kickoffTrainingEnabled !== "boolean") ||
+        (Object.prototype.hasOwnProperty.call(command, "kickoffTrainingStrategy") &&
+          !KICKOFF_TRAINING_STRATEGIES.some((strategy) =>
+            strategy.id === command.kickoffTrainingStrategy));
       const invalidMediaSetting = MEDIA_OFFER_SETTING_KEYS.some((key) =>
         Object.prototype.hasOwnProperty.call(command, key) && typeof command[key] !== "boolean");
       const financialSettingKeys = ["autoManageFinances", "sendMonthlyExpenseReport"];
@@ -2426,27 +3131,49 @@ function install(hub) {
         Object.prototype.hasOwnProperty.call(command, key) && typeof command[key] !== "boolean") ||
         (Object.prototype.hasOwnProperty.call(command, "autoManagePolicy") &&
           !FINANCIAL_POLICY_KEYS.includes(command.autoManagePolicy));
+      const analystSettingKeys = ["analysisMonthlyReportEnabled", "analysisOpponentPreviewEnabled"];
+      const invalidAnalystSetting = analystSettingKeys.some((key) =>
+        Object.prototype.hasOwnProperty.call(command, key) && typeof command[key] !== "boolean");
       const editsFinancialSettings = financialSettingKeys.some((key) =>
         Object.prototype.hasOwnProperty.call(command, key)) ||
         Object.prototype.hasOwnProperty.call(command, "autoManagePolicy");
+      const editsAnalystSettings = analystSettingKeys.some((key) =>
+        Object.prototype.hasOwnProperty.call(command, key));
       const editsMediaSettings = MEDIA_OFFER_SETTING_KEYS.some((key) =>
         Object.prototype.hasOwnProperty.call(command, key));
+      const editsKickoffTrainingSettings =
+        Object.prototype.hasOwnProperty.call(command, "kickoffTrainingEnabled") ||
+        Object.prototype.hasOwnProperty.call(command, "kickoffTrainingStrategy");
+      const disablesKickoffTrainingOnly = command.kickoffTrainingEnabled === false &&
+        !Object.prototype.hasOwnProperty.call(command, "kickoffTrainingStrategy");
+      const enablesKickoffTraining = command.kickoffTrainingEnabled === true ||
+        Object.prototype.hasOwnProperty.call(command, "kickoffTrainingStrategy");
       const requestsFinancialFeature = command.autoManageFinances === true ||
         command.sendMonthlyExpenseReport === true ||
         Object.prototype.hasOwnProperty.call(command, "autoManagePolicy");
       const coach = roleEffect(state, "assistant_coach");
       const coachTier = coach ? tierRank(coach.member.tier) : -1;
+      const analyst = dataAnalystFor(state);
+      const analystTier = analyst ? tierRank(analyst.member.tier) : -1;
       if (invalidStrategy) {
         result = { ok: false, error: "Invalid training slot strategy." };
+      } else if (invalidKickoffTrainingSetting) {
+        result = { ok: false, error: "Kickoff training preferences contain an invalid value." };
       } else if (invalidMediaSetting) {
         result = { ok: false, error: "Media offer preferences must be enabled or disabled." };
       } else if (invalidFinancialSetting) {
         result = { ok: false, error: "Financial preferences contain an invalid value." };
+      } else if (invalidAnalystSetting) {
+        result = { ok: false, error: "Analysis report preferences must be enabled or disabled." };
       } else if (editsMediaSettings && !roleEffect(state, "media_trainer")) {
         result = { ok: false, error: "Hire a Media Trainer to edit media offer preferences." };
       } else if (editsFinancialSettings && requestsFinancialFeature &&
           !financialDirectorFor(state)) {
         result = { ok: false, error: "Hire a Financial Director to edit financial preferences." };
+      } else if (editsAnalystSettings &&
+          ((Object.prototype.hasOwnProperty.call(command, "analysisMonthlyReportEnabled") && analystTier < 1) ||
+           (Object.prototype.hasOwnProperty.call(command, "analysisOpponentPreviewEnabled") && analystTier < 2))) {
+        result = { ok: false, error: "The hired Data Analyst tier does not include that report preference." };
       } else if (typeof command.autoTrainEnabled === "boolean" && coachTier < 0) {
         result = { ok: false, error: "Hire an Assistant Coach to unlock Auto-Train." };
       } else if ((typeof command.autoFill === "boolean" || typeof command.skipCapped === "boolean") &&
@@ -2454,12 +3181,30 @@ function install(hub) {
         result = { ok: false, error: "A Tier II Assistant Coach is required to edit Auto-Fill and skip-ceiling preferences." };
       } else if (Object.prototype.hasOwnProperty.call(command, "trainingStrategy") && coachTier < 2) {
         result = { ok: false, error: "A Tier III Assistant Coach is required to edit the training slot strategy." };
+      } else if (editsKickoffTrainingSettings && coachTier < 2 && !disablesKickoffTrainingOnly) {
+        result = { ok: false, error: "A Tier III Assistant Coach is required to edit kickoff training preferences." };
+      } else if (enablesKickoffTraining &&
+          kickoffTrainingOptions(kickoffTrainingBook(engine, state)).length === 0) {
+        result = { ok: false, error: "Kickoff training is unavailable in this game version." };
       } else {
         const data = addonData(hub, state);
         if (typeof command.autoTrainEnabled === "boolean") data.autoTrainEnabled = command.autoTrainEnabled;
         if (typeof command.autoFill === "boolean") data.autoFill = command.autoFill;
         if (typeof command.skipCapped === "boolean") data.skipCapped = command.skipCapped;
         if (typeof command.trainingStrategy === "string") data.trainingStrategy = command.trainingStrategy;
+        if (typeof command.kickoffTrainingEnabled === "boolean") {
+          data.kickoffTrainingEnabled = command.kickoffTrainingEnabled;
+        }
+        if (typeof command.kickoffTrainingStrategy === "string") {
+          data.kickoffTrainingStrategy = command.kickoffTrainingStrategy;
+        }
+        if (typeof command.analysisMonthlyReportEnabled === "boolean") {
+          data.analysisMonthlyReportEnabled = command.analysisMonthlyReportEnabled;
+          data.analysisMonthlyReportAnchor = monthOfDate(state.currentDate);
+        }
+        if (typeof command.analysisOpponentPreviewEnabled === "boolean") {
+          data.analysisOpponentPreviewEnabled = command.analysisOpponentPreviewEnabled;
+        }
         for (const key of MEDIA_OFFER_SETTING_KEYS) {
           if (typeof command[key] === "boolean") data[key] = command[key];
         }

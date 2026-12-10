@@ -2,11 +2,18 @@
 
 const crypto = require("node:crypto");
 const INITIAL_COST = 200000;
-const UPGRADE_COSTS = [0, 500000, 1000000];
+const UPGRADE_COSTS = [0, 500000, 1000000, 1200000, 1400000, 1600000, 1800000, 2000000, 3000000, 5000000];
 const LEGACY_INITIAL_COST = 1000000;
 const LEGACY_UPGRADE_COSTS = [0, 500000, 350000];
-const CAPACITY_BY_TIER = [0, 2, 3, 4];
+const CAPACITY_BY_TIER = [0, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11];
+const MAX_ACADEMY_TIER = 10;
+const ACADEMY_BASE_WEEKLY_CHANCE_PERCENT = 15;
+const ACADEMY_WEEKLY_CHANCE_PER_TIER_PERCENT = 0.5;
+const ACADEMY_AMOUNT_HUNDREDTHS_PER_TIER = 1;
+const ACADEMY_RETRY_TIER = 9;
+const ACADEMY_RETRY_CHANCE_AT_TIER_NINE = 0.2;
 const ROSTER_MAX = 7;
+const YOUTH_CONTRACT_WAGES = { starter: 200, sub: 100 };
 const REPORTS_PER_SCOUT = 28;
 const RENT_RATE = 0.015;
 const MAX_RENT_MONTHS = 60;
@@ -15,6 +22,27 @@ const LEGACY_LOAN_FIXTURE_OPTIONS = [3, 5, 7];
 const HAPPY_MORALE_THRESHOLD = 70;
 const LOAN_IMPORT_LIMIT = 1;
 const STAFF_TIERS = ["bad", "mid", "best"];
+const SCOUT_DURATIONS = [2, 4, 6];
+const SCOUT_SEARCH_COSTS = {
+  2: { same: 20000, different: 40000 },
+  4: { same: 35000, different: 70000 },
+  6: { same: 50000, different: 100000 }
+};
+const SCOUT_PROSPECT_COUNTS_BY_DURATION = {
+  2: [0, 1],
+  4: [1, 2],
+  6: [1, 3]
+};
+const LEGACY_SCOUT_PROSPECT_COUNTS = {
+  bad: [1, 2],
+  mid: [2, 2],
+  best: [2, 4]
+};
+const SCOUT_POTENTIAL_QUALITY_ODDS = {
+  bad: { standard: 0.70, promising: 0.25, prodigy: 0.05 },
+  mid: { standard: 0.55, promising: 0.35, prodigy: 0.10 },
+  best: { standard: 0.45, promising: 0.40, prodigy: 0.15 }
+};
 const loanSchedule = require("../staff-rework/loan-schedule");
 const loanSystem = require("../staff-rework/loan-system");
 const LOAN_DEVELOPMENT_ODDS = {
@@ -24,22 +52,17 @@ const LOAN_DEVELOPMENT_ODDS = {
 };
 const SCOUT_RANGE_WIDTHS = { bad: 30, mid: 20, best: 15 };
 const SCOUT_RATING_RANGE_WIDTHS = { bad: 15, mid: 10, best: 5 };
-const SCOUT_PROSPECT_COUNTS = { bad: [1, 2], mid: [2, 3], best: [4, 5] };
 const YOUTH_COACH_BONUSES = { bad: 1, mid: 2, best: 3 };
 const YOUTH_COACH_WEEKLY_GROWTH = {
-  bad: { chancePercent: 25, minimumChancePercent: 5, amountHundredths: 25 },
-  mid: { chancePercent: 35, minimumChancePercent: 10, amountHundredths: 25 },
-  best: { chancePercent: 45, minimumChancePercent: 15, amountHundredths: 25 }
+  bad: { chancePercent: 10, minimumChancePercent: 5, amountHundredths: 25 },
+  mid: { chancePercent: 20, minimumChancePercent: 10, amountHundredths: 25 },
+  best: { chancePercent: 30, minimumChancePercent: 15, amountHundredths: 25 }
 };
 const YOUTH_COACH_AGE_BASE = 15;
 const YOUTH_COACH_AGE_REDUCTION = 5;
+const YOUTH_COACH_AGE_BAND_YEARS = 3;
 const YOUTH_COACH_MINIMUM_AMOUNT_HUNDREDTHS = 5;
 const SCOUT_TIER_LABELS = { bad: "Tier I", mid: "Tier II", best: "Tier III" };
-const SCOUT_SEARCH_COSTS = {
-  bad: { same: 20000, different: 40000 },
-  mid: { same: 40000, different: 80000 },
-  best: { same: 80000, different: 100000 }
-};
 const ENGINEER_DISCOUNTS = { bad: 0.15, mid: 0.25, best: 0.40 };
 const countryRegions = require("./country-regions");
 const STYLE_IDS = ["bruiser", "relentless", "tiki_taka", "anticipate", "technical", "trickster"];
@@ -123,6 +146,11 @@ function academyData(hub, state) {
     academy.randomSeed = crypto.randomBytes(16).toString("hex");
   }
   if (!Array.isArray(academy.assignments)) academy.assignments = [];
+  for (const assignment of academy.assignments) {
+    if (!assignment || assignment.durationMonths != null) continue;
+    assignment.durationMonths = 1;
+    assignment.legacyScouting = true;
+  }
   if (!Array.isArray(academy.reports)) academy.reports = [];
   if (!Array.isArray(academy.academyProspects)) academy.academyProspects = [];
   if (!Array.isArray(academy.developmentProgress)) academy.developmentProgress = [];
@@ -141,7 +169,8 @@ function academyData(hub, state) {
   }
   if (!Number.isInteger(academy.nextLoanOfferId) || academy.nextLoanOfferId < 1) academy.nextLoanOfferId = 1;
   if (!Number.isInteger(academy.nextLoanId) || academy.nextLoanId < 1) academy.nextLoanId = 1;
-  if (!Number.isInteger(academy.tier) || academy.tier < 0 || academy.tier > 3) academy.tier = 0;
+  if (!Number.isInteger(academy.tier) || academy.tier < 0) academy.tier = 0;
+  academy.tier = Math.min(academy.tier, MAX_ACADEMY_TIER);
   if (!Number.isInteger(academy.nextScoutId) || academy.nextScoutId < 1) academy.nextScoutId = 1;
   const maxScoutId = academy.assignments.reduce((max, assignment) =>
     Math.max(max, Number(assignment && assignment.id) || 0), 0);
@@ -156,7 +185,7 @@ function academyData(hub, state) {
     academy.rentMonth = monthOf(state.currentDate);
   }
   linkAssignmentsToStaffScouts(hub, state, academy);
-  academy.schemaVersion = 5;
+  academy.schemaVersion = 6;
   return academy;
 }
 
@@ -191,8 +220,11 @@ function engineerDiscount(hub, state) {
 
 function paidThroughTier(state, tier) {
   let total = tier > 0 ? LEGACY_INITIAL_COST : 0;
-  for (let currentTier = 1; currentTier < tier; currentTier++) {
-    total += LEGACY_UPGRADE_COSTS[currentTier];
+  for (let currentTier = 1; currentTier < Math.min(tier, 3); currentTier++) {
+    total += LEGACY_UPGRADE_COSTS[currentTier] || 0;
+  }
+  for (let currentTier = 3; currentTier < tier; currentTier++) {
+    total += UPGRADE_COSTS[currentTier] || 0;
   }
   return price(state, total);
 }
@@ -209,13 +241,36 @@ function academyPrice(hub, state, value) {
   return Math.round(price(state, value) * (1 - engineerDiscount(hub, state)));
 }
 
-function scoutSearchCost(hub, engine, state, scoutTier, destinationRegion) {
-  const tierCosts = SCOUT_SEARCH_COSTS[scoutTier] || SCOUT_SEARCH_COSTS.bad;
+function regionIsDifferentFromClub(engine, state, destinationRegion) {
   const team = currentTeam(engine, state);
-  const sameRegion = !!team && !!destinationRegion &&
-    regionKey(team.region) === regionKey(destinationRegion);
-  const legacyCost = sameRegion ? tierCosts.same : tierCosts.different;
-  return academyPrice(hub, state, legacyCost);
+  return !team || !team.region || !destinationRegion ||
+    regionKey(team.region) !== regionKey(destinationRegion);
+}
+
+function scoutSearchCost(hub, engine, state, durationMonths, destinationRegion) {
+  const durationCosts = SCOUT_SEARCH_COSTS[Number(durationMonths)];
+  if (!durationCosts) throw new RangeError("Invalid Youth Academy scouting duration.");
+  const differentRegion = regionIsDifferentFromClub(engine, state, destinationRegion);
+  return academyPrice(hub, state, differentRegion ? durationCosts.different : durationCosts.same);
+}
+
+function scoutProspectQualityOdds(scoutTier, differentRegion) {
+  const base = SCOUT_POTENTIAL_QUALITY_ODDS[scoutTier] || SCOUT_POTENTIAL_QUALITY_ODDS.bad;
+  return differentRegion
+    ? { standard: base.standard - 0.05, promising: base.promising, prodigy: base.prodigy + 0.05 }
+    : Object.assign({}, base);
+}
+
+function generateProspectPotentialBase(random, rating, scoutTier, differentRegion) {
+  const odds = scoutProspectQualityOdds(scoutTier, differentRegion);
+  const qualityRoll = random();
+  if (qualityRoll >= odds.standard + odds.promising) {
+    return randomInt(random, Math.max(90, rating), 99);
+  }
+  if (qualityRoll >= odds.standard) {
+    return randomInt(random, Math.max(80, rating), 89);
+  }
+  return randomInt(random, rating, Math.min(79, 99));
 }
 
 function reachablePotential(prospect, rating) {
@@ -230,7 +285,7 @@ function youthCoachGrowthForAge(tier, age) {
   if (!tierGrowth) return null;
   const numericAge = Number(age);
   const ageSteps = Number.isFinite(numericAge)
-    ? Math.max(0, Math.floor(numericAge - YOUTH_COACH_AGE_BASE))
+    ? Math.max(0, Math.floor((numericAge - YOUTH_COACH_AGE_BASE) / YOUTH_COACH_AGE_BAND_YEARS))
     : 0;
   return {
     chance: Math.max(
@@ -244,6 +299,51 @@ function youthCoachGrowthForAge(tier, age) {
   };
 }
 
+function academyGrowthForLevel(level, age, coachTier) {
+  const numericLevel = Math.max(0, Math.min(MAX_ACADEMY_TIER, Math.floor(Number(level) || 0)));
+  const coachGrowth = youthCoachGrowthForAge(coachTier, age);
+  const academyChancePercent = ACADEMY_BASE_WEEKLY_CHANCE_PERCENT +
+    numericLevel * ACADEMY_WEEKLY_CHANCE_PER_TIER_PERCENT;
+  const retryChance = numericLevel >= MAX_ACADEMY_TIER
+    ? 1
+    : numericLevel >= ACADEMY_RETRY_TIER
+      ? ACADEMY_RETRY_CHANCE_AT_TIER_NINE
+      : 0;
+  return {
+    chance: (academyChancePercent + (coachGrowth ? coachGrowth.chance * 100 : 0)) / 100,
+    amount: (numericLevel * ACADEMY_AMOUNT_HUNDREDTHS_PER_TIER +
+      (coachGrowth ? Math.round(coachGrowth.amount * 100) : 0)) / 100,
+    retryChance
+  };
+}
+
+function developmentRollSucceeds(random, chance, retryChance) {
+  if (random() < chance) return true;
+  if (retryChance <= 0) return false;
+  if (retryChance < 1 && random() >= retryChance) return false;
+  return random() < chance;
+}
+
+function academyLevelBenefits(hub, state) {
+  return Array.from({ length: MAX_ACADEMY_TIER }, (_unused, index) => {
+    const level = index + 1;
+    const upgradeCost = level === 1 ? INITIAL_COST : UPGRADE_COSTS[level - 1];
+    return {
+      level,
+      capacity: CAPACITY_BY_TIER[level],
+      weeklyChancePercent: ACADEMY_BASE_WEEKLY_CHANCE_PERCENT +
+        level * ACADEMY_WEEKLY_CHANCE_PER_TIER_PERCENT,
+      ratingGain: level * ACADEMY_AMOUNT_HUNDREDTHS_PER_TIER / 100,
+      retryChance: level >= MAX_ACADEMY_TIER
+        ? 1
+        : level >= ACADEMY_RETRY_TIER
+          ? ACADEMY_RETRY_CHANCE_AT_TIER_NINE
+          : 0,
+      cost: academyPrice(hub, state, upgradeCost)
+    };
+  });
+}
+
 function monthOf(date) {
   const month = String(date || "").slice(0, 7);
   return /^\d{4}-\d{2}$/.test(month) ? month : null;
@@ -253,6 +353,19 @@ function nextMonth(month) {
   const date = new Date(month + "-01T00:00:00Z");
   date.setUTCMonth(date.getUTCMonth() + 1);
   return date.toISOString().slice(0, 7);
+}
+
+function addMonthsToDate(date, months) {
+  const value = new Date(String(date) + "T00:00:00Z");
+  if (!Number.isFinite(value.getTime())) return null;
+  const day = value.getUTCDate();
+  value.setUTCDate(1);
+  value.setUTCMonth(value.getUTCMonth() + months);
+  const daysInMonth = new Date(Date.UTC(
+    value.getUTCFullYear(), value.getUTCMonth() + 1, 0
+  )).getUTCDate();
+  value.setUTCDate(Math.min(day, daysInMonth));
+  return value.toISOString().slice(0, 10);
 }
 
 function addDays(date, days) {
@@ -488,8 +601,8 @@ function reportMail(state, report) {
     resolved: false,
     type: "board",
     title: "Youth scouting report: " + location,
-    body: "Your scout found " + report.prospects.length + " prospects in " + location + " for " +
-      report.month + ". Visit Transfers > Youth Academy to review and sign prospects.",
+    body: "Your scout found " + report.prospects.length + " prospects in " + location +
+      " after a " + report.durationMonths + "-month search. Visit Squad > Youth Academy to review and sign prospects.",
     data: { rlcYouthReport: report.id }
   });
   report.mailId = id;
@@ -500,7 +613,10 @@ function generateReport(hub, academy, state, assignment, month) {
   if (!staffScout) return null;
   const random = randomFor("youth-academy:" + academy.randomSeed + ":" + assignment.id + ":" + month);
   const scoutTier = SCOUT_RANGE_WIDTHS[staffScout.tier] ? staffScout.tier : "bad";
-  const countRange = SCOUT_PROSPECT_COUNTS[scoutTier];
+  const countRange = assignment.legacyScouting
+    ? LEGACY_SCOUT_PROSPECT_COUNTS[scoutTier]
+    : SCOUT_PROSPECT_COUNTS_BY_DURATION[assignment.durationMonths];
+  if (!countRange) throw new RangeError("Invalid Youth Academy scouting duration.");
   const count = randomInt(random, countRange[0], countRange[1]);
   const scoutRangeWidth = SCOUT_RANGE_WIDTHS[scoutTier];
   const lowerSpread = Math.floor(scoutRangeWidth / 2);
@@ -508,6 +624,10 @@ function generateReport(hub, academy, state, assignment, month) {
   const ratingRangeWidth = SCOUT_RATING_RANGE_WIDTHS[scoutTier];
   const ratingLowerSpread = Math.floor(ratingRangeWidth / 2);
   const ratingUpperSpread = Math.ceil(ratingRangeWidth / 2);
+  const differentRegion = assignment.differentRegionSearch == null
+    ? regionIsDifferentFromClub(hub.engine, state, assignment.region)
+    : assignment.differentRegionSearch;
+  const potentialQualityOdds = scoutProspectQualityOdds(scoutTier, differentRegion);
   const youthCoachTier = bestStaffTier(hub, state, "youth_coach");
   const coachBonus = youthCoachTier ? YOUTH_COACH_BONUSES[youthCoachTier] : 0;
   const usedNames = new Set((state.players || []).map((player) => player && player.name)
@@ -521,7 +641,9 @@ function generateReport(hub, academy, state, assignment, month) {
   const prospects = [];
   for (let i = 0; i < count; i++) {
     const rating = randomInt(random, 40, 69);
-    const potentialBase = randomInt(random, rating, 99);
+    const potentialBase = generateProspectPotentialBase(
+      random, rating, scoutTier, differentRegion
+    );
     const potential = Math.min(99, potentialBase + coachBonus);
     const style = assignment.playstyle === "any"
       ? STYLE_IDS[randomInt(random, 0, STYLE_IDS.length - 1)]
@@ -566,6 +688,9 @@ function generateReport(hub, academy, state, assignment, month) {
     scoutTier,
     scoutSpread: scoutRangeWidth / 2,
     scoutRangeWidth,
+    durationMonths: assignment.durationMonths || 1,
+    differentRegionSearch: differentRegion,
+    potentialQualityOdds,
     youthCoachTier,
     coachBonus,
     prospects
@@ -574,13 +699,21 @@ function generateReport(hub, academy, state, assignment, month) {
 
 function tickReports(hub, state) {
   const academy = academyData(hub, state);
+  const currentDate = String(state.currentDate || "").slice(0, 10);
   const currentMonth = monthOf(state.currentDate);
-  if (!currentMonth || academy.tier === 0) return;
+  if (!currentMonth || !/^\d{4}-\d{2}-\d{2}$/.test(currentDate) || academy.tier === 0) return;
   const completedAssignments = new Set();
   for (const assignment of academy.assignments.slice()) {
     if (!assignment || !assignment.nextReportMonth) continue;
-    if (assignment.nextReportMonth <= currentMonth) {
-      const report = generateReport(hub, academy, state, assignment, assignment.nextReportMonth);
+    const completionDate = /^\d{4}-\d{2}-\d{2}$/.test(String(assignment.completionDate || ""))
+      ? assignment.completionDate
+      : null;
+    const isComplete = completionDate
+      ? completionDate <= currentDate
+      : assignment.nextReportMonth <= currentMonth;
+    if (isComplete) {
+      const reportMonth = completionDate ? monthOf(completionDate) : assignment.nextReportMonth;
+      const report = generateReport(hub, academy, state, assignment, reportMonth);
       if (report) {
         academy.reports.push(report);
         reportMail(state, report);
@@ -648,7 +781,7 @@ function recordDevelopmentMail(state, academy, report) {
     type: "board",
     title: "Youth Academy development report: " + report.month,
     body: "Monthly Academy roster development for " + report.month +
-      ". Visit Transfers > Youth Academy to review rating gains.",
+      ". Visit Squad > Youth Academy to review rating gains.",
     data: { rlcYouthDevelopmentReport: report.id }
   });
   report.mailId = id;
@@ -697,48 +830,45 @@ function tickYouthDevelopment(hub, state) {
   }
 
   const coachTier = bestStaffTier(hub, state, "youth_coach");
-  if (coachTier) {
-    let weekDate = addDays(academy.developmentLastDate, 7);
-    let weeksProcessed = 0;
-    while (weekDate && weekDate <= currentDate && weeksProcessed++ < 520) {
-      const weekMonth = monthOf(weekDate);
-      while (academy.developmentMonth && academy.developmentMonth < weekMonth) {
-        closeDevelopmentMonth(hub, state, academy);
-      }
-      for (const prospect of academy.academyProspects) {
-        if (!prospect || prospect.status !== "academy") continue;
-        const entry = developmentEntry(academy, prospect);
-        const growth = youthCoachGrowthForAge(coachTier, prospect.age);
-        entry.age = Number.isFinite(Number(prospect.age)) ? Number(prospect.age) : entry.age;
-        if (!growth) continue;
-        const random = randomFor(
-          "youth-academy-development:" + academy.randomSeed + ":" + prospect.id + ":" + weekDate
-        );
-        const rating = Number.isFinite(Number(prospect.ratingExact))
-          ? Number(prospect.ratingExact)
-          : Number(prospect.rating) || 0;
-        const ceiling = reachablePotential(prospect, rating);
-        let currentRating = rating;
-        let increase = 0;
-        let successfulRolls = 0;
-        while (currentRating < ceiling && random() < growth.chance) {
-          const gain = Math.min(growth.amount, ceiling - currentRating);
-          currentRating += gain;
-          increase += gain;
-          successfulRolls++;
-        }
-        if (increase <= 0) continue;
-        prospect.ratingExact = currentRating;
-        prospect.rating = Math.round(prospect.ratingExact);
-        entry.currentRating = prospect.ratingExact;
-        entry.ratingGain += increase;
-        entry.successfulRolls += successfulRolls;
-      }
-      academy.developmentLastDate = weekDate;
-      weekDate = addDays(weekDate, 7);
+  let weekDate = addDays(academy.developmentLastDate, 7);
+  let weeksProcessed = 0;
+  while (weekDate && weekDate <= currentDate && weeksProcessed++ < 520) {
+    const weekMonth = monthOf(weekDate);
+    while (academy.developmentMonth && academy.developmentMonth < weekMonth) {
+      closeDevelopmentMonth(hub, state, academy);
     }
-  } else {
-    academy.developmentLastDate = currentDate;
+    for (const prospect of academy.academyProspects) {
+      if (!prospect || prospect.status !== "academy") continue;
+      const entry = developmentEntry(academy, prospect);
+      const growth = academyGrowthForLevel(academy.tier, prospect.age, coachTier);
+      entry.age = Number.isFinite(Number(prospect.age)) ? Number(prospect.age) : entry.age;
+      const random = randomFor(
+        "youth-academy-development:" + academy.randomSeed + ":" + prospect.id + ":" + weekDate
+      );
+      const rating = Number.isFinite(Number(prospect.ratingExact))
+        ? Number(prospect.ratingExact)
+        : Number(prospect.rating) || 0;
+      const ceiling = reachablePotential(prospect, rating);
+      let currentRating = rating;
+      let increase = 0;
+      let successfulRolls = 0;
+      while (currentRating < ceiling && developmentRollSucceeds(
+        random, growth.chance, growth.retryChance
+      )) {
+        const gain = Math.min(growth.amount, ceiling - currentRating);
+        currentRating += gain;
+        increase += gain;
+        successfulRolls++;
+      }
+      if (increase <= 0) continue;
+      prospect.ratingExact = currentRating;
+      prospect.rating = Math.round(prospect.ratingExact);
+      entry.currentRating = prospect.ratingExact;
+      entry.ratingGain += increase;
+      entry.successfulRolls += successfulRolls;
+    }
+    academy.developmentLastDate = weekDate;
+    weekDate = addDays(weekDate, 7);
   }
   while (academy.developmentMonth && academy.developmentMonth < currentMonth) {
     closeDevelopmentMonth(hub, state, academy);
@@ -817,7 +947,7 @@ function buyOrUpgrade(hub, engine, state, operation) {
     nextTier = 1;
   } else {
     if (academy.tier === 0) return { ok: false, error: "The Youth Academy must be built first." };
-    if (academy.tier >= 3) return { ok: false, error: "The Youth Academy is already at its maximum tier." };
+    if (academy.tier >= MAX_ACADEMY_TIER) return { ok: false, error: "The Youth Academy is already at its maximum level." };
     cost = academyPrice(hub, state, UPGRADE_COSTS[academy.tier]);
     nextTier = academy.tier + 1;
   }
@@ -826,7 +956,9 @@ function buyOrUpgrade(hub, engine, state, operation) {
   academy.tier = nextTier;
   academy.paid = (Number(academy.paid) || 0) + cost;
   if (!academy.rentMonth) academy.rentMonth = monthOf(state.currentDate);
-  recordExpense(hub, state, cost, "Youth Academy Tier " + ["I", "II", "III"][nextTier - 1]);
+  recordExpense(hub, state, cost, "Youth Academy Tier " + [
+    "I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X"
+  ][nextTier - 1]);
   return { ok: true, tier: nextTier, capacity: CAPACITY_BY_TIER[nextTier], cost };
 }
 
@@ -838,13 +970,19 @@ function assignScout(hub, engine, state, payload) {
   const playstyle = String(payload.playstyle || "any");
   const country = payload.country ? countryRegions.canonicalCountry(payload.country) : null;
   const resolvedRegion = country ? countryRegions.regionForCountry(country) : region;
+  const durationMonths = payload.durationMonths == null ? 2 : Number(payload.durationMonths);
   if ((payload.country && !country) ||
       !(state.regions || []).some((item) => item && item.id === resolvedRegion) ||
-      (playstyle !== "any" && !STYLE_IDS.includes(playstyle))) {
-    return { ok: false, error: "Invalid country, region, or playstyle." };
+      (playstyle !== "any" && !STYLE_IDS.includes(playstyle)) ||
+      !SCOUT_DURATIONS.includes(durationMonths)) {
+    return { ok: false, error: "Invalid country, region, playstyle, or scouting duration." };
   }
-  const month = monthOf(state.currentDate);
-  if (!month) return { ok: false, error: "The career date is invalid." };
+  const assignedDate = String(state.currentDate || "").slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(assignedDate) || !monthOf(assignedDate)) {
+    return { ok: false, error: "The career date is invalid." };
+  }
+  const completionDate = addMonthsToDate(assignedDate, durationMonths);
+  if (!completionDate) return { ok: false, error: "The career date is invalid." };
   if (!staffReworkEnabled(hub, state)) {
     return { ok: false, error: "Staff Rework must be enabled to assign hired Scouts." };
   }
@@ -857,14 +995,14 @@ function assignScout(hub, engine, state, payload) {
   if (hasActiveScoutingJob(state, scoutId)) {
     return { ok: false, error: "This Scout is busy with another scouting job." };
   }
-  const cost = scoutSearchCost(hub, engine, state, scout.tier, resolvedRegion);
+  const cost = scoutSearchCost(hub, engine, state, durationMonths, resolvedRegion);
   const team = currentTeam(engine, state);
   if (!team || (Number(team.budget) || 0) < cost) {
     return { ok: false, error: "Not enough club budget for this Academy scout search." };
   }
   team.budget = Math.round((Number(team.budget) || 0) - cost);
   recordExpense(hub, state, cost, "Youth Academy scout search: " +
-    (country || resolvedRegion.toUpperCase()) + " (" + SCOUT_TIER_LABELS[scout.tier] + ")");
+    (country || resolvedRegion.toUpperCase()) + " (" + durationMonths + " months)");
   const assignment = {
     id: academy.nextScoutId++,
     scoutId: scout.id,
@@ -872,9 +1010,12 @@ function assignScout(hub, engine, state, payload) {
     region: resolvedRegion,
     country: country || null,
     playstyle,
-    assignedDate: state.currentDate,
+    durationMonths,
+    assignedDate,
+    completionDate,
+    differentRegionSearch: regionIsDifferentFromClub(engine, state, resolvedRegion),
     cost,
-    nextReportMonth: nextMonth(month)
+    nextReportMonth: monthOf(completionDate)
   };
   academy.assignments.push(assignment);
   return { ok: true, assignment };
@@ -885,14 +1026,17 @@ function unassignScout(hub, engine, state, scout) {
   const academy = academyData(hub, state);
   const before = academy.assignments.length;
   const scoutId = Number(scout);
+  let removed = null;
   if (Number.isInteger(scoutId) && scoutId > 0) {
+    removed = academy.assignments.find((item) => item && Number(item.id) === scoutId) || null;
     academy.assignments = academy.assignments.filter((item) => !item || Number(item.id) !== scoutId);
   } else {
+    removed = academy.assignments.find((item) => item && item.region === String(scout || "")) || null;
     academy.assignments = academy.assignments.filter((item) => !item || item.region !== String(scout || ""));
   }
   return before === academy.assignments.length
     ? { ok: false, error: "No matching academy scout was found." }
-    : { ok: true };
+    : { ok: true, forfeitedCost: Math.max(0, Number(removed && removed.cost) || 0) };
 }
 
 function findPlayer(state, engine, id) {
@@ -994,7 +1138,7 @@ function appendLoanOfferMail(state, offer) {
   appendLoanInboxMessage(state, "Loan offer for " + offer.playerName,
     offer.clubName + " have offered to loan " + offer.playerName + " for " +
       offer.fixtures + " fixtures with a weekly wage split of " + split.parentPercent +
-      "% for your club and " + split.hostPercent + "% for the host. Review the offer in Transfers > Youth Academy.",
+      "% for your club and " + split.hostPercent + "% for the host. Review the offer in Transfers > Youth Loans.",
     { rlcYouthLoanOffer: offer.id });
 }
 
@@ -1846,7 +1990,14 @@ function signYouthContract(hub, engine, state, payload) {
   const academyProspect = academy.academyProspects.find((item) =>
     item && item.id === Number(payload.academyProspectId));
   if (!academyProspect) return { ok: false, error: "This academy player is no longer available." };
-  const wage = 100;
+  const role = payload.role == null ? "sub" : payload.role;
+  if (role !== "starter" && role !== "sub") {
+    return { ok: false, error: "Choose whether to sign this prospect as a starter or sub." };
+  }
+  if (typeof engine.setSquadRole !== "function") {
+    return { ok: false, error: "Squad-role contract support is unavailable in this game version." };
+  }
+  const wage = YOUTH_CONTRACT_WAGES[role];
   if (typeof engine.wageBill !== "function") {
     return { ok: false, error: "Unable to verify the club's weekly wage budget." };
   }
@@ -1920,6 +2071,7 @@ function signYouthContract(hub, engine, state, payload) {
   if (Number(academyProspect.coachBonus) > 0) {
     player.youthAcademyCoachBonusApplied = Number(academyProspect.coachBonus);
   }
+  engine.setSquadRole(player, role);
   if (!Array.isArray(state.players)) state.players = [];
   state.players.push(player);
   team.playerIds.push(id);
@@ -1940,7 +2092,7 @@ function signYouthContract(hub, engine, state, payload) {
     plus: styleProfile.plus,
     extra: styleProfile.extra.slice()
   };
-  return { ok: true, player: { id, name: player.name, wage, contractSeasons: 2 } };
+  return { ok: true, player: { id, name: player.name, role, wage, contractSeasons: 2 } };
 }
 
 function removeAcademyProspect(hub, engine, state, payload) {
@@ -2004,6 +2156,9 @@ function view(hub, engine, state) {
   }));
   const discount = engineerDiscount(hub, state);
   const baseMonthlyRent = Math.round((Number(academy.paid) || 0) * RENT_RATE);
+  const differentRegion = team && team.region
+    ? (regionKey(team.region) === "eu" ? "na" : "eu")
+    : "eu";
   return {
     tier: academy.tier,
     capacity,
@@ -2013,17 +2168,12 @@ function view(hub, engine, state) {
     engineerDiscount: discount,
     clubRegion: team ? team.region || null : null,
     clubRegionName: team && team.region ? regionName(state, team.region) : "",
-    scoutSearchCosts: staffScouts.map((scout) => ({
-      id: scout.id,
-      tier: scout.tier,
-      sameRegionCost: scoutSearchCost(hub, engine, state, scout.tier, team && team.region),
-      differentRegionCost: (function () {
-        const destinationRegion = team && team.region
-          ? (regionKey(team.region) === "eu" ? "na" : "eu")
-          : "eu";
-        return scoutSearchCost(hub, engine, state, scout.tier, destinationRegion);
-      })()
+    scoutSearchCosts: SCOUT_DURATIONS.map((durationMonths) => ({
+      durationMonths,
+      sameRegionCost: scoutSearchCost(hub, engine, state, durationMonths, team && team.region),
+      differentRegionCost: scoutSearchCost(hub, engine, state, durationMonths, differentRegion)
     })),
+    scoutDurations: SCOUT_DURATIONS.slice(),
     rentArrears: academy.rentArrears,
     staffReworkEnabled: staffReworkEnabled(hub, state),
     scouts: staffScouts.map((scout) => ({
@@ -2036,12 +2186,14 @@ function view(hub, engine, state) {
     scoutTier: bestStaffTier(hub, state, "scout"),
     youthCoachTier: bestStaffTier(hub, state, "youth_coach"),
     initialCost: academyPrice(hub, state, INITIAL_COST),
-    nextUpgradeCost: academy.tier > 0 && academy.tier < 3
+    nextUpgradeCost: academy.tier > 0 && academy.tier < MAX_ACADEMY_TIER
       ? academyPrice(hub, state, UPGRADE_COSTS[academy.tier])
       : null,
+    levelBenefits: academyLevelBenefits(hub, state),
     budget: team ? Number(team.budget) || 0 : 0,
     weeklyWageRoom,
-    academyContractWage: 100,
+    academyStarterWage: YOUTH_CONTRACT_WAGES.starter,
+    academySubWage: YOUTH_CONTRACT_WAGES.sub,
     rosterSpace: Math.max(0, ROSTER_MAX -
       (team && Array.isArray(team.playerIds) ? team.playerIds.length : 0) -
       (team ? reservedLoanSlots(state, team.id) : 0)),
@@ -2386,6 +2538,9 @@ module.exports = {
   processMonthlyRent,
   monthlyRent,
   youthCoachGrowthForAge,
+  academyGrowthForLevel,
+  developmentRollSucceeds,
+  academyLevelBenefits,
   scoutSearchCost,
   unassignScout,
   signProspect,

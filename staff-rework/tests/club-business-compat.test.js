@@ -37,6 +37,10 @@ function environment(options) {
     isPlayerCareer: (save) => save.mode === "player",
     teamById: (save, id) => save.teams.find((team) => team.id === id),
     playerById: (save, id) => save.players.find((player) => player.id === id),
+    playerView: (_save, player) => ({
+      ratingKnown: player.ratingKnown === true,
+      value: player.marketValue
+    }),
     rankingPoints: () => 100
   };
   const league = {

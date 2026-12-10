@@ -5,25 +5,41 @@ Requires: Club Business and Staff Rework
 Conflicts: Modifier Academy
 
 The Youth Academy is a facility card in the Club Business window:
-- Build Tier I for 200,000 before Engineer discounts; it accommodates 2 signed youth players.
-- Upgrade to Tier II for 500,000 (capacity 3), then Tier III for 1,000,000 (capacity 4).
+- Build Level 1 for 200,000 before Engineer discounts; it accommodates 2 signed youth players.
+- Upgrade through Level 10. Capacities rise by one per level, from 2 at Level 1 to 11 at Level 10.
+- Upgrade costs for Levels 2-10 are 500,000 / 1,000,000 / 1,200,000 / 1,400,000 /
+  1,600,000 / 1,800,000 / 2,000,000 / 3,000,000 / 5,000,000. Total base investment
+  through Level 10 is 17,700,000 before economy scaling and Engineer discounts.
 - Prices use the same real/legacy economy scaling as other Club Business facilities.
 - The Engineer discounts Academy build and upgrade prices and rent by 15%/25%/40% at Tiers I/II/III.
+- Each level adds 0.5 percentage points to the Academy's weekly development chance and
+  +0.01 rating per successful roll. The built Academy starts at a 15% weekly chance, so
+  its chance is 15.5% at Level 1 and 20% at Level 10. These benefits work without a
+  Youth Development Coach and do not decay with prospect age.
+- Level 9 gives each failed development roll a 20% chance to trigger one retry; Level 10
+  always retries a failed roll. A successful retry resumes the normal repeat-roll sequence.
+- The Club Business detail and Squad > Youth Academy screens show the capacity, cost,
+  weekly Academy chance, Academy gain, and retry chance for every level.
 
-Once built, the Youth Academy option in Transfers becomes available. Its searchable,
-scrollable country list contains all 204 game countries; choosing a country automatically
-sets its region. Choose a playstyle for each scout. You can assign multiple scouts to the
-same country or region; each paid search sends one report and its scout assignment ends
-after that report. Reassign the Scout and pay again to search again. Scout search costs
-are 20,000/40,000/80,000 legacy for Tier I/II/III when the destination is in the user's
-club region, or 40,000/80,000/100,000 for another region. Real-money economy values use
-the Academy's existing economy scaling. Engineer tiers discount these costs by
-15%/25%/40%. Reports and academy players use a complete existing bot profile, including its
+Once built, a Youth Academy tile appears in the Squad tab directly below Training.
+It opens the prospect scouting, reports, and Academy roster view; youth loans remain
+in Transfers. Its searchable, scrollable country list contains all 204 game countries; choosing a country automatically
+sets its region. Choose a playstyle, duration, and one hired Scout for each search.
+Duration determines the report quantity independently of Scout tier: 2 months yields
+0-1 prospects, 4 months yields 1-2, and 6 months yields 1-3. The search fee is charged
+upfront and applies equally to all Scout tiers. Base prices for club-region/other-region
+searches are $20,000/$40,000 for 2 months, $35,000/$70,000 for 4 months, and
+$50,000/$100,000 for 6 months. Existing economy scaling multiplies these by 35 when
+`state.real` is not true and by 1 when it is true; Engineer discounts of 15%/25%/40%
+apply after scaling. The UI shows the exact charged cost.
+
+The Scout remains occupied during the selected duration. One report is sent to the
+inbox only after that duration completes. Canceling or removing the assignment early
+does not refund the fee and produces no report. You can assign multiple Scouts to the
+same country or region. Reports and Academy players use a complete existing bot profile, including its
 main style, plus status, extra styles, and bot name. A requested style may match either
 the main or extra style (for example, Anticipate maps to Fury or Ducky profiles). Remove
-scouts individually. Monthly report size depends on the assigned Scout:
-Tier I finds 1-2 prospects, Tier II finds 2-3, and Tier III finds 4-5. Prospects have
-randomly generated esports handles and are 15 years old.
+scouts individually. Prospects have randomly generated esports handles and are 15 years old.
 Before enrollment, Tier I reports reveal the base rating within a 15-value range,
 Tier II within a 10-value range, and Tier III within a 5-value range.
 
@@ -31,38 +47,49 @@ Assign one of your hired Staff Rework Scouts to each search. Their actual staff 
 individual tiers are used in assignments and reports. Scouts already assigned to another
 Academy search or a normal scouting job cannot be selected. Academy-assigned Scouts are
 removed from the normal player-scouting picker until unassigned, and cannot be fired until
-their Academy search is removed. Each Scout's tier I/II/III narrows the reported potential range to a maximum
-difference of 30, 20, or 15 points respectively (subject to the player's rating and
-the 99 potential cap).
-Each paid Scout search sends exactly one report in the next month. After sending it,
-the Scout is released and must be paid for and reassigned to generate another report.
-The Youth Development Coach adds +1/+2/+3 to the prospect's potential, and the bonus is
+their Academy search is removed. Scout tier determines base potential quality odds:
+prospects are categorized as Standard (current rating-79), Promising (80-89), or
+Prodigy (90-99). In the club's region, Tier I odds are 70%/25%/5%, Tier II odds are
+55%/35%/10%, and Tier III odds are 45%/40%/15% for those categories respectively.
+Searching another region shifts 5 percentage points from Standard to Prodigy. Scout
+tier also retains its existing estimate precision: the reported potential range is at
+most 30, 20, or 15 points wide for Tiers I/II/III respectively, subject to the player's
+rating and the 99 potential cap.
+The Youth Development Coach adds +1/+2/+3 to the prospect's potential after the Scout's
+quality roll, and the bonus is
 preserved when the player signs. The Engineer discounts Academy prices and rent by
 15%/25%/40% at Tiers I/II/III.
 Academy rent is charged monthly at 1.5% of the facility's total purchase and upgrade
 cost, recorded in the ledger. Staff Rework does not generate monthly expense mail.
 
-Reports can be filtered by scout and are displayed in a responsive list; the full
-Transfers page scrolls to fit the window. Passing a prospect removes it from the
+Reports can be filtered by scout and are displayed in a responsive list; the Academy
+view scrolls to fit the window. Passing a prospect removes it from the
 review list while keeping its passed status in report history. Accepting a report
 prospect puts the player in the Academy roster without a club contract or first-team
 place. Its exact current rating is revealed there, along with the scout's true potential
 range, region, country, and the scout who found it. The user can then sign it to the
-normal squad with the fixed 100/week, two-year contract or remove it to free the Academy
-place. The Academy roster heading
+normal squad as a sub for 100/week or as a starter for 200/week; both contracts last
+two years. The game marks sub signings with its native squad-role setting. Either choice
+can be blocked independently when the remaining wage budget is too low, or the player
+can be removed to free the Academy place. The Academy roster heading
 shows only currently enrolled youth players against the facility's capacity. Reports and
 prospects are generated deterministically from the assignment and report month, so
 advancing or loading a save does not reroll a report.
 At season rollover, report prospects that were not accepted into the Academy roster
 are removed from report history. Enrolled Academy players and already-promoted players
 remain in their original reports.
-The Youth Development Coach gives enrolled Academy players weekly rating rolls:
-At age 15, Tier I has a 25% chance per roll, Tier II a 35% chance, and Tier III a
-45% chance to gain +0.25 rating. Each season a prospect ages in the Academy reduces
-both its per-roll chance and rating gain by 5 percentage points, to tier chance floors
-of 5%/10%/15% and a gain floor of +0.05. After each successful roll, that prospect
-rolls again for the same week until a roll fails. Growth cannot exceed potential and
-stops once a player receives a normal-squad contract. A monthly inbox report shows
+Enrolled Academy players receive weekly development rolls whether or not a Youth
+Development Coach is hired. The Academy's level-based chance and rating gain are added
+to the Coach's contribution when one is hired. Coach chance contributions at ages 15-17
+are 10%/20%/30% for Tiers I/II/III; they decrease by 5 percentage points at each age
+band (18-20, 21-23, etc.) to floors of 5%/10%/15%. The Coach adds +0.25 rating per
+successful roll at ages 15-17, decreasing by +0.05 each age band to a +0.05 floor.
+Academy-level bonuses remain flat with age.
+
+After each successful roll, that prospect rolls again for the same week. On a failed
+roll, Level 9 may trigger one retry (20% chance); Level 10 always retries. If no retry
+triggers or the retry fails, that prospect's development ends for the week. Growth cannot
+exceed potential and stops once a player receives a normal-squad contract. A monthly inbox report shows
 the player's age, starting and current ratings to two decimals, rating gained, and
 successful roll count. After a player signs a two-year main-squad contract, they are
 removed from future Academy development reports.
@@ -72,17 +99,18 @@ season starts;
 players signed into the main squad continue to age through the game's normal season
 rollover.
 
-After a prospect has entered the Academy roster, sign it into the club roster for a fixed
-100/week, two-year contract. The player leaves the Academy roster and the Academy place
-is freed, and the player's current Academy age is preserved on promotion. The game's
+After a prospect has entered the Academy roster, sign it into the club roster as a sub
+(100/week) or starter (200/week) on a two-year contract. The game applies its native sub
+role when selected; a starter signing clears that role. The player leaves the Academy
+roster and the Academy place is freed, and the player's current Academy age is preserved on promotion. The game's
 seven-player club roster limit applies to the final first-team contract. Once a signed
 Academy player renews their main-squad contract, they are reclassified as a non-youth
 player, removed from Youth Academy loan eligibility, and can use Staff Rework's non-youth
 loan flow if they have more than one contract season remaining.
-Scouting assignments can be changed or removed from the Transfers panel.
+Scouting assignments can be changed or removed from Squad > Youth Academy.
 
 With a Staff Rework Loan Manager hired, signed Youth Academy players can be listed for
-loan from the Squad tab or the Youth Academy loans panel. Listed players can be removed
+loan from the Squad tab or Transfers > Youth Loans. Listed players can be removed
 from either place. Offers arrive during transfer windows and last 10-50 completed host-club
 fixtures in increments of five, capped to the host club's estimated best-case fixtures
 remaining in the current season. The remaining event calendar, played fixtures, and

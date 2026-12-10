@@ -3,15 +3,15 @@ Staff Rework
 
 For manager careers in RL Career Hub 0.2.0-beta.35.
 
-The add-on provides ten roles, each with three tiers: Scout, Mental Coach,
+The add-on provides eleven roles, each with three tiers: Scout, Mental Coach,
 Media Trainer, Assistant Coach, Engineer, Physiotherapist, Youth Development
-Coach, Playstyle Coach, Loan Manager, and Financial Director. It adds tiered hiring costs and wages, scouting
+Coach, Playstyle Coach, Loan Manager, Financial Director, and Data Analyst. It adds tiered hiring costs and wages, scouting
 upgrades, training bonuses and optional Auto-Train, sponsor/follower bonuses,
 facility discounts, monthly rent with arrears and a three-missed-payment
 eviction rule (followed by a 180-day facility ban), and staff management in a
 new Staff tab. HQ facility levels unlock higher staff tiers on a role-specific
-basis; the Engineer is exempt so Tier III can be hired early to reduce facility
-costs. The Financial Director is also available without an HQ unlock.
+basis; the Engineer, Financial Director, and Data Analyst are available without
+an HQ unlock.
 Tier I and Tier II roles have no signing fee in either economy mode; weekly
 wages still apply. Engineer has no signing fee at any tier. Tier III signing
 fees for other roles are reduced by 20%; all weekly wages are unchanged.
@@ -30,6 +30,7 @@ Role                       Tier II unlock         Tier III unlock
 Assistant Coach            Bootcamp house (HQ Tier II)  Performance centre (HQ Tier IV)
 Engineer                   No HQ required         No HQ required
 Financial Director         No HQ required         No HQ required
+Data Analyst               No HQ required         No HQ required
 Scout                      Training centre (HQ Tier III)  Esports campus (HQ Tier V)
 Youth Development Coach    Training centre (HQ Tier III)  Esports campus (HQ Tier V)
 Loan Manager               Training centre (HQ Tier III)  Esports campus (HQ Tier V)
@@ -108,12 +109,21 @@ trigger notices. The schedule check only covers fixtures and events currently
 known to the save, so it cannot guarantee that an unknown future event will
 not conflict.
 
-Assistant Coach: Reduces the training cooldown by 1/2/3 days and increases
-training gains by 5%/10%/15% at Tiers I/II/III. Every tier unlocks Auto-Train.
+Assistant Coach: Reduces the training cooldown by 1/2/2 days and increases
+training gains by 5%/7%/10% at Tiers I/II/III. Every tier unlocks Auto-Train.
 At Tier I, Auto-Train runs only sessions the manager manually filled; it does
 not fill empty slots. Tier I keeps Auto-Fill, skip-ceiling, and slot-selection
 preferences locked; Tier II unlocks Auto-Fill and skip-ceiling; Tier III
-unlocks all slot-selection strategies as well.
+unlocks all slot-selection strategies as well as an optional kickoff-strategy
+training preference. When enabled, ready Auto-Train sessions learn the selected
+kickoff strategy instead of training players until that strategy is learned.
+The kickoff strategy is trained by the base game's session requirements
+(Delay: 1 session; Fake and Directional: 2 each; Spanish and Wall: 3 each).
+After learning it, Auto-Train resumes player training. This setting is off by
+default and has no effect unless Auto-Train is enabled. Auto-Fill and the other
+player-training preferences are paused while the strategy is being learned;
+their saved settings resume for player sessions afterward. The kickoff menu's
+readiness and training action use the Assistant Coach's reduced cooldown too.
 
 Engineer: Discounts facility purchase and upgrade costs, as well as monthly
 facility rent/upkeep, by 15%/25%/40% at Tiers I/II/III. This also applies to
@@ -127,11 +137,13 @@ retroactively.
 
 Youth Development Coach: Adds +1/+2/+3 to the reachable potential of club
 players aged 22 or younger (up to 99). At season start, restores 15%/30%/50%
-of rating lost by players aged 24 or older. In Youth Academy at age 15,
-prospects get a 25%/35%/45% chance per roll to gain +0.25 rating each week.
-After each season they age in the Academy, both gain and chance decrease by
-0.05, down to +0.05 and chance floors of 5%/10%/15% by tier. Rolls repeat for
-that prospect in the same week until one fails; growth is capped at potential.
+of rating lost by players aged 24 or older. In Youth Academy, it adds a
+10%/20%/30% weekly growth chance and +0.25 rating per success at ages 15-17.
+Every three-year age band, its chance decreases by 5 percentage points and its
+gain by 0.05, down to chance floors of 5%/10%/15% and a +0.05 gain floor.
+These Coach bonuses add to the Academy's level-based growth. Rolls repeat
+after each success; failed rolls may receive an Academy-level retry at Levels
+9 and 10. Growth is capped at potential.
 
 Playstyle Coach: Choose one of six playstyles. A player gets one roll per
 completed series only if that style is their main, secondary, or tertiary
@@ -150,15 +162,19 @@ before the next season. Returned players' morale is restored to Happy (70),
 and wants-out/refusal flags are cleared.
 
 The Youth Development Coach raises young players' effective potential and
-reduces age-related rating decline. When the Youth Academy add-on is enabled,
-the Coach also develops prospects on the Academy roster. At age 15, Tiers I/II/III
-have a 25%/35%/45% chance per roll to add +0.25 rating each week. Each season the
-prospect ages in the Academy reduces the gain and chance by 0.05, down to +0.05
-and chance floors of 5%/10%/15% by tier. Rolls repeat after each success until one
-fails, and gains stop at the prospect's potential. Weekly gains apply only while
-prospects remain in the Academy roster; they stop after a prospect signs a first-team
-contract. Monthly Youth Academy inbox reports show age, decimal rating progress, and
-successful roll counts.
+reduces age-related rating decline. Youth Academy prospects develop weekly even
+without a Coach; hiring one adds its growth chance and rating gain to the
+Academy's level bonuses. At ages 15-17, the Coach adds a 10%/20%/30% chance
+per roll and +0.25 rating per success at Tiers I/II/III. Coach chance falls by
+5 percentage points and gain by 0.05 every three-year age band, to chance
+floors of 5%/10%/15% and a +0.05 gain floor. Rolls repeat after each success.
+At Academy Level 9, each failed roll has a 20% chance to trigger one retry;
+Level 10 always retries a failure. A successful retry resumes the roll sequence;
+if no retry occurs or it fails, that prospect's weekly growth ends. Gains stop at
+the prospect's potential. Weekly gains apply only while prospects remain in the
+Academy roster; they stop after a prospect signs a first-team contract. Monthly
+Youth Academy inbox reports show age, decimal rating progress, and successful
+roll counts.
 
 The Playstyle Coach starts focused on Bruiser; you can change its focus to any
 of the six playstyles in the Staff tab. A player is eligible when that style is
@@ -234,17 +250,248 @@ existing DMs and user-entered offers are unchanged. Creator offers still use
 the game's normal wage-budget checks. No transfer-fee reduction is applied
 because the game does not expose a safe asking-price value to the add-on.
 
+Data Analyst: Available without an HQ unlock. The Analysis tab is always visible;
+without a hired analyst it displays a locked message and a link to Staff. Tier I
+unlocks all Analysis features for available recorded career data. Tier II adds an
+optional monthly inbox report on the managed club's results, standout players,
+and areas to watch. Tier III adds an optional detailed preview of the next
+opponent. Each report preference is enabled when its tier first becomes
+available and can then be turned off in Analysis Preferences.
+
+The monthly report summarizes the previous completed calendar month and is sent
+once per month while enabled. Re-enabling it starts with the next completed
+month rather than sending a backlog. Opponent previews are sent once for the
+next unplayed user-club fixture when it is within seven days, or immediately
+before the game is simulated. Reports use retained fixture and player-line data;
+missing or compacted details are called out as unavailable rather than treated
+as zero.
+
+Monthly reports compare the club's win rate, goals scored/conceded, and goal
+difference per recorded fixture with the preceding calendar month. Standout
+players include the game's player Score (stored as match-line points), goals
+plus assists, saves, shots, and shot conversion per recorded player line.
+The Score label refers to the player's match Score, not league standings points.
+A month-over-month change is shown when the same player has comparable records
+in both months. A separate player-change section identifies increases or
+declines in goal contributions per recorded line and shot-conversion rate,
+showing the previous and current sample counts (including shot totals for
+conversion). The goal-contribution concentration section reports the share of
+recorded goals plus assists credited to up to the three highest-contributing
+players, based only on complete player lines; it does not treat missing stats
+as zero.
+Changes in win rate, scoring, or goals conceded are flagged only when both
+periods have at least three recorded samples.
+
+Opponent reviews compare the opponent's and user's last five played fixtures,
+including form, series record, and goals per fixture, alongside available
+head-to-head results. The report identifies evidence-based key findings from
+the opponent's recent record and goal difference, leading recorded Score or
+goal-contribution performer. It also lists recent standout players, including
+saves per game and the number of recorded stat lines used. It does not infer
+positional matchups or make guaranteed predictions.
+
+The dashboard derives club records and goals per fixture from played fixtures.
+Player season totals include games, goals, assists, saves, shots, MVPs, wins,
+and losses when the career has recorded them. The player statistics table
+combines wins and losses into one sortable W/L record column. Wins and losses
+remain available as totals and per-fixture rates; individual-game win/loss
+rates are not shown because outcomes are recorded per fixture. Player Score is
+summed from per-game match-line points, which are not part of season-total
+records. The dashboard uses actionable comparisons. A club radar compares
+the managed club with the selected region's group, using win rate, goals for and against
+per fixture, and player production per individual game. A player radar
+compares the selected player's per-game output with other players in the
+selected comparison group. Both comparisons show exact values
+beside labeled axes, use scope-based metric scales, and display metric-specific
+sample counts beside preview and table values (also available in tooltips). The
+selected club and player are included in their respective averages. A metric is shown only when at least two
+clubs or players have recorded values; missing metrics are excluded rather than
+treated as zero. Player Score uses retained
+match-line points because there is no season-total Score field. Quadrant
+commentary describes where your players sit across the selected stats, names
+the players in each area, and highlights your club's leading player on the
+vertical stat. Other-club players use hollow markers in player scatter plots,
+while your club's filled markers have a contrasting outline and are drawn on
+top to remain visible when points overlap. The Club Attack vs Defense chart
+keeps solid markers for every club and highlights your club with the same
+contrasting outline.
+Trends compare up to the latest five recorded fixtures with up to five
+immediately preceding fixtures. When fewer fixtures are available, the data is
+split into earlier and later periods. The chart labels actual sample sizes and
+cautions when either period contains fewer than five fixtures. A comparison is
+unavailable unless both periods contain recorded fixtures. The result
+comparison shows per-fixture player statistics for wins
+and losses, labels each sample, excludes draws and fixtures without a recorded
+player line, and cautions when either result group has fewer than five entries.
+Each trend comparison lets the user choose horizontal bars, a radar chart, or
+a values table; the latest-fixtures comparison defaults to radar and the result
+comparison also defaults to radar. Each chart keeps its selected format.
+Player-based visualizations can be filtered by playstyle; a player matches when
+the selected style is their main, secondary, or tertiary style, and the filter
+is scoped to each visualization. Players without accessible style data are
+excluded from style-specific views. Club-level visualizations are not affected
+by player playstyle filters. The player-controlled character is excluded from
+player-focused visualizations and their filters, but remains in player tables
+and club-level aggregates. Analysis
+has four sections: Overview, Team Analytics, Player Analytics, and Analysis
+Preferences. Overview
+contains the available visualization previews, including club and player
+comparisons, rankings, quadrants, finishing efficiency, fixture trends, Club
+Attack vs Defense, and Defensive Contribution. The Finishing Efficiency card compares player shots
+per individual game with Shot Conversion% in a scatter plot, and includes goals
+per individual game plus the player-season games and shots sample. Its
+player-season sample may include prior clubs after a transfer. Club Attack vs
+Defense compares each club's goals for and goals against per individual game,
+marks the managed club with a contrasting outline, and reports its W/L
+and fixture sample. Its scatter plot labels each quadrant by high/low goals
+for and goals against. Click a club marker to highlight it and view its per-game
+rates, record, and recorded-fixture count. It uses
+retained series scores and game counts, so compacted fixtures can contribute
+when their game count remains available; clubs without complete data are
+omitted. Defensive Contribution plots player saves per individual game against
+their club's goals conceded per individual game, with Saves per Goal Allowed
+(SVPGA) available on a selected player. It is not a save percentage and does
+not adjust for shots faced. Club vs Region Average also reports the managed club's W/L and fixture
+sample, while the player comparison reports the selected player's season game
+count and Goal Participation recorded-fixture coverage. Its average excludes
+the selected player. Each card pairs a compact visualization with a short,
+plain-language finding; selecting it opens the full chart and a summary of the
+key findings. The detail view provides relevant filters such as club/player
+search, ranking metric and order, quadrant axes, trend metric, or chart format.
+Each Overview player card stores its own player group, region, and player
+selection, independent of other cards and Player Analytics. Player Analytics
+has its own group and region filters. No individual player is selected by
+default; the user chooses one before individual-player analysis is shown.
+Changing the player group clears that selection so a previously chosen player
+is not silently carried into a different group. The club-roster selector is
+available only when "Players in your club" is selected. In that group, the
+player search and its suggestions are limited to your club; in the other
+groups, the search only offers players outside your club. Both lists respect
+the selected region. Cards remain visible when a
+filter leaves insufficient data, with an explicit limited-data message. Team
+Analytics has a separate region filter for its club search suggestions, club
+form, and regional/club tables. In Club Attack vs Defense, nearby overlapping
+club markers are slightly separated to keep each club visible; their tooltips
+retain the exact rates. The
+Latest vs Previous Recorded Fixtures card compares per-fixture average output
+across up to five latest recorded player fixtures with up to five immediately
+preceding fixtures; only fixtures with retained player lines appear. Team
+Analytics keeps club form and the regional/club tables; Player Analytics keeps
+player search and the player statistics table. Visualization cards use a larger layout on the
+Overview. Radar charts label each spoke and show both compared values beside
+the axes. Club and player comparison radars scale each metric against the
+highest recorded value in the comparison group; trend radars scale each metric
+against the higher of the two periods. Radar shapes do not make different
+statistic types directly comparable. The old page-wide Region, Opposing Club,
+Break Down By, and Fixture filters remain removed. Player rankings can sort totals, per-game
+rates, and per-fixture rates from highest or lowest; Score is ranked per
+recorded Score line because it has no season-total field. Here,
+an individual game is one match within a series, while a fixture is the full
+series. Individual-game rates use the player's recorded game count.
+Per-fixture rates combine a player's recorded match lines within each series
+and count only fixtures with the relevant data; Score and series outcomes
+require their own recorded values. Individual-game MVP rates use season totals
+because retained match-line outcomes are recorded at fixture level. The
+Player trend visualizations show period-by-period data and can chart
+goals, assists, saves, shots, MVPs, wins, losses, or Score.
+Trend points normalize goals, assists, saves, and shots per individual game;
+Score per line with Score recorded; and MVPs, wins, and losses per recorded
+player fixture. Point tooltips show the denominator, and the accompanying note
+shows the total and combined sample.
+A selectable quadrant scatter plot compares player totals, individual-game
+rates, or per-fixture rates on two axes, splitting the displayed player group at
+each stat's median.
+Weekly wage and the game's estimated market value are available as horizontal
+scatter axes and selectable player-table columns. Market value can also be used
+to rank players. It is the game's player valuation, not a transfer fee or
+asking price; values are included only when the game's player view marks the
+player rating as known. Unknown values are omitted from the corresponding
+comparison. Both financial metrics can be compared against individual-game or
+per-fixture output. All recorded match data in the career
+is included in the plotted performance metric, while weekly wage remains the
+player's current weekly wage.
+Club form shows the last five recorded series for each club with results, with
+green wins and red losses. Only fixtures with a recorded winner are included in club
+records, averages, and form; equal or missing series results are not classified.
+Goal Participation% (Recorded Fixtures) is the only goal-participation metric.
+It divides the player's goals and assists by their current club's goals in the
+same played fixtures with retained player lines. When goal or assist values are
+missing from player lines, fixture-level scorer and assist IDs are used where
+available. Its display includes recorded-fixture coverage; it is a sample rate,
+not a full-season rate, and values with different coverage should not be
+compared as if they were complete. This avoids mixing whole-season totals from
+a previous club with current-club goals.
+Player Analytics also includes an expandable event-coverage breakdown for the
+selected player's current club. It lists each event's recorded, compacted, and
+other incomplete fixtures so that missing match detail can be traced to its
+event where the save provides an event association.
+Team and Player Analytics show their detailed tables without duplicate summary
+stat cards. An expandable Analysis Stats Guide in the Analysis navigation
+defines the displayed statistics, their calculation scope, and how to interpret
+them.
+Shot Conversion% is goals divided
+by shots. SVPGA (Saves per Goal
+Allowed) is total player saves divided by goals conceded by the player's current
+club over the same fixture scope; transferred players may have whole-season
+saves against the current club's conceded-goal total. These derived player metrics are available in
+rankings, comparisons, summary cards, scatter axes, and configurable table
+columns. Percentages and SVPGA with a zero or unavailable denominator are shown
+as unavailable. Goal Difference per Fixture is goals for minus goals against,
+divided by recorded fixtures, and is
+available in club comparisons, club statistics, and configurable club and
+regional table columns. Fixture-by-fixture trend points show each series'
+combined individual-game statistics. “Score per Fixture with Recorded Lines”
+is a player's recorded match-line Score total divided by the number of fixtures
+with at least one recorded Score line for that player. Fixtures without
+recorded Score lines are excluded from the average.
+Goals For and Goals Against per Individual Game divide a club's recorded goals
+for or against by the number of recorded individual games in its played
+fixtures. They are available in club and regional table columns, club stats,
+and the club-versus-region comparison; missing game detail makes the rate
+unavailable.
+Detailed club, regional, and player tables are secondary and expandable.
+Regional and club table statistic columns can each be changed independently,
+and their headings sort the displayed values. Tables support horizontal
+mouse-drag scrolling; Shift+mouse-wheel also scrolls them horizontally.
+Chart marks show their recorded values on hover. In the quadrant chart, your
+club's players are blue and other clubs' players pink; select a point to
+highlight the player and inspect their name, club, and plotted values. Click a
+data-table heading to sort by that column; click it again to reverse the order.
+The first click sorts ascending, and clicking the same heading toggles the
+direction.
+
+Missing match detail is displayed as unavailable rather than zero. Club
+comparison averages use clubs with recorded values in the selected region;
+player averages use players with recorded games.
+Regional and world
+coverage depends on the save: a region may have clubs without recorded player
+lines or played fixtures. The dashboard does not
+invent statistics for aggregate-only events. For transferred players, season
+totals may include their entire season while the player is listed under their
+current club; fixture-based rankings and trends use actual match lines across
+the recorded career data. Compacted older fixtures can lack player
+lines, so fixture-based rankings, trends, and win/loss comparisons may be
+incomplete.
+Radar charts normalize each statistic independently to the appropriate
+comparison-group maximum; the shape does not imply that different statistic
+types share a common scale. Score is omitted from the latest-versus-previous fixture
+comparison unless both periods contain recorded Score lines. Staff Rework does
+currently preserve extra historical match detail.
+
 Financial Preferences are unlocked while a Financial Director is employed.
 Auto-manage Finances is optional and off by default. The "Correct payroll
 shortfalls only" policy changes the budget split only when the wage allocation
 cannot cover the verified full weekly payroll; it does not move surplus wages
 into transfers. "Keep payroll covered; move excess wage allowance to transfers"
 sets the wage allocation to the minimum rounded amount that covers the verified
-weekly payroll and moves the rest to transfers. Both policies refuse to apply
-an unverified or unsafe split, do not run for Orgless clubs, and preserve manual
-slider changes until a later supported finance event or explicit preference
-change calls for recalculation. If the required split cannot be applied, the
-game's existing allocation is left unchanged and the failure is logged.
+weekly payroll and moves the rest to transfers. "Prioritize wages over
+transfers" lowers the transfer allocation to the game's minimum supported
+positive amount, directing as much of the available allocation as possible to
+wages. All policies refuse to apply an unverified or unsafe split, do not run
+for Orgless clubs, and preserve manual slider changes until a later supported
+finance event or explicit preference change calls for recalculation. If the
+required split cannot be applied, the game's existing allocation is left
+unchanged and the failure is logged.
 
 Monthly expense reports are optional and off by default. They summarize
 transactions recorded while the preference is enabled, show player/staff/creator

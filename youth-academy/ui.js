@@ -6,6 +6,7 @@
   var countrySearchText = "";
   var selectedCountry = "";
   var selectedScoutId = "";
+  var selectedDurationMonths = 2;
   var academyBuildingSelected = false;
 
   function esc(value) {
@@ -79,6 +80,29 @@
       esc(label) + '</span><span class="fac-row-v"><b>' + esc(value) + "</b></span></div></div>";
   }
 
+  function academyLevelBenefitsHtml(data) {
+    var benefits = Array.isArray(data.levelBenefits) ? data.levelBenefits : [];
+    if (!benefits.length) return "";
+    var rows = benefits.map(function (benefit) {
+      return '<tr' + (Number(benefit.level) === Number(data.tier) ? ' class="ya-benefit-current"' : "") +
+        "><td>" + esc(benefit.level) + "</td><td>" + esc(money(benefit.cost)) +
+        "</td><td>" + esc(benefit.capacity) + "</td><td>" +
+        esc(Number(benefit.weeklyChancePercent).toFixed(1)) + "%</td><td>+" +
+        esc(Number(benefit.ratingGain).toFixed(2)) + "</td><td>" +
+        esc(Number(benefit.retryChance) > 0
+          ? Math.round(Number(benefit.retryChance) * 100) + "%"
+          : tl("No retry")) + "</td></tr>";
+    }).join("");
+    return '<section class="ya-level-benefits"><h3>' + esc(tl("Academy level benefits")) +
+      '</h3><p>' + esc(tl("Academy growth works without a Youth Development Coach. A coach adds its age-banded chance and rating gain. After each successful roll, rolling continues until a failed roll; Levels 9 and 10 can retry failures as shown.")) +
+      '</p><div class="ya-benefits-scroll"><table class="ya-benefits"><thead><tr><th>' +
+      esc(tl("Level")) + "</th><th>" + esc(tl("Cost to reach")) + "</th><th>" +
+      esc(tl("Youth slots")) + "</th><th>" + esc(tl("Academy chance / week")) +
+      "</th><th>" + esc(tl("Academy gain / success")) + "</th><th>" +
+      esc(tl("Retry chance after failure")) +
+      "</th></tr></thead><tbody>" + rows + "</tbody></table></div></section>";
+  }
+
   function academyBuildingCard() {
     var data = academy();
     if (!data) return "";
@@ -86,7 +110,7 @@
     var cost = owned ? data.nextUpgradeCost : data.initialCost;
     var affordable = Number(data.budget) >= Number(cost);
     var details = owned
-      ? tl("Academy Tier {n}", { n: data.tier }) + " · " +
+      ? tl("Academy Level {n}", { n: data.tier }) + " · " +
         tl("Accommodates {n} youth players", { n: data.capacity })
       : tl("Build a Youth Academy to scout and sign future players.");
     return '<div class="fac-card ya-biz-card' + (academyBuildingSelected ? " on" : "") +
@@ -105,7 +129,7 @@
     var affordable = Number(data.budget) >= Number(cost);
     var capacity = owned ? data.capacity : 2;
     var heading = owned
-      ? tl("Academy Tier {n}", { n: data.tier }) + " · " +
+      ? tl("Academy Level {n}", { n: data.tier }) + " · " +
         tl("Accommodates {n} youth players", { n: capacity })
       : tl("Build a Youth Academy to scout and sign future players.");
     var html = '<div class="fac-d-head"><div class="fac-d-name">' + esc(tl("Youth Academy")) +
@@ -124,9 +148,9 @@
     } else {
       html += businessRow(tl("Starting capacity"), tl("{n} youth players", { n: capacity }));
     }
-    html += "</div><div class=\"fac-act\">";
-    if (data.tier >= 3) {
-      html += '<div class="fac-done">' + esc(tl("Tier III reached")) + "</div>";
+    html += "</div>" + academyLevelBenefitsHtml(data) + "<div class=\"fac-act\">";
+    if (data.tier >= 10) {
+      html += '<div class="fac-done">' + esc(tl("Level 10 reached")) + "</div>";
     } else {
       var action = owned ? "upgrade" : "buy";
       var buttonLabel = affordable
@@ -178,10 +202,18 @@
       var staffStatus = tier
         ? tl("Scout tier: {tier}", { tier: tier })
         : tl("This hired Scout is no longer available. Remove this assignment.");
+      var duration = Number(item.durationMonths) || 1;
+      var schedule = item.legacyScouting
+        ? tl("Legacy search; report due {date}.", {
+          date: item.completionDate || item.nextReportMonth
+        })
+        : tl("Assigned for {n} months; report due {date}.", {
+          n: duration, date: item.completionDate || item.nextReportMonth
+        });
       return '<div class="ya-assignment"><div><b>' + esc(item.scoutName) + '</b><span>' +
         esc(item.country ? item.country + " · " : "") + esc(item.regionName) + " · " + esc(styleLabel(item.playstyle)) + '</span><small>' +
-        esc(staffStatus) + " · " + esc(tl("One report: {month}", { month: item.nextReportMonth })) + '</small></div><button type="button" class="btn sm" data-ya-action="unassign" data-assignment="' +
-        esc(item.id) + '">' + esc(tl("Remove")) + "</button></div>";
+        esc(staffStatus) + " · " + esc(schedule) + '</small></div><button type="button" class="btn sm" data-ya-action="unassign" data-assignment="' +
+        esc(item.id) + '">' + esc(tl("Cancel search")) + "</button></div>";
     }).join("");
   }
 
@@ -211,6 +243,9 @@
     var staffDetails = scoutTier
       ? tl("Scout tier: {tier}", { tier: scoutTier })
       : tl("No hired scout - standard estimate");
+    if (Number(report.durationMonths) > 0) {
+      staffDetails += " · " + tl("{n}-month search", { n: report.durationMonths });
+    }
     if (report.coachBonus > 0) {
       staffDetails += " · " + tl("Youth Coach potential boost: +{n}", { n: report.coachBonus });
     }
@@ -252,34 +287,37 @@
     var regionLabel = document.querySelector("[data-ya-country-region]");
     var assignButton = document.querySelector('[data-ya-action="assign"]');
     var scoutSelect = document.querySelector("[data-ya-scout]");
+    var durationSelect = document.querySelector("[data-ya-duration]");
     var countryList = document.querySelector("[data-ya-country-list]");
     if (regionLabel) {
       regionLabel.textContent = country
         ? tl("Scout region: {region}", { region: country.regionName })
         : tl("Choose a country to see its scouting region.");
     }
-    if (assignButton) assignButton.disabled = !country || !scoutSelect || !scoutSelect.value;
+    if (assignButton) assignButton.disabled =
+      !country || !scoutSelect || !scoutSelect.value || !durationSelect || !durationSelect.value;
     if (countryList && data) countryList.innerHTML = countryOptions(data, countrySearchText);
     updateScoutSearchCost(data);
   }
 
   function scoutSearchCostText(data) {
-    var selectedScout = (data && data.scouts || []).find(function (scout) {
-      return String(scout.id) === selectedScoutId;
-    });
     var selectedCountryData = (data && data.countries || []).find(function (country) {
       return country.name === selectedCountry;
     });
-    var costData = selectedScout && (data.scoutSearchCosts || []).find(function (cost) {
-      return String(cost.id) === String(selectedScout.id);
+    var durationSelect = document.querySelector("[data-ya-duration]");
+    var durationMonths = durationSelect ? Number(durationSelect.value) : selectedDurationMonths;
+    var costData = (data && data.scoutSearchCosts || []).find(function (cost) {
+      return Number(cost.durationMonths) === durationMonths;
     });
-    if (!selectedScout || !selectedCountryData || !costData) {
-      return tl("Choose a country and Scout to see the exact search cost.");
+    if (!selectedCountryData || !costData) {
+      return tl("Choose a country and duration to see the exact search cost.");
     }
     var sameRegion = String(selectedCountryData.region).toLowerCase().replace(/_b$/, "") ===
       String(data.clubRegion || "").toLowerCase().replace(/_b$/, "");
     var searchCost = sameRegion ? costData.sameRegionCost : costData.differentRegionCost;
-    return tl("Scout search cost: {cost}", { cost: money(searchCost) }) + " · " +
+    return tl("Search cost for {n} months: {cost}", {
+      n: durationMonths, cost: money(searchCost)
+    }) + " · " +
       tl(sameRegion ? "Same-region search" : "Different-region search");
   }
 
@@ -347,11 +385,15 @@
           "</th></tr></thead><tbody>" + historyRows +
           "</tbody></table></details>"
         : "";
-      var contractWage = Number(data.academyContractWage);
-      if (!Number.isFinite(contractWage)) contractWage = 100;
+      var starterWage = Number(data.academyStarterWage);
+      if (!Number.isFinite(starterWage)) starterWage = 200;
+      var subWage = Number(data.academySubWage);
+      if (!Number.isFinite(subWage)) subWage = 100;
       var wageRoom = Number(data.weeklyWageRoom);
       var canContract = data.rosterSpace > 0 && data.weeklyWageRoom != null &&
-        Number.isFinite(wageRoom) && wageRoom >= 0 && wageRoom >= contractWage;
+        Number.isFinite(wageRoom) && wageRoom >= 0;
+      var canSignStarter = canContract && wageRoom >= starterWage;
+      var canSignSub = canContract && wageRoom >= subWage;
       return '<div class="ya-roster-row"><div><b>' + esc(prospect.name) + '</b><span>' +
         esc(tl("Age")) + " " + esc(prospect.age) + " · " + esc(tl("Rating")) + " " + esc(prospect.rating) +
         " · " + esc(tl("Potential")) + " " + esc(potential) + '</span><small>' +
@@ -365,8 +407,12 @@
         })) + "</small><small>" + esc(tl("Academy roster - no contract")) + "</small>" + historyHtml +
         '</div><div class="ya-prospect-actions">' +
         '<button type="button" class="btn primary sm" data-ya-action="contract" data-academy-prospect="' +
-        esc(prospect.id) + '"' + (canContract ? "" : " disabled") + ">" +
-        esc(tl("Sign 2-year contract")) + '</button><button type="button" class="btn sm" data-ya-action="remove" data-academy-prospect="' +
+        esc(prospect.id) + '" data-ya-role="starter"' + (canSignStarter ? "" : " disabled") + ">" +
+        esc(tl("Sign as starter (2 years, {wage}/week)", { wage: money(starterWage) })) +
+        '</button><button type="button" class="btn sm" data-ya-action="contract" data-academy-prospect="' +
+        esc(prospect.id) + '" data-ya-role="sub"' + (canSignSub ? "" : " disabled") + ">" +
+        esc(tl("Sign as sub (2 years, {wage}/week)", { wage: money(subWage) })) +
+        '</button><button type="button" class="btn sm" data-ya-action="remove" data-academy-prospect="' +
         esc(prospect.id) + '">' + esc(tl("Remove")) + "</button></div></div>";
     }).join("");
     return academyRows || '<div class="ya-empty">' + esc(tl("No youth players signed yet.")) + "</div>";
@@ -450,23 +496,32 @@
       "</div></section>";
   }
 
-  function transfersOption(data) {
+  function squadAcademyTile(data) {
     var unlocked = data.tier > 0;
-    var summary = unlocked
+    var description = unlocked
       ? tl("Open scouting, reports, and your youth roster.")
       : tl("Build the facility in Club Business to unlock scouting.");
-    var rent = unlocked
-      ? '<small>' + esc(tl("Monthly academy rent: {money}", { money: money(data.monthlyRent) })) + "</small>"
-      : "";
-    return '<section class="ya-entry"><button type="button" class="ya-entry-button" data-ya-open' +
-      (unlocked ? "" : " disabled aria-disabled=\"true\"") + ' aria-expanded="' +
-      (academyPanelOpen ? "true" : "false") + '"><span><b>' + esc(tl("Youth Academy")) +
-      '</b><small>' + esc(summary) + "</small>" + rent + '</span><span class="ya-entry-state">' +
-      esc(unlocked ? tl(academyPanelOpen ? "Hide academy" : "Manage academy") : tl("Facility not built")) +
-      "</span></button></section>";
+    var action = unlocked ? "ya-youth-academy-open" : "";
+    var dataAttributes = unlocked
+      ? ' data-ya-squad-open aria-expanded="' + (academyPanelOpen ? "true" : "false") + '"'
+      : ' aria-disabled="true"';
+    if (typeof tileHtml === "function") {
+      return tileHtml({
+        title: tl("Youth Academy"),
+        desc: description,
+        icon: "&#127891;",
+        action: action,
+        data: dataAttributes,
+        cls: "tall ya-squad-academy-entry"
+      });
+    }
+    return '<button type="button" class="ya-squad-academy-entry" data-ya-squad-open' +
+      (unlocked ? "" : " disabled") + ' aria-expanded="' +
+      (academyPanelOpen ? "true" : "false") + '">' + esc(tl("Youth Academy")) +
+      "<small>" + esc(description) + "</small></button>";
   }
 
-  function transfersPanel() {
+  function academyManagementPanel() {
     var data = academy();
     if (!data || !data.tier || !academyPanelOpen) return "";
     var availableScouts = (data.scouts || []).filter(function (scout) {
@@ -505,21 +560,25 @@
       ? visibleReports.map(function (report) { return reportHtml(report, data); }).join("")
       : '<div class="ya-empty">' + esc(data.reports.length
         ? tl("No prospects to review.")
-        : tl("No reports yet. Pay for a Scout search to receive one report next month.")) + "</div>";
+        : tl("No reports yet. Reports are sent only when a scouting search is completed.")) + "</div>";
     var countryIsValid = data.countries.some(function (country) {
       return country.name === selectedCountry;
     });
     var costPreview = scoutSearchCostText(data);
-    var contractWage = Number(data.academyContractWage);
-    if (!Number.isFinite(contractWage)) contractWage = 100;
+    var starterWage = Number(data.academyStarterWage);
+    if (!Number.isFinite(starterWage)) starterWage = 200;
+    var subWage = Number(data.academySubWage);
+    if (!Number.isFinite(subWage)) subWage = 100;
     var wageRoom = data.weeklyWageRoom != null && Number.isFinite(Number(data.weeklyWageRoom))
       ? money(data.weeklyWageRoom)
       : tl("Unavailable");
     var panel = '<section class="ya-transfer"><header class="ya-header"><div><h2>' + esc(tl("Youth Academy")) +
-      '</h2><p>' + esc(tl("Choose a country and playstyle. Paying for a Scout search sends one report; the Scout must be paid for again before the next search.")) +
-      '</p></div><span class="ya-capacity">' + esc(tl("{n} of {max} academy places used", {
+      '</h2><p>' + esc(tl("Scout searches last 2, 4, or 6 months. Duration determines prospect quantity; Scout tier affects prospect quality and estimate accuracy. Reports arrive only when a search is complete.")) +
+      '</p></div><div class="ya-academy-meta"><span class="ya-capacity">' + esc(tl("{n} of {max} academy places used", {
         n: data.placesUsed, max: data.capacity
-      })) + "</span></header>" +
+      })) + '</span><small class="ya-monthly-rent">' + esc(tl("Monthly academy rent: {money}", {
+        money: money(data.monthlyRent)
+      })) + "</small></div></header>" + academyLevelBenefitsHtml(data) +
       '<div class="ya-assign-form"><label class="ya-country-picker">' + esc(tl("Search countries")) +
       '<input type="search" data-ya-country autocomplete="off" value="' + esc(countrySearchText) +
       '" placeholder="' + esc(tl("Type a country name")) + '"><div class="ya-country-list" data-ya-country-list role="listbox">' +
@@ -529,35 +588,55 @@
           region: (data.countries.find(function (item) { return item.name === selectedCountry; }) || {}).regionName || ""
         })
         : tl("Choose a country to see its scouting region.")) +
+      '</small></label><label>' + esc(tl("Scouting duration")) +
+      '<select data-ya-duration><option value="2"' + (selectedDurationMonths === 2 ? " selected" : "") +
+      '>' + esc(tl("2 months (0-1 prospects)")) +
+      '</option><option value="4"' + (selectedDurationMonths === 4 ? " selected" : "") +
+      '>' + esc(tl("4 months (1-2 prospects)")) +
+      '</option><option value="6"' + (selectedDurationMonths === 6 ? " selected" : "") +
+      '>' + esc(tl("6 months (1-3 prospects)")) +
+      '</option></select><small class="ya-scout-cost" data-ya-scout-cost>' + esc(costPreview) +
       '</small></label><label>' + esc(tl("Playstyle")) + '<select data-ya-style>' + styles +
       '</select></label><label>' + esc(tl("Hired Scout")) + '<select data-ya-scout>' + scoutOptions +
-      '</select><small class="ya-scout-cost" data-ya-scout-cost>' + esc(costPreview) +
-      '</small></label><button type="button" class="btn primary" data-ya-action="assign"' +
+      '</select></label><button type="button" class="btn primary" data-ya-action="assign"' +
       (countryIsValid && selectedScoutId ? "" : " disabled") + ">" +
       esc(tl("Assign scout")) + "</button>" + (scoutMessage
         ? '<small class="ya-scout-message">' + esc(scoutMessage) + "</small>"
-        : "") + "</div>" +
+        : "") + '<small class="ya-scout-message">' +
+      esc(tl("Club-region quality odds (Standard/Promising/Prodigy): Tier I 70/25/5%, Tier II 55/35/10%, Tier III 45/40/15%. Other regions shift 5 percentage points from Standard to Prodigy.")) +
+      '</small><small class="ya-scout-message">' +
+      esc(tl("The search fee is paid upfront and is not refunded if canceled. Canceling early produces no report.")) +
+      "</small></div>" +
       '<div class="ya-columns"><div><h3>' + esc(tl("Assigned scouts")) + '</h3><div class="ya-assignments">' +
       assignmentHtml(data) + '</div><h3>' + esc(tl("Academy roster ({n}/{max})", {
         n: data.placesUsed, max: data.capacity
       })) + '</h3><p class="ya-roster-note">' +
-      esc(tl("If hired, the Youth Development Coach gives Academy prospects a weekly chance to improve.")) +
+      esc(tl("Academy prospects develop weekly without a Coach. A Youth Development Coach adds age-banded chance and rating gain.")) +
         '</p><p class="ya-roster-note">' +
-        esc(tl("Signing an Academy prospect adds {wage} to weekly wages; remaining wage budget room: {room}.", {
-          wage: money(contractWage), room: wageRoom
+        esc(tl("Signing an Academy prospect adds {starter}/week as a starter or {sub}/week as a sub; remaining wage budget room: {room}.", {
+          starter: money(starterWage), sub: money(subWage), room: wageRoom
         })) + '</p><div class="ya-roster">' +
       rosterHtml(data) + '</div></div><div><header class="ya-reports-header"><h3>' + esc(tl("Scouting reports")) +
       '</h3><label>' + esc(tl("Filter reports by scout")) + '<select data-ya-report-filter>' +
-      reportFilterOptions(data) + '</select></label></header><div class="ya-reports">' + reports + "</div></div></div>" +
-      loanManagementHtml(data);
+      reportFilterOptions(data) + '</select></label></header><div class="ya-reports">' + reports + "</div></div></div>";
     if (data.placesUsed >= data.capacity) panel += '<div class="ya-notice">' + esc(tl("Academy capacity reached. Upgrade the facility to sign more players.")) + "</div>";
     if (!data.rosterSpace) panel += '<div class="ya-notice">' + esc(tl("The club's normal roster is full.")) + "</div>";
     if (data.weeklyWageRoom == null || !Number.isFinite(Number(data.weeklyWageRoom))) {
       panel += '<div class="ya-notice">' + esc(tl("Club wage budget could not be verified; signing is disabled.")) + "</div>";
-    } else if (Number(data.weeklyWageRoom) < 0 || Number(data.weeklyWageRoom) < contractWage) {
-      panel += '<div class="ya-notice">' + esc(tl("Not enough weekly wage budget room to sign Academy prospects.")) + "</div>";
+    } else if (Number(data.weeklyWageRoom) < 0 || Number(data.weeklyWageRoom) < subWage) {
+      panel += '<div class="ya-notice">' + esc(tl("Not enough weekly wage budget room for either contract option.")) + "</div>";
     }
     return panel + "</section>";
+  }
+
+  function addSquadAcademyTile(html, data) {
+    var tileRange = findDivContent(html, '<div class="fifa-tiles">');
+    var tile = squadAcademyTile(data);
+    if (!tileRange) {
+      console.error("[hub+] youth academy could not find the Squad tile row");
+      return html + tile;
+    }
+    return html.slice(0, tileRange.end) + tile + html.slice(tileRange.end);
   }
 
   function addSquadLoanButtons(html) {
@@ -663,6 +742,60 @@
     return html;
   }
 
+  function renderPreservingScroll() {
+    var scrollingElement = document.scrollingElement;
+    var canScrollWindow = typeof window !== "undefined" &&
+      typeof window.scrollTo === "function";
+    var windowLeft = canScrollWindow ? window.scrollX || window.pageXOffset || 0 : 0;
+    var windowTop = canScrollWindow ? window.scrollY || window.pageYOffset || 0 : 0;
+    var scrollPositions = [];
+    [".ya-transfer-page", ".ya-squad-page", ".ya-reports"].forEach(function (selector) {
+      var element = document.querySelector(selector);
+      if (element && (element.scrollTop || element.scrollLeft)) {
+        scrollPositions.push({
+          selector: selector,
+          left: element.scrollLeft,
+          top: element.scrollTop
+        });
+      }
+    });
+    if (scrollingElement && (scrollingElement.scrollTop || scrollingElement.scrollLeft)) {
+      scrollPositions.push({
+        element: scrollingElement,
+        left: scrollingElement.scrollLeft,
+        top: scrollingElement.scrollTop
+      });
+    }
+    render();
+    scrollPositions.forEach(function (position) {
+      var element = position.selector
+        ? document.querySelector(position.selector) : position.element;
+      if (!element) return;
+      element.scrollLeft = position.left;
+      element.scrollTop = position.top;
+    });
+    if (canScrollWindow) window.scrollTo(windowLeft, windowTop);
+    if (typeof window !== "undefined" &&
+        typeof window.requestAnimationFrame === "function") {
+      window.requestAnimationFrame(function () {
+        scrollPositions.forEach(function (position) {
+          var element = position.selector
+            ? document.querySelector(position.selector) : position.element;
+          if (!element) return;
+          element.scrollLeft = position.left;
+          element.scrollTop = position.top;
+        });
+        if (canScrollWindow) window.scrollTo(windowLeft, windowTop);
+      });
+    }
+  }
+
+  function renderSquadAcademyView() {
+    render();
+    var page = document.querySelector(".ya-squad-page");
+    if (page) page.scrollTop = 0;
+  }
+
   function runAction(payload) {
     hubPlus.call("youth-academy", "academy", payload).then(function (response) {
       if (!response || !response.ok) {
@@ -681,8 +814,12 @@
         showToast(tl("Loan accepted for {name}.", { name: result.loan.playerName }));
       } else if (payload.op === "loan-recall" && result.playerName) {
         showToast(tl("Loan ended; {name} has returned.", { name: result.playerName }));
+      } else if (payload.op === "unassign") {
+        showToast(tl("Search canceled; {cost} was not refunded.", {
+          cost: money(result.forfeitedCost || 0)
+        }));
       }
-      render();
+      renderPreservingScroll();
     }).catch(function (error) {
       showToast(tl("Error: {message}", { message: error.message }), "error");
     });
@@ -708,7 +845,7 @@
         var html = originalTransfers.apply(this, arguments);
         var data = academy();
         return '<div class="ya-transfer-page">' + html +
-          (data ? transfersOption(data) : "") + transfersPanel() + "</div>";
+          (data && data.tier ? loanManagementHtml(data) : "") + "</div>";
       };
     } else {
       console.error("[hub+] youth academy could not find the Transfers screen");
@@ -721,8 +858,14 @@
     if (typeof squadHtml === "function") {
       var originalSquad = squadHtml;
       squadHtml = function () {
-        return '<div class="ya-squad-page">' +
-          addSquadLoanButtons(originalSquad.apply(this, arguments)) + "</div>";
+        var data = academy();
+        if (data && data.tier && academyPanelOpen) {
+          return '<div class="ya-squad-page ya-squad-academy-view"><button type="button" class="btn sm ya-squad-academy-back" data-ya-squad-back>' +
+            esc(tl("Back to Squad")) + "</button>" + academyManagementPanel() + "</div>";
+        }
+        var html = originalSquad.apply(this, arguments);
+        if (data) html = addSquadAcademyTile(html, data);
+        return '<div class="ya-squad-page">' + addSquadLoanButtons(html) + "</div>";
       };
     } else {
       console.error("[hub+] youth academy could not find the Squad screen");
@@ -772,12 +915,15 @@
           "</td><td>" + esc(potentialRange(prospect)) + "</td><td>" +
           esc(styleProfileLabel(prospect.styleProfile, prospect.style)) + "</td></tr>";
       }).join("");
-      return '<div class="ya-mail"><p>' + esc(tl("Scout found {n} prospects in {region} for {month}.", {
-        n: report.prospects.length, region: location, month: report.month
+      return '<div class="ya-mail"><p>' + esc(tl("Scout found {n} prospects in {region} after a {duration}-month search (completed {month}).", {
+        n: report.prospects.length,
+        region: location,
+        duration: report.durationMonths || 1,
+        month: report.month
       })) + '</p><table><thead><tr><th>' + esc(tl("Prospect")) + '</th><th>' + esc(tl("Age")) +
         '</th><th>' + esc(tl("Rating")) + '</th><th>' + esc(tl("Potential")) +
         '</th><th>' + esc(tl("Playstyle")) + "</th></tr></thead><tbody>" + rows +
-        '</tbody></table><p>' + esc(tl("Visit Transfers > Youth Academy to review and sign prospects.")) + "</p></div>";
+        '</tbody></table><p>' + esc(tl("Visit Squad > Youth Academy to review and sign prospects.")) + "</p></div>";
     };
   } catch (error) {
     console.error("[hub+] youth academy scouting mail", error);
@@ -801,22 +947,30 @@
       event.preventDefault();
       event.stopPropagation();
       academyBuildingSelected = true;
-      render();
+      renderPreservingScroll();
       return;
     }
     var businessCard = event.target && event.target.closest
       ? event.target.closest('[data-action="rlc-biz-pick"]') : null;
     if (businessCard && academyBuildingSelected) {
       academyBuildingSelected = false;
-      render();
+    renderPreservingScroll();
       return;
     }
-    var openButton = event.target && event.target.closest ? event.target.closest("[data-ya-open]") : null;
-    if (openButton && !openButton.disabled) {
+    var backButton = event.target && event.target.closest ? event.target.closest("[data-ya-squad-back]") : null;
+    if (backButton) {
       event.preventDefault();
       event.stopPropagation();
-      academyPanelOpen = !academyPanelOpen;
-      render();
+      academyPanelOpen = false;
+      renderSquadAcademyView();
+      return;
+    }
+    var openButton = event.target && event.target.closest ? event.target.closest("[data-ya-squad-open]") : null;
+    if (openButton && !openButton.disabled && academy() && academy().tier) {
+      event.preventDefault();
+      event.stopPropagation();
+      academyPanelOpen = true;
+      renderSquadAcademyView();
       return;
     }
     var button = event.target && event.target.closest ? event.target.closest("[data-ya-action]") : null;
@@ -830,10 +984,12 @@
       var country = document.querySelector("[data-ya-country]");
       var style = document.querySelector("[data-ya-style]");
       var scout = document.querySelector("[data-ya-scout]");
+      var duration = document.querySelector("[data-ya-duration]");
       runAction({
         op: "assign",
         country: country && country.value,
         playstyle: style && style.value,
+        durationMonths: duration && Number(duration.value),
         scoutId: scout && Number(scout.value)
       });
     } else if (action === "unassign") {
@@ -848,7 +1004,9 @@
       }
     } else if (action === "contract" || action === "remove") {
       var academyProspect = button.getAttribute("data-academy-prospect");
-      runAction({ op: action, academyProspectId: Number(academyProspect) });
+      var contractPayload = { op: action, academyProspectId: Number(academyProspect) };
+      if (action === "contract") contractPayload.role = button.getAttribute("data-ya-role");
+      runAction(contractPayload);
     } else if (action === "loan-list" || action === "loan-unlist") {
       runAction({
         op: action,
@@ -873,7 +1031,7 @@
     var filter = event.target && event.target.closest ? event.target.closest("[data-ya-report-filter]") : null;
     if (filter) {
       reportScoutFilter = filter.value;
-      render();
+      renderPreservingScroll();
       return;
     }
     var country = event.target && event.target.closest ? event.target.closest("[data-ya-country]") : null;
@@ -885,26 +1043,35 @@
     if (scout) {
       selectedScoutId = scout.value || "";
       updateCountryRegion(document.querySelector("[data-ya-country]") || { value: "" });
+      return;
+    }
+    var duration = event.target && event.target.closest ? event.target.closest("[data-ya-duration]") : null;
+    if (duration) {
+      selectedDurationMonths = Number(duration.value);
+      updateCountryRegion(document.querySelector("[data-ya-country]") || { value: selectedCountry });
     }
   }, true);
 
   var style = document.createElement("style");
   style.textContent =
     ".ya-transfer-page{height:100%;min-height:0;overflow-y:auto;overscroll-behavior:contain;box-sizing:border-box;padding-bottom:18px}.ya-business{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:13px 15px;margin-top:12px;border:1px solid var(--rule);border-radius:10px;background:var(--panel-2)}.ya-business h3,.ya-header h2{margin:0;font-size:16px}.ya-business p,.ya-header p{margin:4px 0;color:var(--text-dim);font-size:var(--f-small);line-height:1.45}.ya-business small,.ya-max{display:block;margin-top:4px;color:var(--text-dim);font-size:var(--f-tiny)}.ya-business-action{display:flex;align-items:center;gap:8px;flex-shrink:0}" +
-    ".ya-entry{margin:12px 0 0;border:1px solid var(--rule);border-radius:10px;background:var(--panel-2);color:var(--text)}.ya-entry-button{display:flex;width:100%;align-items:center;justify-content:space-between;gap:14px;padding:12px 15px;border:0;border-radius:inherit;background:transparent;color:inherit;text-align:left;font:inherit}.ya-entry-button:not(:disabled){cursor:pointer}.ya-entry-button:disabled{opacity:.55;cursor:not-allowed}.ya-entry-button span:first-child{min-width:0}.ya-entry-button b,.ya-entry-button small{display:block}.ya-entry-button small{margin-top:3px;color:var(--text-dim);font-size:var(--f-tiny)}.ya-entry-state{flex-shrink:0;color:var(--text-dim);font-size:var(--f-tiny)}.ya-transfer{margin:12px 0 0;padding:18px;border:1px solid var(--rule);border-radius:12px;background:var(--panel-2);color:var(--text)}.ya-header{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;margin-bottom:14px}.ya-capacity{padding:5px 9px;border-radius:20px;background:var(--panel);font-size:var(--f-tiny);white-space:nowrap}.ya-assign-form{display:grid;grid-template-columns:minmax(150px,1fr) minmax(150px,1fr) auto;gap:10px;align-items:end;padding:12px;margin-bottom:16px;border:1px solid var(--rule);border-radius:9px}.ya-assign-form label,.ya-prospect-actions label{display:flex;flex-direction:column;gap:5px;font-size:var(--f-tiny);color:var(--text-dim)}.ya-assign-form select,.ya-prospect-actions input{min-width:0;padding:8px 9px;border:1px solid var(--rule);border-radius:7px;background:var(--panel);color:var(--text);font:inherit}.ya-columns{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.3fr);gap:20px}.ya-columns h3{margin:12px 0 8px;font-size:14px}.ya-assignments,.ya-reports,.ya-roster{display:flex;flex-direction:column;gap:7px}.ya-assignment,.ya-prospect,.ya-roster-row{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:9px 10px;border:1px solid var(--rule);border-radius:8px;background:var(--panel)}.ya-assignment>div,.ya-prospect-main,.ya-roster-row{min-width:0}.ya-assignment span,.ya-assignment small,.ya-prospect-main span,.ya-prospect-main small,.ya-roster-row span,.ya-roster-row small{display:block;margin-top:3px;color:var(--text-dim);font-size:var(--f-tiny)}.ya-report{margin-bottom:10px;padding:10px;border:1px solid var(--rule);border-radius:9px;background:var(--panel)}.ya-report header{display:flex;align-items:flex-start;justify-content:space-between;gap:10px;margin-bottom:7px}.ya-report header span,.ya-report header small{display:block;margin-top:3px;color:var(--text-dim);font-size:var(--f-tiny)}.ya-prospect-actions{display:flex;align-items:end;gap:6px;flex-shrink:0}.ya-prospect-actions input{width:88px}.ya-status{font-size:var(--f-tiny);font-weight:700;color:var(--text-dim)}.ya-empty,.ya-notice{padding:10px 12px;color:var(--text-dim);font-size:var(--f-small)}.ya-notice{margin-top:8px;color:#b45309}.ya-mail table{width:100%;margin:10px 0;border-collapse:collapse}.ya-mail th,.ya-mail td{padding:6px 8px;text-align:left;border-bottom:1px solid var(--rule)}.ya-mail th{font-size:var(--f-tiny);color:var(--text-dim)}" +
+    ".ya-squad-academy-view{height:100%;min-height:0;overflow-y:auto;overscroll-behavior:contain;box-sizing:border-box;padding-bottom:18px}.ya-squad-academy-back{margin:12px 0 0}" +
+    ".ya-entry{margin:12px 0 0;border:1px solid var(--rule);border-radius:10px;background:var(--panel-2);color:var(--text)}.ya-entry-button{display:flex;width:100%;align-items:center;justify-content:space-between;gap:14px;padding:12px 15px;border:0;border-radius:inherit;background:transparent;color:inherit;text-align:left;font:inherit}.ya-entry-button:not(:disabled){cursor:pointer}.ya-entry-button:disabled{opacity:.55;cursor:not-allowed}.ya-entry-button span:first-child{min-width:0}.ya-entry-button b,.ya-entry-button small{display:block}.ya-entry-button small{margin-top:3px;color:var(--text-dim);font-size:var(--f-tiny)}.ya-entry-state{flex-shrink:0;color:var(--text-dim);font-size:var(--f-tiny)}.ya-transfer{margin:12px 0 0;padding:18px;border:1px solid var(--rule);border-radius:12px;background:var(--panel-2);color:var(--text)}.ya-header{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;margin-bottom:14px}.ya-academy-meta{display:flex;flex-direction:column;align-items:flex-end;gap:5px;flex-shrink:0}.ya-monthly-rent{color:var(--text-dim);font-size:var(--f-tiny)}.ya-capacity{padding:5px 9px;border-radius:20px;background:var(--panel);font-size:var(--f-tiny);white-space:nowrap}.ya-assign-form{display:grid;grid-template-columns:minmax(150px,1fr) minmax(150px,1fr) auto;gap:10px;align-items:end;padding:12px;margin-bottom:16px;border:1px solid var(--rule);border-radius:9px}.ya-assign-form label,.ya-prospect-actions label{display:flex;flex-direction:column;gap:5px;font-size:var(--f-tiny);color:var(--text-dim)}.ya-assign-form select,.ya-prospect-actions input{min-width:0;padding:8px 9px;border:1px solid var(--rule);border-radius:7px;background:var(--panel);color:var(--text);font:inherit}.ya-columns{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.3fr);gap:20px}.ya-columns h3{margin:12px 0 8px;font-size:14px}.ya-assignments,.ya-reports,.ya-roster{display:flex;flex-direction:column;gap:7px}.ya-assignment,.ya-prospect,.ya-roster-row{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:9px 10px;border:1px solid var(--rule);border-radius:8px;background:var(--panel)}.ya-assignment>div,.ya-prospect-main,.ya-roster-row{min-width:0}.ya-assignment span,.ya-assignment small,.ya-prospect-main span,.ya-prospect-main small,.ya-roster-row span,.ya-roster-row small{display:block;margin-top:3px;color:var(--text-dim);font-size:var(--f-tiny)}.ya-report{margin-bottom:10px;padding:10px;border:1px solid var(--rule);border-radius:9px;background:var(--panel)}.ya-report header{display:flex;align-items:flex-start;justify-content:space-between;gap:10px;margin-bottom:7px}.ya-report header span,.ya-report header small{display:block;margin-top:3px;color:var(--text-dim);font-size:var(--f-tiny)}.ya-prospect-actions{display:flex;align-items:end;gap:6px;flex-shrink:0}.ya-prospect-actions input{width:88px}.ya-status{font-size:var(--f-tiny);font-weight:700;color:var(--text-dim)}.ya-empty,.ya-notice{padding:10px 12px;color:var(--text-dim);font-size:var(--f-small)}.ya-notice{margin-top:8px;color:#b45309}.ya-mail table{width:100%;margin:10px 0;border-collapse:collapse}.ya-mail th,.ya-mail td{padding:6px 8px;text-align:left;border-bottom:1px solid var(--rule)}.ya-mail th{font-size:var(--f-tiny);color:var(--text-dim)}" +
     "@media(max-width:850px){.ya-columns{grid-template-columns:1fr}.ya-assign-form{grid-template-columns:1fr 1fr}.ya-assign-form button{grid-column:1/-1}}@media(max-width:560px){.ya-business,.ya-header{align-items:flex-start;flex-direction:column}.ya-assign-form{grid-template-columns:1fr}.ya-assign-form button{grid-column:auto}.ya-prospect{align-items:flex-start;flex-direction:column}.ya-prospect-actions{flex-wrap:wrap}.ya-transfer{padding:12px}}";
   style.textContent +=
   ".ya-transfer{max-width:100%;box-sizing:border-box}.ya-assign-form{grid-template-columns:minmax(0,1.5fr) minmax(150px,1fr) auto}.ya-assign-form input,.ya-assign-form select{box-sizing:border-box;width:100%;min-width:0;padding:8px 9px;border:1px solid var(--rule);border-radius:7px;background:var(--panel);color:var(--text);font:inherit}.ya-country-picker small{min-height:1.2em;font-size:var(--f-tiny)}.ya-country-list{max-height:180px;overflow-y:auto;overscroll-behavior:contain;margin-top:5px;border:1px solid var(--rule);border-radius:7px;background:var(--panel)}.ya-country-choice{display:flex;width:100%;align-items:center;justify-content:space-between;gap:8px;padding:7px 9px;border:0;border-bottom:1px solid var(--rule);background:transparent;color:var(--text);font:inherit;text-align:left;cursor:pointer}.ya-country-choice:hover,.ya-country-choice[aria-selected=true]{background:var(--panel-2)}.ya-country-choice small{color:var(--text-dim);font-size:var(--f-tiny)}.ya-columns>div{min-width:0}.ya-reports-header{display:flex;align-items:flex-end;justify-content:space-between;gap:10px;margin:12px 0 8px}.ya-reports-header h3{margin:0}.ya-reports-header label{display:flex;flex-direction:column;gap:4px;font-size:var(--f-tiny);color:var(--text-dim)}.ya-reports-header select{max-width:180px;padding:6px 8px;border:1px solid var(--rule);border-radius:7px;background:var(--panel);color:var(--text);font:inherit}.ya-reports{max-height:min(46vh,460px);overflow-y:auto;overscroll-behavior:contain;padding-right:4px}.ya-report{margin-bottom:3px}.ya-report-staff{color:var(--text-dim)}@media(max-width:850px){.ya-assign-form{grid-template-columns:minmax(0,1fr) minmax(150px,1fr)}.ya-assign-form button{grid-column:1/-1}.ya-reports{max-height:42vh}}@media(max-width:560px){.ya-business,.ya-header{align-items:flex-start;flex-direction:column}.ya-entry-button{align-items:flex-start;flex-direction:column}.ya-assign-form{grid-template-columns:1fr}.ya-assign-form button{grid-column:auto}.ya-reports-header{align-items:stretch;flex-direction:column}.ya-reports-header select{max-width:none}.ya-transfer{padding:12px}}";
   style.textContent +=
-    ".ya-assign-form{grid-template-columns:minmax(0,1.5fr) minmax(120px,1fr) minmax(150px,1fr) auto}.ya-scout-message{grid-column:1/-1;color:var(--text-dim);font-size:var(--f-tiny)}@media(max-width:850px){.ya-assign-form{grid-template-columns:minmax(0,1fr) minmax(150px,1fr)}.ya-assign-form button{grid-column:1/-1}.ya-scout-message{grid-column:1/-1}}@media(max-width:560px){.ya-assign-form{grid-template-columns:1fr}.ya-assign-form button,.ya-scout-message{grid-column:auto}}";
+    ".ya-assign-form{grid-template-columns:minmax(0,1.5fr) repeat(3,minmax(120px,1fr)) auto}.ya-scout-message{grid-column:1/-1;color:var(--text-dim);font-size:var(--f-tiny)}@media(max-width:850px){.ya-assign-form{grid-template-columns:minmax(0,1fr) minmax(150px,1fr)}.ya-assign-form button{grid-column:1/-1}.ya-scout-message{grid-column:1/-1}}@media(max-width:560px){.ya-assign-form{grid-template-columns:1fr}.ya-assign-form button,.ya-scout-message{grid-column:auto}}";
   style.textContent +=
     ".ya-biz-pic{background:linear-gradient(135deg,#35c2ca 0%,#1d6fa5 52%,#1d1d1d 53%,#1d1d1d 100%)}";
   style.textContent += ".ya-roster-note{margin:-4px 0 8px;color:var(--text-dim);font-size:var(--f-tiny)}";
   style.textContent += ".ya-scout-cost{color:var(--text);font-weight:600}";
+  style.textContent += ".ya-level-benefits{margin:12px 0;padding:10px;border:1px solid var(--rule);border-radius:8px;background:var(--panel)}.ya-level-benefits h3{margin:0 0 5px}.ya-level-benefits p{margin:4px 0 8px;color:var(--text-dim);font-size:var(--f-tiny)}.ya-benefits-scroll{max-width:100%;overflow-x:auto}.ya-benefits{width:100%;min-width:680px;border-collapse:collapse}.ya-benefits th,.ya-benefits td{padding:5px 7px;border-bottom:1px solid var(--rule);text-align:left;white-space:nowrap;font-size:var(--f-tiny)}.ya-benefits th{color:var(--text-dim)}.ya-benefit-current{font-weight:700;background:var(--panel-2)}.ya-level-benefits .ya-benefits th,.ya-level-benefits .ya-benefits td{font-size:max(var(--f-tiny),12px)}";
   style.textContent += ".ya-roster-row>div:first-child{min-width:0;flex:1}.ya-history{margin-top:5px;color:var(--text-dim);font-size:var(--f-tiny)}.ya-history summary{cursor:pointer}.ya-history table{min-width:300px}.ya-history{overflow-x:auto}";
   style.textContent +=
     ".ya-squad-loaned-list{margin-top:12px;padding-top:10px;border-top:1px solid var(--rule)}.ya-squad-loaned-list h3{margin:0 0 8px;color:var(--text-dim);font-size:var(--f-small)}.ya-squad-loaned-player{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 12px;border:1px solid var(--rule);border-radius:8px;background:var(--panel-2);opacity:.5;color:var(--text-dim);pointer-events:none;user-select:none;cursor:not-allowed}.ya-squad-loaned-name{font-weight:600}.ya-squad-loan-status{display:block;font-size:var(--f-tiny)}";
   style.textContent += ".ya-squad-page{height:100%;min-height:0;overflow-y:auto;overscroll-behavior:contain;box-sizing:border-box;padding-bottom:18px}";
   style.textContent += ".ya-loan-management{margin-top:18px;padding-top:12px;border-top:1px solid var(--rule)}.ya-loan-management h3,.ya-loan-management h4{margin:8px 0}.ya-loan-roster,.ya-loan-offers{display:flex;flex-direction:column;gap:7px}.ya-loan-row{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:9px 10px;border:1px solid var(--rule);border-radius:8px;background:var(--panel)}.ya-loan-row>div:first-child{min-width:0}.ya-loan-row span,.ya-loan-row small{display:block;margin-top:3px;color:var(--text-dim);font-size:var(--f-tiny)}@media(max-width:560px){.ya-loan-row{align-items:flex-start;flex-direction:column}.ya-loan-row .ya-prospect-actions{align-items:flex-start}}";
+  style.textContent += ".ya-transfer small,.ya-entry-button small,.ya-entry-state,.ya-capacity,.ya-assign-form label,.ya-reports-header label,.ya-assignment span,.ya-assignment small,.ya-prospect-main span,.ya-prospect-main small,.ya-roster-row span,.ya-roster-row small,.ya-report header span,.ya-report header small,.ya-status,.ya-empty,.ya-notice,.ya-roster-note,.ya-scout-message,.ya-loan-row span,.ya-loan-row small,.ya-country-choice small,.ya-history,.ya-history th,.ya-history td,.ya-mail th,.ya-mail td,.ya-squad-loan-status,.ya-squad-loaned-name{font-size:max(var(--f-tiny),13px)}.ya-biz-card .fac-card-desc,.ya-biz-card .fac-card-foot,.ya-biz-card .fac-card-price{font-size:max(var(--f-small),13px)}";
   document.head.appendChild(style);
 })();
