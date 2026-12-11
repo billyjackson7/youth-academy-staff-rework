@@ -159,7 +159,7 @@ const ROLES = {
   financial_director: {
     name: "Financial Director",
     max: 1,
-    summary: "Reduces player and content-creator wage demands during new negotiations. Financial Preferences can automatically manage the budget split and send monthly expense reports.",
+    summary: "Reduces player and content-creator wage demands during new negotiations. Financial Preferences can automatically manage the budget split, pay outstanding facility rent, and send monthly expense reports.",
     names: ["Elena Cross", "Marcus Vale", "Nadia Laurent", "Theo Mercer", "Amara Wells", "Julian Park", "Mira Bennett", "Rafael Quinn", "Sana Reed", "Dorian Chen"],
     tiers: {
       bad: { wage: 5000, realWage: 175, fee: 0, realFee: 0, negotiationDiscount: 0.05, desc: "Reduces player demands on new contracts and renewals by 5%, and content-creator demands by 5% when a new DM is opened. Existing DMs and your entered offers are unchanged." },
@@ -446,6 +446,7 @@ function addonData(hub, state) {
     data.rentMonth = String(state.currentDate || "").slice(0, 7) || null;
     data.rentArrears = 0;
     data.rentMissedMonths = 0;
+    data.autoPayArrears = false;
     data.facilityBanUntil = null;
   }
   if (state.careerPlus && state.careerPlus.autoTrain === true) state.careerPlus.autoTrain = false;
@@ -458,6 +459,7 @@ function addonData(hub, state) {
   }
   if (typeof data.autoManageFinances !== "boolean") data.autoManageFinances = false;
   if (typeof data.sendMonthlyExpenseReport !== "boolean") data.sendMonthlyExpenseReport = false;
+  if (typeof data.autoPayArrears !== "boolean") data.autoPayArrears = false;
   if (!FINANCIAL_POLICY_KEYS.includes(data.autoManagePolicy)) data.autoManagePolicy = "shortfall";
   if (!Number.isInteger(data.financialReportSequence) || data.financialReportSequence < 1) {
     data.financialReportSequence = 1;
@@ -1400,15 +1402,17 @@ function disableFinancialPreferences(hub, state) {
   const data = addonData(hub, state);
   data.autoManageFinances = false;
   data.sendMonthlyExpenseReport = false;
+  data.autoPayArrears = false;
   delete data.financialReport;
 }
 
 function syncFinancialPreferences(hub, engine, state) {
   const data = addonData(hub, state);
   if (!financialDirectorFor(state)) {
-    if (data.autoManageFinances || data.sendMonthlyExpenseReport) {
+    if (data.autoManageFinances || data.sendMonthlyExpenseReport || data.autoPayArrears) {
       data.autoManageFinances = false;
       data.sendMonthlyExpenseReport = false;
+      data.autoPayArrears = false;
       delete data.financialReport;
     }
     return false;
@@ -1535,17 +1539,22 @@ function autoManageBudget(engine, state, policy) {
 function recalculateFinances(hub, engine, state, force) {
   if (!isManager(engine, state) || !financialDirectorFor(state)) return;
   const data = addonData(hub, state);
-  if (!data.autoManageFinances) return;
   const team = teamFor(engine, state);
   if (!team) return;
-  const signature = financeSignature(engine, state, team) + "|" + data.autoManagePolicy;
-  if (!force && signature === data.lastFinancialAutoManageSignature) return;
-  const result = autoManageBudget(engine, state, data.autoManagePolicy);
-  if (!result.ok && typeof hub.log === "function") {
-    hub.log("Staff Rework Auto-manage Finances failed: " + result.error);
+  if (data.autoManageFinances) {
+    const signature = financeSignature(engine, state, team) + "|" + data.autoManagePolicy;
+    if (force || signature !== data.lastFinancialAutoManageSignature) {
+      const result = autoManageBudget(engine, state, data.autoManagePolicy);
+      if (!result.ok && typeof hub.log === "function") {
+        hub.log("Staff Rework Auto-manage Finances failed: " + result.error);
+      }
+    }
   }
-  data.lastFinancialAutoManageSignature = financeSignature(engine, state, team) +
-    "|" + data.autoManagePolicy;
+  autoPayRentArrears(hub, engine, state);
+  if (data.autoManageFinances) {
+    data.lastFinancialAutoManageSignature = financeSignature(engine, state, team) +
+      "|" + data.autoManagePolicy;
+  }
 }
 
 function chooseName(state, role) {
@@ -1773,6 +1782,7 @@ function reportFor(hub, state, engine) {
     financialPreferencesUnlocked,
     autoManageFinances: !!data.autoManageFinances,
     sendMonthlyExpenseReport: !!data.sendMonthlyExpenseReport,
+    autoPayArrears: !!data.autoPayArrears,
     autoManagePolicy: data.autoManagePolicy,
     analysisPreferences: {
       monthlyAvailable: analystTier >= 1,
@@ -2299,6 +2309,19 @@ function processRent(hub, engine, state) {
   }
 }
 
+function autoPayRentArrears(hub, engine, state) {
+  const data = addonData(hub, state);
+  if (!data.autoPayArrears || !financialDirectorFor(state)) return false;
+  const due = Math.round(Number(data.rentArrears) || 0);
+  if (due <= 0) return false;
+  const team = teamFor(engine, state);
+  if (!team || (Number(team.budget) || 0) < due) return false;
+  charge(engine, state, due, "facility", "Outstanding facility rent");
+  data.rentArrears = 0;
+  data.rentMissedMonths = 0;
+  return true;
+}
+
 function processWages(hub, engine, state) {
   const data = addonData(hub, state);
   if (!data.wagePaidTo) {
@@ -2576,6 +2599,7 @@ function install(hub) {
     if (result !== false && !(result && result.ok === false) && changed &&
         !autoApplyingFinancialBudget && isManager(engine, state) && financialDirectorFor(state)) {
       const data = addonData(hub, state);
+      autoPayRentArrears(hub, engine, state);
       if (data.autoManageFinances) {
         data.lastFinancialAutoManageSignature = financeSignature(engine, state, after) +
           "|" + data.autoManagePolicy;
@@ -3126,7 +3150,7 @@ function install(hub) {
             strategy.id === command.kickoffTrainingStrategy));
       const invalidMediaSetting = MEDIA_OFFER_SETTING_KEYS.some((key) =>
         Object.prototype.hasOwnProperty.call(command, key) && typeof command[key] !== "boolean");
-      const financialSettingKeys = ["autoManageFinances", "sendMonthlyExpenseReport"];
+      const financialSettingKeys = ["autoManageFinances", "sendMonthlyExpenseReport", "autoPayArrears"];
       const invalidFinancialSetting = financialSettingKeys.some((key) =>
         Object.prototype.hasOwnProperty.call(command, key) && typeof command[key] !== "boolean") ||
         (Object.prototype.hasOwnProperty.call(command, "autoManagePolicy") &&
@@ -3150,6 +3174,7 @@ function install(hub) {
         Object.prototype.hasOwnProperty.call(command, "kickoffTrainingStrategy");
       const requestsFinancialFeature = command.autoManageFinances === true ||
         command.sendMonthlyExpenseReport === true ||
+        command.autoPayArrears === true ||
         Object.prototype.hasOwnProperty.call(command, "autoManagePolicy");
       const coach = roleEffect(state, "assistant_coach");
       const coachTier = coach ? tierRank(coach.member.tier) : -1;
@@ -3216,6 +3241,9 @@ function install(hub) {
         }
         if (typeof command.sendMonthlyExpenseReport === "boolean") {
           data.sendMonthlyExpenseReport = command.sendMonthlyExpenseReport;
+        }
+        if (typeof command.autoPayArrears === "boolean") {
+          data.autoPayArrears = command.autoPayArrears;
         }
         if (Object.prototype.hasOwnProperty.call(command, "autoManagePolicy")) {
           data.autoManagePolicy = command.autoManagePolicy;

@@ -963,7 +963,8 @@
         (model.autoManageFinances ? " checked" : "") + "> " +
         escHtml(tl("Automatically manage the transfer and wage budget split")) + "</label>" +
         '<label class="srw-strategy"><span>' + escHtml(tl("Budget management policy")) +
-        '</span><select data-srw-financial-policy>' +
+        '</span><select data-srw-financial-policy' +
+        (model.autoManageFinances ? "" : " disabled") + '>' +
         '<option value="shortfall"' + (model.autoManagePolicy === "shortfall" ? " selected" : "") + ">" +
         escHtml(tl("Correct payroll shortfalls only")) + "</option>" +
         '<option value="transfer-surplus"' + (model.autoManagePolicy === "transfer-surplus" ? " selected" : "") + ">" +
@@ -973,7 +974,10 @@
         '<small class="srw-financial-policy-help">' + escHtml(financialPolicyDescription) + "</small></label>" +
         '<label><input type="checkbox" data-srw-setting="sendMonthlyExpenseReport"' +
         (model.sendMonthlyExpenseReport ? " checked" : "") + "> " +
-        escHtml(tl("Send a monthly expense report to my inbox")) + "</label></fieldset>" +
+        escHtml(tl("Send a monthly expense report to my inbox")) + "</label>" +
+        '<label><input type="checkbox" data-srw-setting="autoPayArrears"' +
+        (model.autoPayArrears ? " checked" : "") + "> " +
+        escHtml(tl("Automatically pay outstanding facility rent as soon as the club can afford it")) + "</label></fieldset>" +
         '<span class="srw-locked">' +
         escHtml(tl("Budget automation runs only when the full payroll and the game's budget split can be verified. Expense reports summarize recorded transactions and show weekly payroll separately; they do not represent a complete bank statement.")) +
         "</span>"

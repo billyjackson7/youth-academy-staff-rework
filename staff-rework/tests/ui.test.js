@@ -2251,7 +2251,8 @@ test("Financial Preferences expose all budget policies only when a Director is h
     financialPreferencesUnlocked: true,
     autoManageFinances: true,
     autoManagePolicy: "transfer-surplus",
-    sendMonthlyExpenseReport: false
+    sendMonthlyExpenseReport: false,
+    autoPayArrears: true
   }).html;
   assert.match(unlocked, /data-srw-setting="autoManageFinances" checked/);
   assert.match(unlocked, /value="shortfall"/);
@@ -2259,6 +2260,20 @@ test("Financial Preferences expose all budget policies only when a Director is h
   assert.match(unlocked, /value="wage-priority"/);
   assert.match(unlocked, /When automatic management is enabled, this policy moves wage allocation above verified payroll into the transfer budget\./);
   assert.match(unlocked, /data-srw-setting="sendMonthlyExpenseReport"/);
+  assert.match(unlocked, /data-srw-setting="autoPayArrears" checked/);
+  assert.match(unlocked, /Automatically pay outstanding facility rent as soon as the club can afford it/);
+  assert.match(unlocked, /<select data-srw-financial-policy>/);
+
+  const policyDisabled = render({
+    roles: [],
+    financialPreferencesUnlocked: true,
+    autoManageFinances: false,
+    autoManagePolicy: "shortfall",
+    sendMonthlyExpenseReport: false,
+    autoPayArrears: false
+  }).html;
+  assert.match(policyDisabled, /<select data-srw-financial-policy disabled>/);
+  assert.doesNotMatch(policyDisabled, /<select data-srw-financial-policy>/);
 
   const wagePriority = render({
     roles: [],
@@ -2274,6 +2289,7 @@ test("Financial Preferences expose all budget policies only when a Director is h
   const locked = render({ roles: [], financialPreferencesUnlocked: false }).html;
   assert.match(locked, /Hire a Financial Director to unlock Financial Preferences/);
   assert.doesNotMatch(locked, /data-srw-setting="autoManageFinances"/);
+  assert.doesNotMatch(locked, /data-srw-setting="autoPayArrears"/);
 });
 
 test("a full roster of Tier III scouts only offers the fire action", () => {

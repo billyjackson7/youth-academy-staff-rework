@@ -516,13 +516,15 @@ test("Financial Preferences require a Director and persist both user choices", (
     op: "settings",
     autoManageFinances: true,
     autoManagePolicy: "transfer-surplus",
-    sendMonthlyExpenseReport: true
+    sendMonthlyExpenseReport: true,
+    autoPayArrears: true
   }, env.state);
   assert.equal(saved.staff.ok, true);
   const data = env.hub.data(env.state);
   assert.equal(data.autoManageFinances, true);
   assert.equal(data.autoManagePolicy, "transfer-surplus");
   assert.equal(data.sendMonthlyExpenseReport, true);
+  assert.equal(data.autoPayArrears, true);
   assert.equal(data.financialReport.month, "2026-09");
 
   env.state.staff = [];
@@ -530,6 +532,91 @@ test("Financial Preferences require a Director and persist both user choices", (
   assert.equal(report.financialPreferencesUnlocked, false);
   assert.equal(report.autoManageFinances, false);
   assert.equal(report.sendMonthlyExpenseReport, false);
+  assert.equal(report.autoPayArrears, false);
+});
+
+test("Financial Director auto-pay settles outstanding rent immediately when the club can afford it", () => {
+  const env = environment();
+  const action = installStaffAction(env);
+  env.state.staff.push({
+    id: 1, role: "financial_director", tier: "bad", name: "Financial Director", wage: 5000
+  });
+  env.state.facility = { tier: 2, paid: 100000 };
+  env.state.teams[0].budget = 2000;
+  const data = env.hub.data(env.state);
+  Object.assign(data, {
+    schemaVersion: 1,
+    rentMonth: "2026-09",
+    rentArrears: 1500,
+    rentMissedMonths: 2
+  });
+
+  const saved = action({ op: "settings", autoPayArrears: true }, env.state);
+
+  assert.equal(saved.staff.ok, true);
+  assert.equal(data.autoPayArrears, true);
+  assert.equal(data.rentArrears, 0);
+  assert.equal(data.rentMissedMonths, 0);
+  assert.equal(env.state.teams[0].budget, 500);
+  assert.ok(env.state.ledger.some((entry) =>
+    entry.kind === "facility" && entry.amount === -1500 &&
+    entry.note === "Outstanding facility rent"));
+});
+
+test("Financial Director auto-pay waits until the budget can cover all arrears", () => {
+  const env = environment();
+  installStaffAction(env);
+  env.state.staff.push({
+    id: 1, role: "financial_director", tier: "bad", name: "Financial Director", wage: 5000
+  });
+  env.state.facility = { tier: 2, paid: 100000 };
+  env.state.teams[0].budget = 1000;
+  const data = env.hub.data(env.state);
+  Object.assign(data, {
+    schemaVersion: 1,
+    autoPayArrears: true,
+    rentMonth: "2026-09",
+    rentArrears: 1500,
+    rentMissedMonths: 1,
+    wagePaidTo: env.state.currentDate
+  });
+
+  env.engine.advance(env.state);
+  assert.equal(data.rentArrears, 1500);
+  assert.equal(env.state.teams[0].budget, 1000);
+
+  env.state.teams[0].budget = 1500;
+  env.engine.advance(env.state);
+  assert.equal(data.rentArrears, 0);
+  assert.equal(env.state.teams[0].budget, 0);
+});
+
+test("Financial Director auto-pay reacts to a transfer budget increase", () => {
+  const env = environment();
+  installStaffAction(env, {
+    setTransferBudget: (state, amount) => {
+      state.teams[0].budget = amount;
+      return { ok: true };
+    }
+  });
+  env.state.staff.push({
+    id: 1, role: "financial_director", tier: "bad", name: "Financial Director", wage: 5000
+  });
+  const data = env.hub.data(env.state);
+  Object.assign(data, {
+    schemaVersion: 1,
+    autoPayArrears: true,
+    rentMonth: "2026-09",
+    rentArrears: 1500,
+    rentMissedMonths: 1
+  });
+  env.state.teams[0].budget = 500;
+
+  env.engine.setTransferBudget(env.state, 2000);
+
+  assert.equal(data.rentArrears, 0);
+  assert.equal(data.rentMissedMonths, 0);
+  assert.equal(env.state.teams[0].budget, 500);
 });
 
 test("invalid or duplicate Financial Director records are discarded", () => {

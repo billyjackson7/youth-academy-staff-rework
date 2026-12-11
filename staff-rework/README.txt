@@ -502,6 +502,13 @@ reports are not a complete monthly cash statement. Youth Academy
 construction, upgrades, scout searches, and rent are included when Youth
 Academy is enabled.
 
+Outstanding facility rent can also be settled automatically. When the Financial
+Director's auto-pay preference is enabled, arrears the club budget can fully
+cover are paid immediately on the next supported finance update (budget
+adjustment, transfer, or advance) instead of waiting for the next monthly rent
+cycle. The manual Pay now button remains available. Arrears that cannot be fully
+covered still follow the normal three-missed-payment eviction rule.
+
 Names may be entered when hiring. This independent implementation does not
 bundle Career+'s coach database or its original source files.
 
