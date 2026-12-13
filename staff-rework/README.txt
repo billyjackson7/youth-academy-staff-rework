@@ -1,7 +1,7 @@
 Staff Rework
 ============
 
-For manager careers in RL Career Hub 0.2.0-beta.35.
+For manager careers in RL Career Hub 0.2.0-beta.38.
 
 The add-on provides eleven roles, each with three tiers: Scout, Mental Coach,
 Media Trainer, Assistant Coach, Engineer, Physiotherapist, Youth Development

@@ -874,8 +874,8 @@
         escHtml(tl("Selected tier effect")) + "</b>" +
         escHtml(effectText) + "</div></div>";
     }
-    return '<section class="srw-card' + (role.max > 1 ? ' srw-card-multiple' : '') + '"><header class="srw-card-head"><div class="srw-card-title"><h3>' +
-      escHtml(tl(role.name)) + "</h3><p>" + escHtml(tl(role.summary)) +
+    return '<section class="srw-card' + (role.max > 1 ? ' srw-card-multiple' : '') + '"><header class="srw-card-head"><div class="srw-card-title"><h4>' +
+      escHtml(tl(role.name)) + "</h4><p>" + escHtml(tl(role.summary)) +
       '</p></div><span class="srw-count">' +
       escHtml(tl("{n} / {max} hired", { n: hired.length, max: role.max })) + "</span></header>" +
       (members ? '<div class="srw-roster">' + members + "</div>"
@@ -883,11 +883,76 @@
       focusControl + field + "</section>";
   }
 
+  var STAFF_GROUPS = [
+    {
+      key: "coaching",
+      title: "Coaching & Player Development",
+      roles: ["assistant_coach", "mental_coach", "physio", "playstyle_coach", "youth_coach"]
+    },
+    {
+      key: "recruitment",
+      title: "Recruitment & Analysis",
+      roles: ["scout", "loan_manager", "data_analyst"]
+    },
+    {
+      key: "operations",
+      title: "Club Operations",
+      roles: ["engineer", "media_trainer", "financial_director"]
+    }
+  ];
+
+  function staffGroupsHtml(roles, model) {
+    roles = Array.isArray(roles) ? roles : [];
+    var byKey = {};
+    roles.forEach(function (role) {
+      if (role && role.key) byKey[role.key] = role;
+    });
+    var grouped = {};
+    var groups = STAFF_GROUPS.map(function (group) {
+      var groupRoles = group.roles.map(function (key) {
+        return byKey[key];
+      }).filter(function (role) {
+        if (!role || grouped[role.key]) return false;
+        grouped[role.key] = true;
+        return true;
+      });
+      if (!groupRoles.length) return "";
+      var filled = groupRoles.filter(function (role) {
+        return Array.isArray(role.hired) && role.hired.length > 0;
+      }).length;
+      return '<section class="srw-staff-group" data-srw-staff-group="' + escHtml(group.key) + '">' +
+        '<header class="srw-group-head"><h3>' + escHtml(tl(group.title)) + '</h3>' +
+        '<span class="srw-group-count">' +
+        escHtml(tl("{n} / {max} roles filled", { n: filled, max: group.roles.length })) +
+        "</span></header>" +
+        '<div class="srw-grid">' +
+        groupRoles.map(function (role) { return roleCard(role, model); }).join("") +
+        "</div></section>";
+    }).filter(Boolean);
+    var otherRoles = roles.filter(function (role) {
+      return role && role.key && !grouped[role.key];
+    });
+    if (otherRoles.length) {
+      var otherFilled = otherRoles.filter(function (role) {
+        return Array.isArray(role.hired) && role.hired.length > 0;
+      }).length;
+      groups.push('<section class="srw-staff-group" data-srw-staff-group="other">' +
+        '<header class="srw-group-head"><h3>' + escHtml(tl("Other Staff")) + '</h3>' +
+        '<span class="srw-group-count">' +
+        escHtml(tl("{n} / {max} roles filled", { n: otherFilled, max: otherRoles.length })) +
+        "</span></header>" +
+        '<div class="srw-grid">' +
+        otherRoles.map(function (role) { return roleCard(role, model); }).join("") +
+        "</div></section>");
+    }
+    return groups.join("");
+  }
+
   function pageHtml() {
     var model = S && S.staffRework;
     if (!model) return '<div class="srw-page"><div class="srw-layout"><h2>' + escHtml(tl("Staff Rework")) + '</h2><p>' +
       escHtml(tl("Staff data is not available for this career.")) + "</p></div>";
-    var cards = (model.roles || []).map(function (role) { return roleCard(role, model); }).join("");
+    var staffGroups = staffGroupsHtml(model.roles || [], model);
     var auto = model.autoTrainUnlocked
       ? '<label><input type="checkbox" data-srw-setting="autoTrainEnabled"' + (model.autoTrainEnabled ? " checked" : "") + "> " +
         escHtml(tl("Enable Assistant Coach Auto-Train")) + "</label>"
@@ -959,10 +1024,17 @@
           : "")
       : '<p class="srw-locked">' + escHtml(tl("Hire a Media Trainer to set media offer preferences.")) + "</p>";
     var financialPreferences = model.financialPreferencesUnlocked
-      ? '<fieldset class="srw-options srw-financial-options"><label><input type="checkbox" data-srw-setting="autoManageFinances"' +
-        (model.autoManageFinances ? " checked" : "") + "> " +
-        escHtml(tl("Automatically manage the transfer and wage budget split")) + "</label>" +
-        '<label class="srw-strategy"><span>' + escHtml(tl("Budget management policy")) +
+      ? '<fieldset class="srw-options srw-financial-options"><div class="srw-financial-toggles">' +
+        '<label class="srw-checkbox"><input type="checkbox" data-srw-setting="autoManageFinances"' +
+        (model.autoManageFinances ? " checked" : "") + "> <span>" +
+        escHtml(tl("Automatically manage the transfer and wage budget split")) + "</span></label>" +
+        '<label class="srw-checkbox"><input type="checkbox" data-srw-setting="sendMonthlyExpenseReport"' +
+        (model.sendMonthlyExpenseReport ? " checked" : "") + "> <span>" +
+        escHtml(tl("Send a monthly expense report to my inbox")) + "</span></label>" +
+        '<label class="srw-checkbox"><input type="checkbox" data-srw-setting="autoPayArrears"' +
+        (model.autoPayArrears ? " checked" : "") + "> <span>" +
+        escHtml(tl("Automatically pay outstanding facility rent as soon as the club can afford it")) + "</span></label></div>" +
+        '<div class="srw-financial-copy"><label class="srw-strategy"><span>' + escHtml(tl("Budget management policy")) +
         '</span><select data-srw-financial-policy' +
         (model.autoManageFinances ? "" : " disabled") + '>' +
         '<option value="shortfall"' + (model.autoManagePolicy === "shortfall" ? " selected" : "") + ">" +
@@ -971,19 +1043,13 @@
         escHtml(tl("Keep payroll covered; move excess wage allowance to transfers")) + "</option>" +
         '<option value="wage-priority"' + (model.autoManagePolicy === "wage-priority" ? " selected" : "") + ">" +
         escHtml(tl("Prioritize wages over transfers")) + "</option>" +
-        '<small class="srw-financial-policy-help">' + escHtml(financialPolicyDescription) + "</small></label>" +
-        '<label><input type="checkbox" data-srw-setting="sendMonthlyExpenseReport"' +
-        (model.sendMonthlyExpenseReport ? " checked" : "") + "> " +
-        escHtml(tl("Send a monthly expense report to my inbox")) + "</label>" +
-        '<label><input type="checkbox" data-srw-setting="autoPayArrears"' +
-        (model.autoPayArrears ? " checked" : "") + "> " +
-        escHtml(tl("Automatically pay outstanding facility rent as soon as the club can afford it")) + "</label></fieldset>" +
+        '</select><small class="srw-financial-policy-help">' + escHtml(financialPolicyDescription) + "</small></label>" +
         '<span class="srw-locked">' +
-        escHtml(tl("Budget automation runs only when the full payroll and the game's budget split can be verified. Expense reports summarize recorded transactions and show weekly payroll separately; they do not represent a complete bank statement.")) +
-        "</span>"
+        escHtml(tl("Budget automation requires a verified full payroll and budget split. Expense reports summarize recorded transactions and list weekly payroll separately; they are not a full bank statement.")) +
+        "</span></div></fieldset>"
       : '<p class="srw-locked">' + escHtml(tl("Hire a Financial Director to unlock Financial Preferences.")) + "</p>";
     var rent = model.monthlyRent
-      ? '<div class="srw-stat"><b>' + escHtml(money(model.monthlyRent)) + '</b><span>' + escHtml(tl("monthly facility rent")) + "</span></div>"
+      ? '<div class="srw-stat"><b>' + escHtml(money(model.monthlyRent)) + '</b><span>' + escHtml(tl("Monthly Facility Rent")) + "</span></div>"
       : "";
     var arrears = model.rentArrears > 0
       ? '<div class="srw-arrears">' + escHtml(tl("Outstanding rent: {money}", { money: money(model.rentArrears) })) +
@@ -998,10 +1064,10 @@
     return '<main class="srw-page"><div class="srw-layout"><header class="srw-head"><div class="srw-title"><h1>' +
       escHtml(tl("Club Staff")) +
       '</h1><p>' + escHtml(tl("Build your support team, choose their tiers and keep track of club costs.")) + "</p></div>" +
-      '<div class="srw-stats"><div class="srw-stat"><b>' + escHtml(money(model.budget)) + '</b><span>' + escHtml(tl("club budget")) +
-      '</span></div><div class="srw-stat"><b>' + escHtml(money(model.totalWage)) + '</b><span>' + escHtml(tl("weekly staff wages")) +
+      '<div class="srw-stats"><div class="srw-stat"><b>' + escHtml(money(model.budget)) + '</b><span>' + escHtml(tl("Club Budget")) +
+      '</span></div><div class="srw-stat"><b>' + escHtml(money(model.totalWage)) + '</b><span>' + escHtml(tl("Weekly Staff Wages")) +
       '</span></div><div class="srw-stat"><b>' + escHtml(wageRoom) + '</b><span>' +
-      escHtml(tl("weekly wage budget room")) + "</span></div>" + rent + "</div></header>" + ban + arrears +
+      escHtml(tl("Weekly Wage Budget Room")) + "</span></div>" + rent + "</div></header>" + ban + arrears +
       '<section class="srw-settings"><div class="srw-settings-head"><h2>' + escHtml(tl("Training preferences")) + '</h2><p>' +
       escHtml(tl("Choose how your Assistant Coach fills player-training slots; Tier III can also prioritize a kickoff strategy.")) +
       '</p></div><fieldset class="srw-options"><label><input type="checkbox" data-srw-setting="autoFill"' +
@@ -1033,7 +1099,7 @@
       "</p></div>" + financialPreferences + "</section>" +
       '<section class="srw-staff-section"><div class="srw-section-head"><div><h2>' + escHtml(tl("Your staff")) +
       '</h2><p>' + escHtml(tl("Manage your specialists and their contracts.")) + "</p></div></div>" +
-      '<div class="srw-grid">' + cards + "</div></section></div></main>";
+      '<div class="srw-staff-groups">' + staffGroups + "</div></section></div></main>";
   }
 
   function analysisFixtures(career) {
@@ -6308,8 +6374,8 @@
   style.textContent = ".srw-page{height:100%;overflow:auto;box-sizing:border-box;padding:clamp(22px,3vw,44px);color:var(--text)}.srw-layout{width:100%;max-width:1600px;margin:0 auto}" +
     ".srw-head{display:flex;flex-direction:column;gap:22px;margin-bottom:30px}.srw-title h1{margin:0;font-size:clamp(28px,3vw,38px);letter-spacing:-.03em}.srw-title p,.srw-card p,.srw-settings-head p,.srw-section-head p{margin:7px 0 0;color:var(--text-dim);font-size:var(--f-small);line-height:1.55}" +
     ".srw-stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px}.srw-stat{display:flex;flex-direction:column;justify-content:center;min-height:76px;padding:14px 17px;background:var(--panel-2);border:1px solid var(--rule);border-radius:11px}.srw-stat b{font-size:21px;line-height:1.25}.srw-stat span{margin-top:4px;font-size:var(--f-tiny);color:var(--text-dim)}" +
-    ".srw-settings{display:flex;justify-content:space-between;align-items:flex-start;gap:22px;padding:18px 20px;margin-bottom:30px;background:var(--panel-2);border:1px solid var(--rule);border-radius:12px}.srw-settings-head h2,.srw-section-head h2{margin:0;font-size:18px}.srw-options{display:flex;gap:12px 22px;flex-wrap:wrap;justify-content:flex-end;font-size:var(--f-small);border:0;min-width:0;margin:0;padding:0}.srw-options:disabled{opacity:.62}.srw-options label{display:flex;align-items:center;gap:8px;min-height:30px}.srw-options input{width:16px;height:16px;accent-color:var(--accent,#5b8def)}.srw-options .srw-strategy{align-items:flex-start;flex-direction:column;gap:5px;min-width:230px}.srw-strategy select{max-width:100%;padding:8px 10px;border:1px solid var(--rule);border-radius:7px;background:var(--panel);color:var(--text);font:inherit}.srw-locked{color:var(--text-dim)}" +
-    ".srw-section-head{margin-bottom:15px}.srw-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px;align-items:start}.srw-grid>.srw-card-multiple{grid-column:1/-1}.srw-card{display:block;position:relative;min-width:0;padding:22px;background:var(--card,var(--panel-2));border:1px solid var(--rule);border-radius:13px;overflow:visible}.srw-card-head{display:flex;justify-content:space-between;align-items:flex-start;gap:16px;padding-bottom:16px;border-bottom:1px solid var(--rule)}.srw-card-title{flex:1 1 auto;min-width:0}.srw-card h3{margin:0;font-size:19px;letter-spacing:-.01em}.srw-count{flex-shrink:0;padding:5px 9px;border-radius:20px;background:var(--panel);font-size:var(--f-tiny);color:var(--text-dim);white-space:nowrap}.srw-empty{padding:15px 0;color:var(--text-dim);font-size:var(--f-small)}" +
+    ".srw-settings{display:flex;justify-content:space-between;align-items:flex-start;gap:22px;padding:18px 20px;margin-bottom:30px;background:var(--panel-2);border:1px solid var(--rule);border-radius:12px}.srw-settings-head h2,.srw-section-head h2{margin:0;font-size:18px}.srw-options{display:flex;align-items:flex-start;gap:12px 22px;flex-wrap:wrap;justify-content:flex-end;font-size:var(--f-small);border:0;min-width:0;margin:0;padding:0}.srw-options:disabled{opacity:.62}.srw-options label{display:flex;align-items:flex-start;gap:8px;min-height:30px;line-height:1.45}.srw-options input{width:16px;height:16px;flex:none;accent-color:var(--accent,#5b8def)}.srw-options label>input[type=checkbox]{margin-top:2px}.srw-options .srw-strategy{align-items:flex-start;flex-direction:column;gap:5px;min-width:230px;line-height:normal}.srw-strategy select{max-width:100%;padding:8px 10px;border:1px solid var(--rule);border-radius:7px;background:var(--panel);color:var(--text);font:inherit}.srw-locked{color:var(--text-dim)}" +
+    ".srw-section-head{margin-bottom:15px}.srw-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px;align-items:start}.srw-grid>.srw-card-multiple{grid-column:1/-1}.srw-card{display:block;position:relative;min-width:0;padding:22px;background:var(--card,var(--panel-2));border:1px solid var(--rule);border-radius:13px;overflow:visible}.srw-card-head{display:flex;justify-content:space-between;align-items:flex-start;gap:16px;padding-bottom:16px;border-bottom:1px solid var(--rule)}.srw-card-title{flex:1 1 auto;min-width:0}.srw-card h4{margin:0;font-size:19px;letter-spacing:-.01em}.srw-count{flex-shrink:0;padding:5px 9px;border-radius:20px;background:var(--panel);font-size:var(--f-tiny);color:var(--text-dim);white-space:nowrap}.srw-empty{padding:15px 0;color:var(--text-dim);font-size:var(--f-small)}" +
     ".srw-card .srw-roster{display:grid;grid-template-columns:minmax(0,1fr);margin-top:6px}.srw-card .srw-member{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:14px;padding:12px 0;border-bottom:1px solid var(--rule)}.srw-card .srw-roster .srw-member:last-child{border-bottom:0}.srw-card .srw-member-main{display:flex;flex-direction:column;min-width:0;gap:4px}.srw-member-title{display:flex;align-items:center;gap:8px;min-width:0;flex-wrap:wrap}.srw-member-title b{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:var(--f-body,15px)}.srw-tier{display:inline-flex;align-items:center;padding:2px 8px;border-radius:999px;border:1px solid var(--rule);background:var(--panel);color:var(--text-dim);font-size:var(--f-tiny);font-weight:700;white-space:nowrap}.srw-tier-best{color:var(--accent,#5b8def);border-color:currentColor}.srw-member-wage,.srw-member-effect{font-size:var(--f-tiny);color:var(--text-dim);line-height:1.45}.srw-card .srw-member-actions{display:flex;gap:7px;flex-shrink:0}.srw-member-actions .srw-upgrade{background:#2563eb!important;border-color:#2563eb!important;color:#fff!important}.srw-member-actions .srw-upgrade:hover:not(:disabled){background:#1d4ed8!important;border-color:#1d4ed8!important}.srw-member-actions .srw-fire{background:#b91c1c!important;border-color:#b91c1c!important;color:#fff!important}.srw-member-actions .srw-fire:hover{background:#991b1b!important;border-color:#991b1b!important}.srw-member-actions button:disabled{opacity:.5;cursor:not-allowed}" +
     ".srw-hire,.srw-limit{margin-top:18px;padding-top:18px;border-top:1px solid var(--rule)}.srw-hire-head{margin-bottom:10px;font-size:var(--f-small);font-weight:700;color:var(--text-dim)}.srw-limit b{display:block;font-size:var(--f-small);color:var(--text)}.srw-limit span{display:block;margin-top:4px;font-size:var(--f-tiny);color:var(--text-dim);line-height:1.5}.srw-controls{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);gap:10px}.srw-controls-compact{grid-template-columns:minmax(0,1fr);margin-top:12px}.srw-field{display:flex;flex-direction:column;gap:5px;min-width:0}.srw-field>span{font-size:var(--f-tiny);color:var(--text-dim)}.srw-controls select,.srw-controls input{width:100%;min-width:0;box-sizing:border-box;padding:11px 12px;border:1px solid var(--rule);border-radius:8px;background:var(--panel);color:var(--text);font:inherit}.srw-hire-btn{grid-column:1/-1;min-height:42px;white-space:nowrap}.srw-effect{padding:10px 12px;margin-top:10px;border-radius:8px;background:var(--panel);font-size:var(--f-tiny);color:var(--text-dim);line-height:1.5}.srw-effect b{display:block;margin-bottom:3px;color:var(--text)}" +
     ".srw-exp{width:100%;max-width:420px;margin:10px 0;border-collapse:collapse}.srw-exp td{padding:5px 8px;border-bottom:1px solid rgba(0,0,0,.12)}.srw-exp-v{text-align:right;white-space:nowrap}.srw-exp-t td{font-weight:800;border-bottom:none}" +
@@ -6348,7 +6414,11 @@
   style.textContent += ".srw-page:not(.srw-analysis) .srw-title p,.srw-page:not(.srw-analysis) .srw-card p{font-size:max(var(--f-small),13px)}.srw-page:not(.srw-analysis) .srw-member-effect,.srw-page:not(.srw-analysis) .srw-effect,.srw-page:not(.srw-analysis) .srw-limit span,.srw-page:not(.srw-analysis) .srw-loan-management p,.srw-page:not(.srw-analysis) .srw-loan-empty,.srw-page:not(.srw-analysis) .srw-loan-history-row span,.srw-page:not(.srw-analysis) .srw-loan-player-cell>span:not(.srw-loan-mobile-label){font-size:max(var(--f-tiny),13px)}";
   style.textContent += ".srw-analysis .srw-analysis-nav,.srw-analysis .srw-analysis-controls label,.srw-analysis .srw-analysis-stats .srw-stat span,.srw-analysis .srw-analysis-section h2,.srw-analysis .srw-analysis-chart h2,.srw-analysis .srw-analysis-table th,.srw-analysis .srw-sort-button,.srw-analysis .srw-chart-legend,.srw-analysis .srw-pair-row>b,.srw-analysis .srw-single-row>span,.srw-analysis .srw-radar-label,.srw-analysis .srw-line-axis-label,.srw-analysis .srw-scatter-quadrant,.srw-analysis .srw-chart-type-control,.srw-analysis .srw-analysis-details>summary,.srw-analysis .srw-analysis-tab,.srw-analysis .srw-analysis-stats .srw-stat select{text-transform:capitalize}.srw-analysis .srw-analysis-controls input{text-transform:none}";
   style.textContent += ".srw-chart-negative{background:#dc5b5b}";
-  style.textContent += ".srw-financial-policy-help{max-width:400px;color:var(--text-dim);font-size:max(var(--f-tiny),13px);line-height:1.45}";
+  style.textContent += ".srw-options label.srw-checkbox{display:grid;grid-template-columns:16px minmax(0,1fr);align-items:start;column-gap:8px;row-gap:0;min-height:30px;line-height:1.45}.srw-options label.srw-checkbox>input[type=checkbox]{grid-column:1;grid-row:1;margin-top:2px}.srw-options label.srw-checkbox>span{grid-column:2;grid-row:1;min-width:0}";
+  style.textContent += ".srw-staff-groups{display:flex;flex-direction:column;gap:30px}.srw-staff-group{min-width:0}.srw-group-head{display:flex;justify-content:space-between;align-items:center;gap:14px;margin-bottom:12px;padding-bottom:9px;border-bottom:1px solid var(--rule)}.srw-group-head h3{margin:0;font-size:16px;letter-spacing:-.01em}.srw-group-count{flex-shrink:0;color:var(--text-dim);font-size:var(--f-tiny);white-space:nowrap}@media(max-width:560px){.srw-group-head{align-items:flex-start;flex-direction:column;gap:5px}}";
+  style.textContent += ".srw-settings:has(>.srw-financial-options){gap:22px 28px}.srw-settings:has(>.srw-financial-options) .srw-settings-head{flex:0 1 240px;max-width:280px}.srw-financial-options{display:grid;grid-template-columns:minmax(0,1.05fr) minmax(0,1fr);align-items:start;gap:14px 36px;flex:1 1 0;width:auto;max-width:none;min-width:min(100%,380px)}.srw-financial-toggles,.srw-financial-copy{display:flex;flex-direction:column;gap:12px;min-width:0}.srw-financial-options label.srw-checkbox{width:100%}.srw-financial-options .srw-strategy{width:100%;min-width:0}.srw-financial-options .srw-strategy select{width:100%;box-sizing:border-box}.srw-financial-copy>.srw-locked{line-height:1.5}";
+  style.textContent += ".srw-financial-policy-help{display:block;max-width:none;color:var(--text-dim);font-size:max(var(--f-tiny),13px);line-height:1.45}";
+  style.textContent += "@media(max-width:900px){.srw-settings:has(>.srw-financial-options) .srw-settings-head{flex-basis:auto;max-width:none}.srw-financial-options{grid-template-columns:1fr;min-width:0}}";
   style.textContent += ".srw-analysis-insight-grid{grid-template-columns:repeat(auto-fit,minmax(min(100%,360px),1fr));gap:18px}.srw-analysis-insight-card{min-height:240px;padding:20px;gap:15px}.srw-analysis-insight-card-heading strong{font-size:max(var(--f-small),16px)}.srw-analysis-insight-card-heading>span{font-size:max(var(--f-tiny),13px)}.srw-insight-preview-row>strong,.srw-insight-ranking-row,.srw-analysis-insight-takeaway{font-size:max(var(--f-tiny),13px)}.srw-insight-preview-value em,.srw-insight-preview-legend,.srw-insight-quadrant-axes{font-size:12px}.srw-insight-line-preview{display:block;width:100%;height:auto;min-height:110px;overflow:visible}.srw-insight-line-preview polyline{fill:none;stroke:var(--accent,#5b8def);stroke-width:4;stroke-linecap:round;stroke-linejoin:round}.srw-insight-club-results{display:grid;grid-template-columns:1fr 1fr;gap:14px}.srw-insight-club-results>span{display:flex;align-items:center;justify-content:space-between;padding:15px;border:1px solid var(--rule);border-radius:8px;background:var(--panel)}.srw-insight-club-results strong{font-size:max(var(--f-small),15px)}.srw-insight-club-results b{font-size:22px}";
   style.textContent += ".srw-analysis-insight-status{align-self:flex-start;padding:4px 9px;border:1px solid var(--rule);border-radius:999px;background:var(--panel);color:var(--text-dim);font-size:max(var(--f-tiny),11px);font-weight:700}";
   style.textContent += ".srw-insight-preview-row>strong{display:block;white-space:normal}.srw-insight-preview-row>strong>span{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.srw-insight-preview-row>strong>small,.srw-comparison-sample{display:block;margin-top:3px;color:var(--text-dim);font-size:11px;font-weight:400;line-height:1.2}.srw-scatter-sample{flex-basis:100%;margin:0;color:var(--text-dim);font-size:var(--f-tiny)}.srw-club-scatter-dot{stroke:var(--panel-2);stroke-width:2;opacity:.85}";

@@ -2208,6 +2208,36 @@ test("a full scout roster renders one clean row per scout", () => {
   assert.doesNotMatch(html, /class="sr-card"/);
 });
 
+test("staff roles are grouped by purpose without changing their descriptions", () => {
+  const html = render({
+    roles: [
+      role("assistant_coach", "Assistant Coach", 1, [], TIERS),
+      role("scout", "Scout", 3, [
+        { id: 1, name: "Sora Kim", tier: "bad", tierLabel: "Tier I", wage: 150 }
+      ], TIERS),
+      role("engineer", "Engineer", 1, [], TIERS)
+    ]
+  }).html;
+
+  assert.match(html, /data-srw-staff-group="coaching"/);
+  assert.match(html, /data-srw-staff-group="recruitment"/);
+  assert.match(html, /data-srw-staff-group="operations"/);
+  assert.match(html, /<h3>Coaching &amp; Player Development<\/h3>/);
+  assert.match(html, /<h3>Recruitment &amp; Analysis<\/h3>/);
+  assert.match(html, /<h3>Club Operations<\/h3>/);
+  assert.match(html, /0 \/ 5 roles filled/);
+  assert.match(html, /1 \/ 3 roles filled/);
+  assert.match(html, /0 \/ 3 roles filled/);
+  assert.match(html, /<h4>Assistant Coach<\/h4>/);
+  assert.match(html, /Assistant Coach summary\./);
+  assert.match(html, /Scout summary\./);
+  assert.match(html, /Engineer summary\./);
+  assert.ok(html.indexOf('data-srw-staff-group="coaching"') <
+    html.indexOf('data-srw-staff-group="recruitment"'));
+  assert.ok(html.indexOf('data-srw-staff-group="recruitment"') <
+    html.indexOf('data-srw-staff-group="operations"'));
+});
+
 test("staff hire controls reflect weekly wage room", () => {
   const model = {
     weeklyWageRoom: 149,
@@ -2220,7 +2250,7 @@ test("staff hire controls reflect weekly wage room", () => {
     ])]
   };
   const html = render(model).html;
-  assert.match(html, /weekly wage budget room/);
+  assert.match(html, /Weekly Wage Budget Room/);
   assert.match(html, /data-srw-hire="engineer"[^>]*disabled/);
   assert.match(html, /Not enough weekly wage budget room: \$149 available; this action adds \$150 per week/);
 
@@ -2245,6 +2275,20 @@ test("staff hire controls reflect weekly wage room", () => {
   assert.match(upgradeHtml, /Not enough weekly wage budget room: \$100 available; this action adds \$150 per week/);
 });
 
+test("header stat labels use title case", () => {
+  const html = render({
+    roles: [],
+    budget: 1000,
+    totalWage: 100,
+    weeklyWageRoom: 200,
+    monthlyRent: 1500
+  }).html;
+  assert.match(html, /<span>Club Budget<\/span>/);
+  assert.match(html, /<span>Weekly Staff Wages<\/span>/);
+  assert.match(html, /<span>Weekly Wage Budget Room<\/span>/);
+  assert.match(html, /<span>Monthly Facility Rent<\/span>/);
+});
+
 test("Financial Preferences expose all budget policies only when a Director is hired", () => {
   const unlocked = render({
     roles: [],
@@ -2259,10 +2303,16 @@ test("Financial Preferences expose all budget policies only when a Director is h
   assert.match(unlocked, /value="transfer-surplus" selected/);
   assert.match(unlocked, /value="wage-priority"/);
   assert.match(unlocked, /When automatic management is enabled, this policy moves wage allocation above verified payroll into the transfer budget\./);
-  assert.match(unlocked, /data-srw-setting="sendMonthlyExpenseReport"/);
+  assert.match(unlocked, /<div class="srw-financial-toggles">/);
+  assert.match(unlocked, /data-srw-setting="autoManageFinances" checked[\s\S]*data-srw-setting="sendMonthlyExpenseReport"[\s\S]*data-srw-setting="autoPayArrears"/);
+  assert.match(unlocked, /<\/option><\/select><small class="srw-financial-policy-help">/);
+  assert.match(unlocked, /<label class="srw-checkbox"><input type="checkbox" data-srw-setting="sendMonthlyExpenseReport"> <span>Send a monthly expense report to my inbox<\/span><\/label>/);
   assert.match(unlocked, /data-srw-setting="autoPayArrears" checked/);
-  assert.match(unlocked, /Automatically pay outstanding facility rent as soon as the club can afford it/);
+  assert.match(unlocked, /<label class="srw-checkbox"><input type="checkbox" data-srw-setting="autoPayArrears" checked> <span>Automatically pay outstanding facility rent as soon as the club can afford it<\/span><\/label><\/div>/);
+  assert.match(unlocked, /<div class="srw-financial-copy">[\s\S]*<span class="srw-locked">Budget automation requires a verified full payroll and budget split\. Expense reports summarize recorded transactions and list weekly payroll separately; they are not a full bank statement\.<\/span><\/div><\/fieldset>/);
   assert.match(unlocked, /<select data-srw-financial-policy>/);
+  assert.match(unlocked, /class="srw-options srw-financial-options"/);
+  assert.match(render({ roles: [], financialPreferencesUnlocked: true }).css, /\.srw-financial-options\{display:grid;grid-template-columns:minmax\(0,1\.05fr\) minmax\(0,1fr\)/);
 
   const policyDisabled = render({
     roles: [],
