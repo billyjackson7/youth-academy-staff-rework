@@ -8,6 +8,7 @@
   var selectedScoutId = "";
   var selectedDurationMonths = 2;
   var academyBuildingSelected = false;
+  var purchasePromptMode = null;
 
   function esc(value) {
     return String(value == null ? "" : value).replace(/[&<>"']/g, function (char) {
@@ -145,6 +146,8 @@
         html += businessRow(tl("Engineer discount"), Math.round(data.engineerDiscount * 100) + "%");
       }
       if (data.rentArrears > 0) html += businessRow(tl("Unpaid rent"), money(data.rentArrears));
+      if (data.rentSuspended) html += businessRow(tl("Academy status"), tl("Suspended until rent is paid"));
+      else if (data.rentMissedMonths > 0) html += businessRow(tl("Missed rent payments"), data.rentMissedMonths + " / " + data.rentSuspendAfter);
     } else {
       html += businessRow(tl("Starting capacity"), tl("{n} youth players", { n: capacity }));
     }
@@ -500,11 +503,11 @@
     var unlocked = data.tier > 0;
     var description = unlocked
       ? tl("Open scouting, reports, and your youth roster.")
-      : tl("Build the facility in Club Business to unlock scouting.");
-    var action = unlocked ? "ya-youth-academy-open" : "";
+      : tl("Not built yet. Click to build it for {money}.", { money: money(data.initialCost) });
+    var action = unlocked ? "ya-youth-academy-open" : "ya-youth-academy-build";
     var dataAttributes = unlocked
       ? ' data-ya-squad-open aria-expanded="' + (academyPanelOpen ? "true" : "false") + '"'
-      : ' aria-disabled="true"';
+      : " data-ya-squad-build";
     if (typeof tileHtml === "function") {
       return tileHtml({
         title: tl("Youth Academy"),
@@ -515,9 +518,9 @@
         cls: "tall ya-squad-academy-entry"
       });
     }
-    return '<button type="button" class="ya-squad-academy-entry" data-ya-squad-open' +
-      (unlocked ? "" : " disabled") + ' aria-expanded="' +
-      (academyPanelOpen ? "true" : "false") + '">' + esc(tl("Youth Academy")) +
+    return '<button type="button" class="ya-squad-academy-entry" ' +
+      (unlocked ? 'data-ya-squad-open aria-expanded="' + (academyPanelOpen ? "true" : "false") + '"'
+        : "data-ya-squad-build") + ">" + esc(tl("Youth Academy")) +
       "<small>" + esc(description) + "</small></button>";
   }
 
@@ -578,7 +581,17 @@
         n: data.placesUsed, max: data.capacity
       })) + '</span><small class="ya-monthly-rent">' + esc(tl("Monthly academy rent: {money}", {
         money: money(data.monthlyRent)
-      })) + "</small></div></header>" + academyLevelBenefitsHtml(data) +
+      })) + "</small>" +
+      (data.tier < 10
+        ? '<button type="button" class="btn sm ya-upgrade-btn" data-ya-squad-upgrade' +
+          (data.rentSuspended ? " disabled" : "") + ">" +
+          esc(tl("Upgrade to Level {n}", { n: data.tier + 1 })) + "</button>"
+        : "") + "</div></header>" +
+      (data.rentSuspended
+        ? '<div class="ya-notice">' + esc(tl("The Youth Academy is suspended: Academy rent has been unpaid for {n} months ({money} owed). Prospect development, new searches and upgrades resume once it is paid (Staff > Pay now).", {
+          n: data.rentMissedMonths, money: money(data.rentArrears)
+        })) + "</div>"
+        : "") + academyLevelBenefitsHtml(data) +
       '<div class="ya-assign-form"><label class="ya-country-picker">' + esc(tl("Search countries")) +
       '<input type="search" data-ya-country autocomplete="off" value="' + esc(countrySearchText) +
       '" placeholder="' + esc(tl("Type a country name")) + '"><div class="ya-country-list" data-ya-country-list role="listbox">' +
@@ -796,7 +809,80 @@
     if (page) page.scrollTop = 0;
   }
 
-  function runAction(payload) {
+  function purchasePromptHtml() {
+    var data = academy();
+    var mode = purchasePromptMode;
+    if (!data || !mode) return "";
+    var upgrade = mode === "upgrade";
+    if (upgrade ? (!data.tier || data.tier >= 10) : data.tier > 0) return "";
+    var cost = Number(upgrade ? data.nextUpgradeCost : data.initialCost) || 0;
+    var budget = Number(data.budget) || 0;
+    var affordable = budget >= cost;
+    var benefits = Array.isArray(data.levelBenefits) ? data.levelBenefits : [];
+    var next = benefits[upgrade ? data.tier : 0] || null;
+    var rent = Number(upgrade ? data.nextMonthlyRent : data.initialMonthlyRent) || 0;
+    var places = next ? next.capacity : 2;
+    var row = function (label, value) {
+      return '<div class="ya-modal-row"><span>' + esc(label) + "</span><b>" + esc(value) + "</b></div>";
+    };
+    var rows = row(tl("Cost"), money(cost)) +
+      row(tl("Youth places"), upgrade ? data.capacity + " → " + places : String(places));
+    if (next) {
+      rows += row(tl("Academy chance / week"), Number(next.weeklyChancePercent).toFixed(1) + "%");
+    }
+    rows += row(tl("Monthly rent"), upgrade ? money(data.monthlyRent) + " → " + money(rent) : money(rent));
+    rows += row(tl("Club budget"), money(budget));
+    if (affordable) rows += row(tl("Budget after purchase"), money(budget - cost));
+    var notes = "";
+    if (Number(data.engineerDiscount) > 0) {
+      notes += '<p class="ya-modal-note">' + esc(tl("The Engineer discount is already included in these prices.")) + "</p>";
+    }
+    if (!upgrade && data.staffReworkEnabled && !(data.scouts || []).length) {
+      notes += '<p class="ya-modal-note">' + esc(tl("Hire a Scout in Staff Rework to start scouting once it is built.")) + "</p>";
+    }
+    var label = affordable
+      ? tl(upgrade ? "Upgrade for {money}" : "Build for {money}", { money: money(cost) })
+      : tl("Not enough money ({money})", { money: money(cost) });
+    return '<div class="ya-modal-back" data-ya-modal-back><div class="ya-modal" role="dialog" aria-modal="true">' +
+      "<h3>" + esc(upgrade ? tl("Upgrade the Youth Academy?") : tl("Build the Youth Academy?")) + "</h3><p>" +
+      esc(upgrade
+        ? tl("Upgrade the Youth Academy to Level {n} for {money}?", { n: data.tier + 1, money: money(cost) })
+        : tl("Build a Youth Academy for {money}? You can upgrade it up to Level 10 later.", { money: money(cost) })) +
+      '</p><div class="ya-modal-rows">' + rows + "</div>" + notes +
+      '<div class="ya-modal-actions"><button type="button" class="btn" data-ya-modal-cancel>' + esc(tl("Cancel")) +
+      '</button><button type="button" class="fac-buy" data-ya-modal-confirm' + (affordable ? "" : " disabled") + ">" +
+      esc(label) + "</button></div></div></div>";
+  }
+
+  function closePurchasePrompt() {
+    purchasePromptMode = null;
+    var existing = document.querySelector("[data-ya-modal-back]");
+    if (existing && existing.parentNode) existing.parentNode.removeChild(existing);
+  }
+
+  function openPurchasePrompt(mode) {
+    closePurchasePrompt();
+    purchasePromptMode = mode;
+    var html = purchasePromptHtml();
+    if (!html) {
+      purchasePromptMode = null;
+      return;
+    }
+    document.body.insertAdjacentHTML("beforeend", html);
+    var confirmButton = document.querySelector("[data-ya-modal-confirm]");
+    if (confirmButton && !confirmButton.disabled && typeof confirmButton.focus === "function") confirmButton.focus();
+  }
+
+  function confirmPurchasePrompt() {
+    var mode = purchasePromptMode;
+    if (!mode) return;
+    closePurchasePrompt();
+    runAction({ op: mode }, function () {
+      if (mode === "buy") academyPanelOpen = true;
+    });
+  }
+
+  function runAction(payload, done) {
     hubPlus.call("youth-academy", "academy", payload).then(function (response) {
       if (!response || !response.ok) {
         showToast(tl("Error: {message}", { message: (response && response.error) || tl("Could not complete the Youth Academy action.") }), "error");
@@ -808,7 +894,12 @@
         return;
       }
       if (response.snapshot) S = response.snapshot;
-      if (payload.op === "sign" && result.player) {
+      if (typeof done === "function") done(result);
+      if (payload.op === "buy") {
+        showToast(tl("Youth Academy built."));
+      } else if (payload.op === "upgrade") {
+        showToast(tl("Youth Academy upgraded to Level {n}.", { n: result.tier }));
+      } else if (payload.op === "sign" && result.player) {
         showToast(tl("Youth player signed: {name}.", { name: result.player.name }));
       } else if (payload.op === "loan-accept" && result.loan) {
         showToast(tl("Loan accepted for {name}.", { name: result.loan.playerName }));
@@ -825,17 +916,29 @@
     });
   }
 
-  try {
-    if (typeof BIG_LISTS !== "undefined" && BIG_LISTS["rlc-biz"] && typeof BIG_LISTS["rlc-biz"].render === "function") {
-      var businessView = BIG_LISTS["rlc-biz"].render;
-      BIG_LISTS["rlc-biz"].render = function () {
-        return renderBusinessWithAcademy(businessView.apply(this, arguments));
-      };
-    } else {
-      console.error("[hub+] youth academy could not find the Club Business window");
+  // Club Business is optional: when it is installed the Academy also gets a card in its
+  // window. It may load after this file, so the hook is retried until the window exists.
+  var businessHooked = false;
+  function hookClubBusiness() {
+    if (businessHooked) return true;
+    try {
+      if (typeof BIG_LISTS !== "undefined" && BIG_LISTS["rlc-biz"] &&
+          typeof BIG_LISTS["rlc-biz"].render === "function") {
+        var businessView = BIG_LISTS["rlc-biz"].render;
+        BIG_LISTS["rlc-biz"].render = function () {
+          return renderBusinessWithAcademy(businessView.apply(this, arguments));
+        };
+        businessHooked = true;
+      }
+    } catch (error) {
+      console.error("[hub+] youth academy business UI", error);
     }
-  } catch (error) {
-    console.error("[hub+] youth academy business UI", error);
+    return businessHooked;
+  }
+  hookClubBusiness();
+  if (!businessHooked) {
+    window.addEventListener("load", hookClubBusiness);
+    [250, 1000, 3000, 8000].forEach(function (delay) { setTimeout(hookClubBusiness, delay); });
   }
 
   try {
@@ -858,6 +961,7 @@
     if (typeof squadHtml === "function") {
       var originalSquad = squadHtml;
       squadHtml = function () {
+        hookClubBusiness();
         var data = academy();
         if (data && data.tier && academyPanelOpen) {
           return '<div class="ya-squad-page ya-squad-academy-view"><button type="button" class="btn sm ya-squad-academy-back" data-ya-squad-back>' +
@@ -910,6 +1014,15 @@
       if (!report) return previousMailBody.apply(this, arguments);
       var region = (data.regions.find(function (item) { return item.id === report.region; }) || {}).name || report.region;
       var location = report.country ? report.country + " · " + region : region;
+      if (!report.prospects.length) {
+        var months = Number(report.durationMonths) || 1;
+        return '<div class="ya-mail"><p>' + esc(tl("{scout} searched {region} for {duration} but was unable to find any youth prospects (completed {month}).", {
+          scout: report.scoutName || tl("Your scout"),
+          region: location,
+          duration: months + (months === 1 ? " " + tl("month") : " " + tl("months")),
+          month: report.month
+        })) + "</p><p>" + esc(tl("The search fee is not refunded. Searches of 4 or 6 months always find at least one prospect.")) + "</p></div>";
+      }
       var rows = report.prospects.map(function (prospect) {
         return "<tr><td>" + esc(prospect.name) + "</td><td>15</td><td>" + esc(ratingRange(prospect)) +
           "</td><td>" + esc(potentialRange(prospect)) + "</td><td>" +
@@ -939,6 +1052,39 @@
       var countryInput = document.querySelector("[data-ya-country]");
       if (countryInput) countryInput.value = countrySearchText;
       updateCountryRegion({ value: countrySearchText });
+      return;
+    }
+    var modalTarget = event.target;
+    var modalConfirm = modalTarget && modalTarget.closest ? modalTarget.closest("[data-ya-modal-confirm]") : null;
+    if (modalConfirm) {
+      event.preventDefault();
+      event.stopPropagation();
+      if (!modalConfirm.disabled) confirmPurchasePrompt();
+      return;
+    }
+    if (modalTarget && modalTarget.closest && (modalTarget.closest("[data-ya-modal-cancel]") ||
+        (modalTarget.hasAttribute && modalTarget.hasAttribute("data-ya-modal-back")))) {
+      event.preventDefault();
+      event.stopPropagation();
+      closePurchasePrompt();
+      return;
+    }
+    if (modalTarget && modalTarget.closest && modalTarget.closest(".ya-modal")) {
+      event.stopPropagation();
+      return;
+    }
+    var buildTile = event.target && event.target.closest ? event.target.closest("[data-ya-squad-build]") : null;
+    if (buildTile && academy() && !academy().tier) {
+      event.preventDefault();
+      event.stopPropagation();
+      openPurchasePrompt("buy");
+      return;
+    }
+    var upgradeButton = event.target && event.target.closest ? event.target.closest("[data-ya-squad-upgrade]") : null;
+    if (upgradeButton && !upgradeButton.disabled && academy() && academy().tier) {
+      event.preventDefault();
+      event.stopPropagation();
+      openPurchasePrompt("upgrade");
       return;
     }
     var academyCard = event.target && event.target.closest
@@ -1022,6 +1168,14 @@
     }
   }, true);
 
+  document.addEventListener("keydown", function (event) {
+    if (event.key === "Escape" && purchasePromptMode) {
+      event.preventDefault();
+      event.stopPropagation();
+      closePurchasePrompt();
+    }
+  }, true);
+
   document.addEventListener("input", function (event) {
     var input = event.target && event.target.closest ? event.target.closest("[data-ya-country]") : null;
     if (input) updateCountryRegion(input);
@@ -1073,5 +1227,14 @@
   style.textContent += ".ya-squad-page{height:100%;min-height:0;overflow-y:auto;overscroll-behavior:contain;box-sizing:border-box;padding-bottom:18px}";
   style.textContent += ".ya-loan-management{margin-top:18px;padding-top:12px;border-top:1px solid var(--rule)}.ya-loan-management h3,.ya-loan-management h4{margin:8px 0}.ya-loan-roster,.ya-loan-offers{display:flex;flex-direction:column;gap:7px}.ya-loan-row{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:9px 10px;border:1px solid var(--rule);border-radius:8px;background:var(--panel)}.ya-loan-row>div:first-child{min-width:0}.ya-loan-row span,.ya-loan-row small{display:block;margin-top:3px;color:var(--text-dim);font-size:var(--f-tiny)}@media(max-width:560px){.ya-loan-row{align-items:flex-start;flex-direction:column}.ya-loan-row .ya-prospect-actions{align-items:flex-start}}";
   style.textContent += ".ya-transfer small,.ya-entry-button small,.ya-entry-state,.ya-capacity,.ya-assign-form label,.ya-reports-header label,.ya-assignment span,.ya-assignment small,.ya-prospect-main span,.ya-prospect-main small,.ya-roster-row span,.ya-roster-row small,.ya-report header span,.ya-report header small,.ya-status,.ya-empty,.ya-notice,.ya-roster-note,.ya-scout-message,.ya-loan-row span,.ya-loan-row small,.ya-country-choice small,.ya-history,.ya-history th,.ya-history td,.ya-mail th,.ya-mail td,.ya-squad-loan-status,.ya-squad-loaned-name{font-size:max(var(--f-tiny),13px)}.ya-biz-card .fac-card-desc,.ya-biz-card .fac-card-foot,.ya-biz-card .fac-card-price{font-size:max(var(--f-small),13px)}";
+ 
+  style.textContent += '.ya-columns{grid-template-columns:minmax(0,1.5fr) minmax(300px,1fr);gap:24px}.ya-roster{gap:10px}.ya-roster-row{flex-direction:row;align-items:center;justify-content:space-between;gap:18px;padding:12px 16px}.ya-roster-row>div:first-child{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:28px;row-gap:6px;line-height:1.45;flex:1;min-width:0}.ya-roster-row>div:first-child>b{grid-column:1/-1;font-size:15px}.ya-roster-row>div:first-child>span{grid-column:1/-1;margin:0 0 4px;color:var(--text)}.ya-roster-row>div:first-child>small{margin:0;overflow-wrap:anywhere}.ya-roster-row>div:first-child>.ya-history{grid-column:1/-1;margin-top:8px;padding:6px 12px 10px;border:1px solid var(--rule);border-radius:8px;background:var(--panel-2)}.ya-roster-row .ya-history summary{padding:4px 0;font-weight:600;color:var(--text)}.ya-roster-row .ya-history table{width:100%;min-width:0;margin-top:6px;border-collapse:separate;border-spacing:0;font-variant-numeric:tabular-nums}.ya-roster-row .ya-history th,.ya-roster-row .ya-history td{padding:7px 14px;text-align:right;white-space:nowrap;border-bottom:1px solid var(--rule)}.ya-roster-row .ya-history th:first-child,.ya-roster-row .ya-history td:first-child{text-align:left;padding-left:4px}.ya-roster-row .ya-history th{color:var(--text-dim);font-weight:600;text-transform:uppercase;letter-spacing:.04em;font-size:11px;white-space:normal;vertical-align:bottom}.ya-roster-row .ya-history tbody tr:last-child td{border-bottom:0}.ya-roster-row .ya-history tbody tr:hover td{background:var(--panel)}.ya-roster-row .ya-prospect-actions{flex:0 0 210px;width:210px;flex-direction:column;align-items:stretch;gap:6px;padding:0 0 0 18px;border-left:1px solid var(--rule)}.ya-roster-row .ya-prospect-actions .btn{width:100%;flex:none;white-space:normal;line-height:1.25;padding:7px 10px}.ya-reports{gap:6px}.ya-report{padding:8px 10px;margin-bottom:0}.ya-report .ya-prospect{padding:7px 9px;gap:8px}.ya-report .ya-prospect-main{flex:1;min-width:0;line-height:1.4}.ya-report .ya-prospect-actions{gap:6px}@media(max-width:850px){.ya-columns{grid-template-columns:1fr}}@media(max-width:620px){.ya-roster-row{flex-direction:column;align-items:stretch}.ya-roster-row .ya-prospect-actions{flex:none;width:100%;flex-direction:row;flex-wrap:wrap;padding:10px 0 0;border-left:0;border-top:1px solid var(--rule)}.ya-roster-row .ya-prospect-actions .btn{width:auto;flex:1 1 140px}}';
+  style.textContent += ".ya-modal-back{position:fixed;inset:0;z-index:100000;display:flex;align-items:center;justify-content:center;padding:20px;box-sizing:border-box;background:rgba(0,0,0,.55)}" +
+    ".ya-modal{width:min(460px,100%);max-height:100%;overflow-y:auto;box-sizing:border-box;padding:20px;border:1px solid var(--rule);border-radius:12px;background:var(--panel-2);color:var(--text);box-shadow:0 20px 50px rgba(0,0,0,.5)}" +
+    ".ya-modal h3{margin:0 0 6px;font-size:18px}.ya-modal p{margin:0 0 12px;color:var(--text-dim);font-size:var(--f-small)}" +
+    ".ya-modal-rows{display:flex;flex-direction:column;border:1px solid var(--rule);border-radius:8px;background:var(--panel)}" +
+    ".ya-modal-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:8px 12px;border-bottom:1px solid var(--rule);font-size:var(--f-small)}.ya-modal-row:last-child{border-bottom:0}.ya-modal-row span{color:var(--text-dim)}" +
+    ".ya-modal .ya-modal-note{margin:12px 0 0;font-size:var(--f-tiny)}" +
+    ".ya-modal-actions{display:flex;justify-content:flex-end;gap:10px;margin-top:18px}.ya-modal-actions .fac-buy{width:auto;flex:1 1 auto}.ya-upgrade-btn{margin-top:2px}";
   document.head.appendChild(style);
 })();

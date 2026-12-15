@@ -16,6 +16,7 @@ const ROSTER_MAX = 7;
 const YOUTH_CONTRACT_WAGES = { starter: 200, sub: 100 };
 const REPORTS_PER_SCOUT = 28;
 const RENT_RATE = 0.015;
+const RENT_SUSPEND_AFTER_MISSED_MONTHS = 3;
 const MAX_RENT_MONTHS = 60;
 const LOAN_FIXTURE_OPTIONS = [10, 15, 20, 25, 30, 35, 40, 45, 50];
 const LEGACY_LOAN_FIXTURE_OPTIONS = [3, 5, 7];
@@ -181,6 +182,8 @@ function academyData(hub, state) {
     academy.paid = paidThroughTier(state, academy.tier);
   }
   if (!Number.isFinite(academy.rentArrears) || academy.rentArrears < 0) academy.rentArrears = 0;
+  if (!Number.isInteger(academy.rentMissedMonths) || academy.rentMissedMonths < 0) academy.rentMissedMonths = 0;
+  if (academy.rentArrears <= 0) academy.rentMissedMonths = 0;
   if (academy.tier > 0 && !/^\d{4}-\d{2}$/.test(String(academy.rentMonth || ""))) {
     academy.rentMonth = monthOf(state.currentDate);
   }
@@ -271,6 +274,13 @@ function generateProspectPotentialBase(random, rating, scoutTier, differentRegio
     return randomInt(random, Math.max(80, rating), 89);
   }
   return randomInt(random, rating, Math.min(79, 99));
+}
+
+// The game shows and stores a player's whole rating as the floor of the exact decimal
+// rating (see the loan development code), so the Academy uses the same rule everywhere.
+function displayRating(exactRating, fallback) {
+  const value = Number(exactRating);
+  return Number.isFinite(value) && value > 0 ? Math.floor(value + 1e-9) : fallback;
 }
 
 function reachablePotential(prospect, rating) {
@@ -594,18 +604,47 @@ function reportMail(state, report) {
   state.nextId = id + 1;
   const region = regionName(state, report.region);
   const location = report.country ? report.country + " · " + region : region;
+  const months = Number(report.durationMonths) || 1;
+  const duration = months + (months === 1 ? " month" : " months");
+  const found = report.prospects.length;
+  const scout = report.scoutName || "Your scout";
   state.inbox.push({
     id,
     date: state.currentDate,
     unread: true,
     resolved: false,
     type: "board",
-    title: "Youth scouting report: " + location,
-    body: "Your scout found " + report.prospects.length + " prospects in " + location +
-      " after a " + report.durationMonths + "-month search. Visit Squad > Youth Academy to review and sign prospects.",
+    title: found
+      ? "Youth scouting report: " + location
+      : "Youth scouting report: " + location + " - no prospects found",
+    body: found
+      ? "Your scout found " + found + (found === 1 ? " prospect" : " prospects") + " in " +
+        location + " after a " + months + "-month search. Visit Squad > Youth Academy to " +
+        "review and sign prospects."
+      : scout + " searched " + location + " for " + duration + " but was unable to find any " +
+        "youth prospects. The search fee is not refunded. Searches of 4 or 6 months always " +
+        "find at least one prospect.",
     data: { rlcYouthReport: report.id }
   });
   report.mailId = id;
+}
+
+// Returns a `width`-wide estimate window that contains `value` at a random (seeded)
+// position, so the midpoint of the window does not reveal the true value. The window is
+// shifted, never truncated, at the bounds so the clamp does not leak the value either.
+function scoutEstimateRange(random, value, width, floor, ceiling) {
+  const span = Math.max(0, Math.floor(width));
+  let min = value - randomInt(random, 0, span);
+  let max = min + span;
+  if (min < floor) {
+    min = floor;
+    max = min + span;
+  }
+  if (max > ceiling) {
+    max = ceiling;
+    min = max - span;
+  }
+  return { min: Math.max(floor, min), max: Math.min(ceiling, max) };
 }
 
 function generateReport(hub, academy, state, assignment, month) {
@@ -619,11 +658,7 @@ function generateReport(hub, academy, state, assignment, month) {
   if (!countRange) throw new RangeError("Invalid Youth Academy scouting duration.");
   const count = randomInt(random, countRange[0], countRange[1]);
   const scoutRangeWidth = SCOUT_RANGE_WIDTHS[scoutTier];
-  const lowerSpread = Math.floor(scoutRangeWidth / 2);
-  const upperSpread = Math.ceil(scoutRangeWidth / 2);
   const ratingRangeWidth = SCOUT_RATING_RANGE_WIDTHS[scoutTier];
-  const ratingLowerSpread = Math.floor(ratingRangeWidth / 2);
-  const ratingUpperSpread = Math.ceil(ratingRangeWidth / 2);
   const differentRegion = assignment.differentRegionSearch == null
     ? regionIsDifferentFromClub(hub.engine, state, assignment.region)
     : assignment.differentRegionSearch;
@@ -649,15 +684,21 @@ function generateReport(hub, academy, state, assignment, month) {
       ? STYLE_IDS[randomInt(random, 0, STYLE_IDS.length - 1)]
       : assignment.playstyle;
     const styleProfile = chooseStyleProfile(random, style);
-    const potentialMin = Math.max(rating, potential - lowerSpread);
-    const potentialMax = Math.min(99, potential + upperSpread);
+    const rangeRandom = randomFor("youth-academy-range:" + academy.randomSeed + ":" +
+      assignment.id + ":" + month + ":" + i);
+    const ratingRange = scoutEstimateRange(rangeRandom, rating, ratingRangeWidth, 40, 69);
+    const potentialRange = scoutEstimateRange(
+      rangeRandom, potential, scoutRangeWidth, ratingRange.min, 99
+    );
+    const potentialMin = potentialRange.min;
+    const potentialMax = potentialRange.max;
     prospects.push({
       id: academy.nextProspectId++,
       name: makeHandle(random, usedNames),
       age: 15,
       rating,
-      ratingMin: Math.max(40, rating - ratingLowerSpread),
-      ratingMax: Math.min(69, rating + ratingUpperSpread),
+      ratingMin: ratingRange.min,
+      ratingMax: ratingRange.max,
       ratingRangeWidth,
       potentialBase,
       potential,
@@ -830,6 +871,9 @@ function tickYouthDevelopment(hub, state) {
   }
 
   const coachTier = bestStaffTier(hub, state, "youth_coach");
+  // While rent is unpaid past the limit, weeks still pass (so a resumed Academy does not
+  // replay them) but no prospect rolls for development.
+  const suspended = rentSuspended(academy);
   let weekDate = addDays(academy.developmentLastDate, 7);
   let weeksProcessed = 0;
   while (weekDate && weekDate <= currentDate && weeksProcessed++ < 520) {
@@ -837,7 +881,7 @@ function tickYouthDevelopment(hub, state) {
     while (academy.developmentMonth && academy.developmentMonth < weekMonth) {
       closeDevelopmentMonth(hub, state, academy);
     }
-    for (const prospect of academy.academyProspects) {
+    for (const prospect of suspended ? [] : academy.academyProspects) {
       if (!prospect || prospect.status !== "academy") continue;
       const entry = developmentEntry(academy, prospect);
       const growth = academyGrowthForLevel(academy.tier, prospect.age, coachTier);
@@ -862,7 +906,7 @@ function tickYouthDevelopment(hub, state) {
       }
       if (increase <= 0) continue;
       prospect.ratingExact = currentRating;
-      prospect.rating = Math.round(prospect.ratingExact);
+      prospect.rating = displayRating(prospect.ratingExact, prospect.rating);
       entry.currentRating = prospect.ratingExact;
       entry.ratingGain += increase;
       entry.successfulRolls += successfulRolls;
@@ -899,9 +943,50 @@ function expireUnenrolledReportProspects(hub, state) {
   });
 }
 
-function monthlyRent(hub, state, academy) {
-  const base = Math.round((Number(academy.paid) || 0) * RENT_RATE);
+function rentForPaid(hub, state, paid) {
+  const base = Math.round((Number(paid) || 0) * RENT_RATE);
   return Math.round(base * (1 - engineerDiscount(hub, state)));
+}
+
+function monthlyRent(hub, state, academy) {
+  return rentForPaid(hub, state, academy.paid);
+}
+
+function rentSuspended(academy) {
+  return academy.tier > 0 && (Number(academy.rentArrears) || 0) > 0 &&
+    (Number(academy.rentMissedMonths) || 0) >= RENT_SUSPEND_AFTER_MISSED_MONTHS;
+}
+
+function formatClubMoney(hub, amount) {
+  try {
+    const league = hub.scope("league");
+    if (league && typeof league.fmtMoney === "function") return league.fmtMoney(amount);
+  } catch (error) {
+    // Fall through to a plain number when the game formatter is unavailable.
+  }
+  return String(Math.round(Number(amount) || 0));
+}
+
+function sendRentMail(hub, state, title, body) {
+  appendLoanInboxMessage(state, title, body, { rlcYouthAcademyRent: true });
+}
+
+function sendRentMissedMail(hub, state, academy) {
+  const missed = academy.rentMissedMonths;
+  const owed = formatClubMoney(hub, academy.rentArrears);
+  if (missed >= RENT_SUSPEND_AFTER_MISSED_MONTHS) {
+    sendRentMail(hub, state, "Youth Academy suspended: rent unpaid",
+      "The Youth Academy rent has gone unpaid for " + missed + " months (outstanding: " + owed +
+      "). Prospect development, new Academy searches and upgrades are suspended until the " +
+      "outstanding rent is paid. Pay it from Staff > Pay now, or let a Financial Director's " +
+      "auto-pay settle it.");
+  } else {
+    sendRentMail(hub, state, "Youth Academy rent unpaid (" + missed + " of " +
+      RENT_SUSPEND_AFTER_MISSED_MONTHS + ")",
+      "The club could not cover this month's Youth Academy rent (outstanding: " + owed +
+      "). After " + RENT_SUSPEND_AFTER_MISSED_MONTHS + " consecutive missed payments, Academy " +
+      "development, new searches and upgrades are suspended until the rent is paid.");
+  }
 }
 
 function processMonthlyRent(hub, state) {
@@ -923,15 +1008,53 @@ function processMonthlyRent(hub, state) {
     const totalDue = rent + arrears;
     const budget = Number(team.budget) || 0;
     if (totalDue > 0 && budget >= totalDue) {
+      const wasSuspended = rentSuspended(academy);
       team.budget = Math.round(budget - totalDue);
       recordExpense(hub, state, totalDue, "Youth Academy rent and upkeep");
       academy.rentArrears = 0;
+      academy.rentMissedMonths = 0;
+      if (wasSuspended) {
+        sendRentMail(hub, state, "Youth Academy reopened",
+          "The outstanding Youth Academy rent has been paid. Prospect development, searches " +
+          "and upgrades have resumed.");
+      }
     } else if (rent > 0) {
       academy.rentArrears = arrears + rent;
+      academy.rentMissedMonths = (Number(academy.rentMissedMonths) || 0) + 1;
+      // Mail for each miss up to and including the suspension, not for every later month.
+      if (academy.rentMissedMonths <= RENT_SUSPEND_AFTER_MISSED_MONTHS) {
+        sendRentMissedMail(hub, state, academy);
+      }
     }
     academy.rentMonth = dueMonth;
     dueMonth = nextMonth(dueMonth);
   }
+}
+
+// Settles all outstanding Academy rent at once. Used by Staff Rework's Pay now and
+// the Financial Director's auto-pay so Academy arrears are not left behind.
+function payRentArrears(hub, engine, state) {
+  if (!isManager(engine, state)) {
+    return { ok: false, error: "Youth Academy is only available in Manager Career." };
+  }
+  const academy = academyData(hub, state);
+  const due = Math.round(Number(academy.rentArrears) || 0);
+  if (academy.tier === 0 || due <= 0) return { ok: true, paid: 0 };
+  const team = currentTeam(engine, state);
+  if (!team || (Number(team.budget) || 0) < due) {
+    return { ok: false, error: "The club cannot cover the outstanding Youth Academy rent." };
+  }
+  const wasSuspended = rentSuspended(academy);
+  team.budget = Math.round((Number(team.budget) || 0) - due);
+  recordExpense(hub, state, due, "Youth Academy rent and upkeep (arrears)");
+  academy.rentArrears = 0;
+  academy.rentMissedMonths = 0;
+  if (wasSuspended) {
+    sendRentMail(hub, state, "Youth Academy reopened",
+      "The outstanding Youth Academy rent has been paid. Prospect development, searches " +
+      "and upgrades have resumed.");
+  }
+  return { ok: true, paid: due };
 }
 
 function buyOrUpgrade(hub, engine, state, operation) {
@@ -948,6 +1071,7 @@ function buyOrUpgrade(hub, engine, state, operation) {
   } else {
     if (academy.tier === 0) return { ok: false, error: "The Youth Academy must be built first." };
     if (academy.tier >= MAX_ACADEMY_TIER) return { ok: false, error: "The Youth Academy is already at its maximum level." };
+    if (rentSuspended(academy)) return { ok: false, error: "The Youth Academy is suspended until its outstanding rent is paid." };
     cost = academyPrice(hub, state, UPGRADE_COSTS[academy.tier]);
     nextTier = academy.tier + 1;
   }
@@ -966,6 +1090,7 @@ function assignScout(hub, engine, state, payload) {
   if (!isManager(engine, state)) return { ok: false, error: "Youth Academy is only available in Manager Career." };
   const academy = academyData(hub, state);
   if (academy.tier === 0) return { ok: false, error: "The Youth Academy must be built first." };
+  if (rentSuspended(academy)) return { ok: false, error: "The Youth Academy is suspended until its outstanding rent is paid." };
   const region = String(payload.region || "");
   const playstyle = String(payload.playstyle || "any");
   const country = payload.country ? countryRegions.canonicalCountry(payload.country) : null;
@@ -1404,6 +1529,13 @@ function unlistYouthPlayerForLoan(hub, engine, state, payload) {
   player.youthAcademyLoanListed = false;
   academy.loanOffers = academy.loanOffers.filter((offer) =>
     offer && String(offer.playerId) !== String(player.id));
+  // Forget that this window already offered the player so listing them again can
+  // produce an offer (the seed is unchanged, so relisting cannot reroll the offer).
+  if (Array.isArray(academy.loanOffersSeen)) {
+    const suffix = ":" + String(player.id);
+    academy.loanOffersSeen = academy.loanOffersSeen.filter((key) =>
+      !String(key).endsWith(suffix));
+  }
   return { ok: true, playerId: player.id };
 }
 
@@ -2023,7 +2155,12 @@ function signYouthContract(hub, engine, state, payload) {
   const styleProfile = academyProspect.styleProfile ||
     chooseStyleProfile(randomFor("youth-academy-player:" + id), academyProspect.style);
   if (!styleProfile) return { ok: false, error: "The prospect's playstyle could not be matched to a valid profile." };
-  const rating = Math.round(Number(academyProspect.ratingExact) || academyProspect.rating);
+  // Keep the exact decimal rating earned in the Academy instead of rounding it away.
+  const exactValue = Number(academyProspect.ratingExact);
+  const ratingExact = Number.isFinite(exactValue) && exactValue > 0
+    ? Number(exactValue.toFixed(10))
+    : Number(academyProspect.rating);
+  const rating = displayRating(ratingExact, academyProspect.rating);
   const potential = reachablePotential(academyProspect, rating);
   const potentialBase = Number(academyProspect.potentialBase);
   const player = {
@@ -2034,7 +2171,7 @@ function signYouthContract(hub, engine, state, payload) {
       ? Number(academyProspect.age)
       : 15,
     rating,
-    ratingExact: rating,
+    ratingExact,
     potential,
     potentialBase: Number.isFinite(potentialBase)
       ? potentialBase
@@ -2175,6 +2312,9 @@ function view(hub, engine, state) {
     })),
     scoutDurations: SCOUT_DURATIONS.slice(),
     rentArrears: academy.rentArrears,
+    rentMissedMonths: academy.rentMissedMonths,
+    rentSuspendAfter: RENT_SUSPEND_AFTER_MISSED_MONTHS,
+    rentSuspended: rentSuspended(academy),
     staffReworkEnabled: staffReworkEnabled(hub, state),
     scouts: staffScouts.map((scout) => ({
       id: scout.id,
@@ -2186,6 +2326,11 @@ function view(hub, engine, state) {
     scoutTier: bestStaffTier(hub, state, "scout"),
     youthCoachTier: bestStaffTier(hub, state, "youth_coach"),
     initialCost: academyPrice(hub, state, INITIAL_COST),
+    initialMonthlyRent: rentForPaid(hub, state, academyPrice(hub, state, INITIAL_COST)),
+    nextMonthlyRent: academy.tier > 0 && academy.tier < MAX_ACADEMY_TIER
+      ? rentForPaid(hub, state,
+        (Number(academy.paid) || 0) + academyPrice(hub, state, UPGRADE_COSTS[academy.tier]))
+      : null,
     nextUpgradeCost: academy.tier > 0 && academy.tier < MAX_ACADEMY_TIER
       ? academyPrice(hub, state, UPGRADE_COSTS[academy.tier])
       : null,
@@ -2274,7 +2419,7 @@ function view(hub, engine, state) {
         reportId: prospect.reportId,
         name: prospect.name,
         age: prospect.age,
-        rating: Math.round(Number(prospect.ratingExact) || prospect.rating),
+        rating: displayRating(prospect.ratingExact, prospect.rating),
         potentialMin: prospect.potentialMin,
         potentialMax: prospect.potentialMax,
         nation: prospect.nation,
@@ -2318,6 +2463,25 @@ function install(hub) {
     } catch (error) {
       hub.log("Youth Academy rent processing failed: " + error.stack);
     }
+  };
+  engine.youthAcademyRentStatus = function (state) {
+    const none = { arrears: 0, missedMonths: 0, suspended: false };
+    if (!isManager(engine, state) ||
+        (typeof hub.has === "function" && !hub.has(state, "youth-academy"))) return none;
+    const academy = academyData(hub, state);
+    if (academy.tier === 0) return none;
+    return {
+      arrears: Math.round(Number(academy.rentArrears) || 0),
+      missedMonths: academy.rentMissedMonths,
+      suspended: rentSuspended(academy)
+    };
+  };
+  engine.payYouthAcademyRentArrears = function (state) {
+    if (!isManager(engine, state) ||
+        (typeof hub.has === "function" && !hub.has(state, "youth-academy"))) {
+      return { ok: true, paid: 0 };
+    }
+    return payRentArrears(hub, engine, state);
   };
   engine.isYouthAcademyScoutAssigned = function (state, scoutId) {
     if (typeof hub.has === "function" && !hub.has(state, "youth-academy")) return false;

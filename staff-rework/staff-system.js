@@ -63,9 +63,9 @@ const ROLES = {
     summary: "Hire up to three Scouts. Higher tiers shorten player-scouting jobs and narrow potential estimates; Scouts assigned to Youth Academy improve prospect estimates but cannot take regular scouting jobs.",
     names: ["Rin Sato", "Milo Vega", "Asha Mwangi", "Luca Petrov", "Noor Haddad", "Tariq Vale", "Sora Kim", "Dara Mensah", "Inez Costa", "Arjun Bose", "Theo Novak", "Mika Tan"],
     tiers: {
-      bad: { wage: 4500, realWage: 150, fee: 0, realFee: 0, speed: 1, spread: 3, desc: "Standard player-scouting job duration and potential estimates (±3 points). A paid Youth Academy search sends one report the following month; cost is 20,000/40,000 legacy for same/different region." },
-      mid: { wage: 9500, realWage: 300, fee: 0, realFee: 0, speed: 1.3, spread: 2, desc: "Player-scouting jobs run at 1.3x speed (about 23% shorter); regular reports narrow potential estimates to ±2 points. A paid Youth Academy search sends one report the following month and costs 40,000/80,000 legacy for same/different region." },
-      best: { wage: 16500, realWage: 550, fee: 3200000, realFee: 144000, speed: 1.8, spread: 1, desc: "Player-scouting jobs run at 1.8x speed (about 44% shorter); regular reports narrow potential estimates to ±1 point. A paid Youth Academy search sends one report the following month and costs 80,000/100,000 legacy for same/different region." }
+      bad: { wage: 4500, realWage: 150, fee: 0, realFee: 0, speed: 1, spread: 3, desc: "Standard player-scouting job duration and potential estimates (±3 points). In Youth Academy searches (2, 4 or 6 months; the fee is the same for every Scout tier), prospects are Standard, Promising or Prodigy at 70%/25%/5% in your region, with potential ranges up to 30 points wide and rating ranges up to 15." },
+      mid: { wage: 9500, realWage: 300, fee: 0, realFee: 0, speed: 1.3, spread: 2, desc: "Player-scouting jobs run at 1.3x speed (about 23% shorter); regular reports narrow potential estimates to ±2 points. In Youth Academy searches (2, 4 or 6 months; the fee is the same for every Scout tier), prospects are Standard, Promising or Prodigy at 55%/35%/10% in your region, with potential ranges up to 20 points wide and rating ranges up to 10." },
+      best: { wage: 16500, realWage: 550, fee: 3200000, realFee: 144000, speed: 1.8, spread: 1, desc: "Player-scouting jobs run at 1.8x speed (about 44% shorter); regular reports narrow potential estimates to ±1 point. In Youth Academy searches (2, 4 or 6 months; the fee is the same for every Scout tier), prospects are Standard, Promising or Prodigy at 45%/40%/15% in your region, with potential ranges up to 15 points wide and rating ranges up to 5." }
     }
   },
   mental_coach: {
@@ -129,9 +129,9 @@ const ROLES = {
     summary: "Raises reachable potential for eligible young first-team players, cushions older players' season-start rating decline, and supports Youth Academy prospect growth.",
     names: ["Nia Okoye", "Tomas Vale", "Freya Sol", "Noah Idris", "Amara Keane", "Jae Moreno", "Kiana Brooks", "Tariq Bell", "Sana Wolfe", "Emil Park"],
     tiers: {
-      bad: { wage: 5500, realWage: 180, fee: 0, realFee: 0, potential: 1, decay: 0.15, desc: "Adds +1 to reachable potential for club players aged 22 or younger (up to 99); restores 15% of rating lost by players aged 24+ at season start. In the Youth Academy, adds a 10% weekly growth chance and +0.25 rating per success at ages 15-17. Its chance falls by 5 percentage points and gain by 0.05 every three years, to floors of 5% and +0.05. These bonuses stack with the Academy's level benefits; successful rolls repeat until a failed roll ends the week." },
-      mid: { wage: 11500, realWage: 370, fee: 0, realFee: 0, potential: 2, decay: 0.30, desc: "Adds +2 to reachable potential for club players aged 22 or younger (up to 99); restores 30% of rating lost by players aged 24+ at season start. In the Youth Academy, adds a 20% weekly growth chance and +0.25 rating per success at ages 15-17. Its chance falls by 5 percentage points and gain by 0.05 every three years, to floors of 10% and +0.05. These bonuses stack with the Academy's level benefits; successful rolls repeat until a failed roll ends the week." },
-      best: { wage: 21500, realWage: 700, fee: 4400000, realFee: 200000, potential: 3, decay: 0.50, desc: "Adds +3 to reachable potential for club players aged 22 or younger (up to 99); restores 50% of rating lost by players aged 24+ at season start. In the Youth Academy, adds a 30% weekly growth chance and +0.25 rating per success at ages 15-17. Its chance falls by 5 percentage points and gain by 0.05 every three years, to floors of 15% and +0.05. These bonuses stack with the Academy's level benefits; successful rolls repeat until a failed roll ends the week." }
+      bad: { wage: 5500, realWage: 180, fee: 0, realFee: 0, potential: 1, decay: 0.15, desc: "Adds +1 to reachable potential for club players aged 22 or younger (up to 99); restores 15% of rating lost by players aged 24+ at season start. In the Youth Academy, adds a 10% weekly growth chance and +0.25 rating per success at ages 15-17. Its chance falls by 5 percentage points and gain by 0.05 every three years, to floors of 5% and +0.05. These bonuses stack with the Academy's level benefits; successful rolls repeat until a failed roll ends the week (Academy Levels 9 and 10 can retry a failed roll)." },
+      mid: { wage: 11500, realWage: 370, fee: 0, realFee: 0, potential: 2, decay: 0.30, desc: "Adds +2 to reachable potential for club players aged 22 or younger (up to 99); restores 30% of rating lost by players aged 24+ at season start. In the Youth Academy, adds a 20% weekly growth chance and +0.25 rating per success at ages 15-17. Its chance falls by 5 percentage points and gain by 0.05 every three years, to floors of 10% and +0.05. These bonuses stack with the Academy's level benefits; successful rolls repeat until a failed roll ends the week (Academy Levels 9 and 10 can retry a failed roll)." },
+      best: { wage: 21500, realWage: 700, fee: 4400000, realFee: 200000, potential: 3, decay: 0.50, desc: "Adds +3 to reachable potential for club players aged 22 or younger (up to 99); restores 50% of rating lost by players aged 24+ at season start. In the Youth Academy, adds a 30% weekly growth chance and +0.25 rating per success at ages 15-17. Its chance falls by 5 percentage points and gain by 0.05 every three years, to floors of 15% and +0.05. These bonuses stack with the Academy's level benefits; successful rolls repeat until a failed roll ends the week (Academy Levels 9 and 10 can retry a failed roll)." }
     }
   },
   playstyle_coach: {
@@ -1793,7 +1793,7 @@ function reportFor(hub, state, engine) {
     playstyleFocus: data.playstyleFocus,
     playstyleOptions: PLAYSTYLE_OPTIONS,
     monthlyRent: rent,
-    rentArrears: Number(data.rentArrears) || 0,
+    rentArrears: (Number(data.rentArrears) || 0) + academyRentDue(engine, state),
     rentMissedMonths: Number(data.rentMissedMonths) || 0,
     facilityBanUntil: data.facilityBanUntil && dateDistance(engine, state.currentDate, data.facilityBanUntil) > 0
       ? data.facilityBanUntil
@@ -2309,16 +2309,36 @@ function processRent(hub, engine, state) {
   }
 }
 
+function academyRentDue(engine, state) {
+  if (!engine || typeof engine.youthAcademyRentStatus !== "function") return 0;
+  try {
+    const status = engine.youthAcademyRentStatus(state);
+    return Math.max(0, Math.round(Number(status && status.arrears) || 0));
+  } catch (error) {
+    return 0;
+  }
+}
+
+function payAcademyRent(engine, state) {
+  if (typeof engine.payYouthAcademyRentArrears !== "function") return { ok: true, paid: 0 };
+  return engine.payYouthAcademyRentArrears(state);
+}
+
 function autoPayRentArrears(hub, engine, state) {
   const data = addonData(hub, state);
   if (!data.autoPayArrears || !financialDirectorFor(state)) return false;
-  const due = Math.round(Number(data.rentArrears) || 0);
+  const facilityDue = Math.round(Number(data.rentArrears) || 0);
+  const academyDue = academyRentDue(engine, state);
+  const due = facilityDue + academyDue;
   if (due <= 0) return false;
   const team = teamFor(engine, state);
   if (!team || (Number(team.budget) || 0) < due) return false;
-  charge(engine, state, due, "facility", "Outstanding facility rent");
-  data.rentArrears = 0;
-  data.rentMissedMonths = 0;
+  if (facilityDue > 0) {
+    charge(engine, state, facilityDue, "facility", "Outstanding facility rent");
+    data.rentArrears = 0;
+    data.rentMissedMonths = 0;
+  }
+  if (academyDue > 0) payAcademyRent(engine, state);
   return true;
 }
 
@@ -3272,13 +3292,17 @@ function install(hub) {
     } else if (result === null && command.op === "pay-rent") {
       const data = addonData(hub, state);
       const team = teamFor(engine, state);
-      const due = Number(data.rentArrears) || 0;
+      const facilityDue = Number(data.rentArrears) || 0;
+      const academyDue = academyRentDue(engine, state);
+      const due = facilityDue + academyDue;
       if (!team || !due || (team.budget || 0) < due) result = { ok: false, error: "The club cannot cover the outstanding rent." };
       else {
-        charge(engine, state, due, "facility", "Outstanding facility rent");
-        data.rentArrears = 0;
-        data.rentMissedMonths = 0;
-        result = { ok: true };
+        if (facilityDue > 0) {
+          charge(engine, state, facilityDue, "facility", "Outstanding facility rent");
+          data.rentArrears = 0;
+          data.rentMissedMonths = 0;
+        }
+        result = academyDue > 0 ? payAcademyRent(engine, state) : { ok: true };
       }
     } else if (result === null) result = { ok: false, error: "Unknown staff command." };
     persistOrglessStaff(hub, engine, state);

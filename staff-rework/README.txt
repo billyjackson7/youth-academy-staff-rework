@@ -508,7 +508,10 @@ cover are paid immediately on the next supported finance update (budget
 adjustment, transfer, or advance) instead of waiting for the next monthly rent
 cycle. The manual Pay now button remains available. Arrears that cannot be fully
 covered still follow the normal three-missed-payment eviction rule.
+With Youth Academy enabled, its outstanding rent is included in the same Outstanding rent
+total: Pay now and the Financial Director's auto-pay settle facility and Academy arrears
+together. Academy arrears follow the Youth Academy's own three-missed-payment suspension rule
+(no eviction), and the facility-rent eviction counter is unaffected.
 
 Names may be entered when hiring. This independent implementation does not
 bundle Career+'s coach database or its original source files.
-

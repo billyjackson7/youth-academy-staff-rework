@@ -1,16 +1,18 @@
 Youth Academy
 =============
 Career: Manager Career only
-Requires: Club Business and Staff Rework
+Requires: Staff Rework
+Optional: Club Business (adds an Academy card to its window; not needed)
 Conflicts: Modifier Academy
 
-The Youth Academy is a facility card in the Club Business window:
+The Youth Academy is built and upgraded from the Squad tab (see below); it works without
+Club Business. If Club Business is installed, the Academy also appears as a card in its window.
 - Build Level 1 for 200,000 before Engineer discounts; it accommodates 2 signed youth players.
 - Upgrade through Level 10. Capacities rise by one per level, from 2 at Level 1 to 11 at Level 10.
 - Upgrade costs for Levels 2-10 are 500,000 / 1,000,000 / 1,200,000 / 1,400,000 /
   1,600,000 / 1,800,000 / 2,000,000 / 3,000,000 / 5,000,000. Total base investment
   through Level 10 is 17,700,000 before economy scaling and Engineer discounts.
-- Prices use the same real/legacy economy scaling as other Club Business facilities.
+- Prices use the real/legacy economy scaling used by the game's other facilities.
 - The Engineer discounts Academy build and upgrade prices and rent by 15%/25%/40% at Tiers I/II/III.
 - Each level adds 0.5 percentage points to the Academy's weekly development chance and
   +0.01 rating per successful roll. The built Academy starts at a 15% weekly chance, so
@@ -18,11 +20,16 @@ The Youth Academy is a facility card in the Club Business window:
   Youth Development Coach and do not decay with prospect age.
 - Level 9 gives each failed development roll a 20% chance to trigger one retry; Level 10
   always retries a failed roll. A successful retry resumes the normal repeat-roll sequence.
-- The Club Business detail and Squad > Youth Academy screens show the capacity, cost,
+- The Squad > Youth Academy screen (and the Club Business card, if installed) show the capacity, cost,
   weekly Academy chance, Academy gain, and retry chance for every level.
 
-Once built, a Youth Academy tile appears in the Squad tab directly below Training.
-It opens the prospect scouting, reports, and Academy roster view; youth loans remain
+A Youth Academy tile always appears in the Squad tab directly below Training. Before the
+Academy is built, clicking it opens a prompt with the cost, starting capacity, monthly rent
+and club budget; confirming builds Level 1 and opens the Academy screen, and the build is
+blocked (button disabled) when the club cannot afford it. The Academy screen has an Upgrade
+button that opens the same kind of prompt for the next level (new capacity, weekly chance and
+monthly rent); upgrades are blocked while Academy rent is suspended. Once built, the tile
+opens the prospect scouting, reports, and Academy roster view; youth loans remain
 in Transfers. Its searchable, scrollable country list contains all 204 game countries; choosing a country automatically
 sets its region. Choose a playstyle, duration, and one hired Scout for each search.
 Duration determines the report quantity independently of Scout tier: 2 months yields
@@ -35,13 +42,17 @@ apply after scaling. The UI shows the exact charged cost.
 
 The Scout remains occupied during the selected duration. One report is sent to the
 inbox only after that duration completes. Canceling or removing the assignment early
-does not refund the fee and produces no report. You can assign multiple Scouts to the
+does not refund the fee and produces no report. A completed search that finds no prospects
+(possible only for 2-month searches, which yield 0-1) still sends an inbox report saying the
+Scout was unable to find any youth prospects; the fee is not refunded. You can assign multiple Scouts to the
 same country or region. Reports and Academy players use a complete existing bot profile, including its
 main style, plus status, extra styles, and bot name. A requested style may match either
 the main or extra style (for example, Anticipate maps to Fury or Ducky profiles). Remove
 scouts individually. Prospects have randomly generated esports handles and are 15 years old.
 Before enrollment, Tier I reports reveal the base rating within a 15-value range,
-Tier II within a 10-value range, and Tier III within a 5-value range.
+Tier II within a 10-value range, and Tier III within a 5-value range. The true rating
+and potential sit at a random position inside each reported range (the window is shifted,
+not cut, at the 40/69/99 limits), so the middle of a range does not reveal the true value.
 
 Assign one of your hired Staff Rework Scouts to each search. Their actual staff names and
 individual tiers are used in assignments and reports. Scouts already assigned to another
@@ -61,12 +72,21 @@ preserved when the player signs. The Engineer discounts Academy prices and rent 
 15%/25%/40% at Tiers I/II/III.
 Academy rent is charged monthly at 1.5% of the facility's total purchase and upgrade
 cost, recorded in the ledger. Staff Rework does not generate monthly expense mail.
+Unpaid Academy rent is added to the arrears and the club is warned by inbox mail on each of
+the first three consecutive missed months. After three consecutive missed payments the Academy
+is suspended: prospects stop developing (the weeks still pass, they are not replayed later),
+and new scout searches and upgrades are blocked. Existing reports, enrolled prospects and
+loans are not affected and the facility is never lost. Paying the outstanding rent reopens the
+Academy; the next monthly charge also clears arrears automatically if the budget covers them.
+Staff Rework's Pay now button and the Financial Director's auto-pay settle Academy arrears
+together with facility rent.
 
 Reports can be filtered by scout and are displayed in a responsive list; the Academy
 view scrolls to fit the window. Passing a prospect removes it from the
 review list while keeping its passed status in report history. Accepting a report
 prospect puts the player in the Academy roster without a club contract or first-team
-place. Its exact current rating is revealed there, along with the scout's true potential
+place. Ratings are shown rounded down, like the rest of the game, and the exact decimal
+rating carries over when the player signs. Its exact current rating is revealed there, along with the scout's true potential
 range, region, country, and the scout who found it. The user can then sign it to the
 normal squad as a sub for 100/week or as a starter for 200/week; both contracts last
 two years. The game marks sub signings with its native squad-role setting. Either choice
@@ -110,7 +130,8 @@ loan flow if they have more than one contract season remaining.
 Scouting assignments can be changed or removed from Squad > Youth Academy.
 
 With a Staff Rework Loan Manager hired, signed Youth Academy players can be listed for
-loan from the Squad tab or Transfers > Youth Loans. Listed players can be removed
+loan from the Squad tab or Transfers > Youth Loans. Removing a player from the list also
+withdraws their offer; listing them again in the same window brings the same offer back. Listed players can be removed
 from either place. Offers arrive during transfer windows and last 10-50 completed host-club
 fixtures in increments of five, capped to the host club's estimated best-case fixtures
 remaining in the current season. The remaining event calendar, played fixtures, and
@@ -164,5 +185,5 @@ flags are cleared. See the Staff Rework documentation for eligibility, roster
 reservations, reports, and recall behavior.
 
 Install the youth-academy folder in Documents\RLC Hub Addon Manager\addons, restart the
-manager, and enable Youth Academy with its required Club Business and Staff Rework addons
-for a career.
+manager, and enable Youth Academy with its required Staff Rework addon for a career.
+Club Business is optional.
