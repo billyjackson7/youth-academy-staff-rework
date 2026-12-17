@@ -95,11 +95,19 @@
     if (!benefits.length) return "";
     var bonus = benefitsSpecBonus(data);
     var plus = function (text) { return ' <span class="ya-bonus">(' + esc(text) + ")</span>"; };
+    var coach = data.youthCoachGrowth && Number(data.youthCoachGrowth.chancePercent) > 0 ? data.youthCoachGrowth : null;
+    var coachPlus = function (text) {
+      return ' <span class="ya-coach-bonus">(' + esc(text + " " + tl("coach")) + ")</span>";
+    };
     var rows = benefits.map(function (benefit) {
       var slots = esc(benefit.capacity);
       var chance = esc(Number(benefit.weeklyChancePercent).toFixed(1)) + "%";
       var gain = "+" + esc(Number(benefit.ratingGain).toFixed(2));
       var retry = "";
+      if (coach) {
+        chance += coachPlus("+" + coach.chancePercent + "%");
+        gain += coachPlus("+" + Number(coach.amount).toFixed(2));
+      }
       if (bonus && bonus.id === "residence") slots += plus("+" + bonus.value);
       if (bonus && bonus.id === "training_ground") chance += plus("+" + bonus.value + "%");
       if (bonus && bonus.id === "performance_lab") gain += plus("+" + (bonus.value / 100).toFixed(2));
@@ -115,9 +123,16 @@
         name: tl(bonus.name), n: bonus.rank === 2 ? "II" : "I"
       })) + "</p>"
       : "";
+    var coachNote = coach
+      ? '<p class="ya-bonus-note">' + esc(tl("Bonuses from your Tier {n} Youth Development Coach are shown in orange, at ages 15-17. The coach's chance falls by 5 points and its gain by 0.05 every three years, to {chance}% and +{gain}.", {
+        n: { bad: "I", mid: "II", best: "III" }[coach.tier] || "",
+        chance: coach.minChancePercent,
+        gain: Number(coach.minAmount).toFixed(2)
+      })) + "</p>"
+      : "";
     return '<section class="ya-level-benefits"><h3>' + esc(tl("Academy level benefits")) +
       '</h3><p>' + esc(tl("Academy growth works without a Youth Development Coach. A coach adds its age-banded chance and rating gain. After each successful roll, rolling continues until a failed roll; the Second Chance Programme specialisation can retry failed rolls. Specialisations unlock at Level 5, and Rank II at Level 10.")) +
-      '</p>' + note + '<div class="ya-benefits-scroll"><table class="ya-benefits"><thead><tr><th>' +
+      '</p>' + note + coachNote + '<div class="ya-benefits-scroll"><table class="ya-benefits"><thead><tr><th>' +
       esc(tl("Level")) + "</th><th>" + esc(tl("Cost to reach")) + "</th><th>" +
       esc(tl("Youth slots")) + "</th><th>" + esc(tl("Academy chance / week")) +
       "</th><th>" + esc(tl("Academy gain / success")) + "</th>" +
@@ -1518,7 +1533,7 @@
     ".ya-trial-row{display:grid;grid-template-columns:minmax(0,1fr) minmax(160px,240px) auto;gap:10px;align-items:end;padding:12px;border:1px solid var(--rule);border-radius:8px;background:var(--panel-2)}" +
     ".ya-trial-text{display:flex;flex-direction:column;gap:3px;min-width:0}.ya-trial-text b{font-size:var(--f-small)}.ya-trial-text small{color:var(--text-dim);font-size:max(var(--f-tiny),13px)}" +
     ".ya-trial-row .btn{white-space:nowrap}" +
-    ".ya-bonus{color:var(--accent,#35c2ca);font-weight:600;white-space:nowrap}.ya-bonus-note{margin:0 0 8px;color:var(--text-dim);font-size:max(var(--f-tiny),13px)}" +
+    ".ya-bonus{color:var(--accent,#35c2ca);font-weight:600;white-space:nowrap}.ya-coach-bonus{color:var(--warn,#e0a030);font-weight:600;white-space:nowrap}.ya-bonus-note{margin:0 0 8px;color:var(--text-dim);font-size:max(var(--f-tiny),13px)}" +
     "@media(max-width:700px){.ya-trial-row{grid-template-columns:1fr}.ya-trial-style{max-width:none}}";
   style.textContent += ".ya-spec-switch{margin-top:12px;padding-top:10px;border-top:1px solid var(--rule)}.ya-spec-switch summary{cursor:pointer;font-weight:600;font-size:var(--f-small)}.ya-spec-switch>p{margin:8px 0;color:var(--text-dim);font-size:var(--f-small)}.ya-spec-switch .ya-spec-grid{margin-top:10px}.ya-spec-blocked{color:var(--danger,#d0503f)!important}";
   document.head.appendChild(style);

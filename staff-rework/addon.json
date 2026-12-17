@@ -763,7 +763,13 @@
       "No player has at least 2 recorded lines in both months with a comparable output rate.": "Aucun joueur n'a au moins 2 lignes enregistrées sur les deux mois avec un taux de production comparable.",
       "Biggest mover": "Plus forte évolution",
       "Expand all": "Tout développer",
-      "Collapse all": "Tout réduire"
+      "Collapse all": "Tout réduire",
+      "Replace with {tier}": "Remplacer par {tier}",
+      "Upgrade to {tier}": "Passer à {tier}",
+      "{n}/{max} {role}": "{n}/{max} {role}",
+      "Weekly wages: {money}": "Salaires hebdomadaires : {money}",
+      "{n} upgrade available": "{n} amélioration disponible",
+      "{n} upgrades available": "{n} améliorations disponibles"
     }
   }
 }

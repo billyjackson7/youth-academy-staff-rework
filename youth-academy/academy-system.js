@@ -354,6 +354,20 @@ function youthCoachGrowthForAge(tier, age) {
   };
 }
 
+// Peak (ages 15-17) and floor values of the Youth Development Coach's Academy bonus, for the
+// level benefits table. Returns null when no coach is hired.
+function youthCoachBenefitSummary(tier) {
+  const growth = YOUTH_COACH_WEEKLY_GROWTH[tier];
+  if (!growth) return null;
+  return {
+    tier,
+    chancePercent: growth.chancePercent,
+    amount: growth.amountHundredths / 100,
+    minChancePercent: growth.minimumChancePercent,
+    minAmount: YOUTH_COACH_MINIMUM_AMOUNT_HUNDREDTHS / 100
+  };
+}
+
 // Level 1 gives 10%, then +0.5 percentage points per level (14.5% at Level 10).
 function academyLevelChancePercent(level) {
   const numericLevel = Math.max(0, Math.min(MAX_ACADEMY_TIER, Math.floor(Number(level) || 0)));
@@ -2565,6 +2579,7 @@ function view(hub, engine, state) {
     })),
     scoutTier: bestStaffTier(hub, state, "scout"),
     youthCoachTier: bestStaffTier(hub, state, "youth_coach"),
+    youthCoachGrowth: youthCoachBenefitSummary(bestStaffTier(hub, state, "youth_coach")),
     initialCost: academyPrice(hub, state, INITIAL_COST),
     initialMonthlyRent: rentForPaid(hub, state, academyPrice(hub, state, INITIAL_COST)),
     nextMonthlyRent: academy.tier > 0 && academy.tier < MAX_ACADEMY_TIER

@@ -127,6 +127,10 @@ row: (+2) / (+5) beside Youth slots for Residence, (+4%) / (+8%) beside Academy 
 for Training Ground, (+0.05) / (+0.10) beside Academy gain / success for Performance Lab, and
 an extra Retry chance column (25% / 50%) for Second Chance Programme. Open Trials does not
 change the table. The table updates immediately when a specialisation is chosen or upgraded.
+If a Youth Development Coach is hired, the table also shows the Coach's Academy bonus on every row in a
+separate orange colour, labelled "coach": (+10%)/(+20%)/(+30%) coach beside Academy chance / week and
+(+0.25) coach beside Academy gain / success at Tiers I/II/III. These are the ages 15-17 values; the
+Coach's bonus falls with prospect age as described below, and a note under the table gives the floors.
 Growth specialisations add to the level bonuses and Youth Development Coach bonuses, and
 growth chance is capped at 95%. Residence and Open Trials do not affect growth. Saves made
 before specialisations existed keep their Academy; clubs at Level 5 or above can choose a

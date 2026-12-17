@@ -62,7 +62,12 @@ prevents the game's load-time default Scout seeding from repopulating an empty
 roster in Manager saves where Staff Rework is active; other careers are
 unaffected.
 Finance bill rows identify each hired staff member by their Staff Rework role
-and tier. The Staff tab shows each hired member's current tier effect beside
+and tier. Each Staff tab group header summarises its roles (for example 0/1 Assistant Coach, 1/1 Mental
+Coach, 2/3 Scout), the group's total weekly wages and how many hired members can be upgraded right
+now (next tier unlocked by the HQ and affordable within the weekly wage room); it stays visible
+while the group is collapsed. Single-slot roles use a "Replace with <tier>" button and members of
+multi-slot roles use "Upgrade to <tier>"; both labels follow the selected tier.
+The Staff tab shows each hired member's current tier effect beside
 their weekly wage; the tier selector labels the effect of the selected tier.
 The Notifications Staff Reports filter can narrow reports by source: Scout,
 Media Trainer, Youth Development Coach, Playstyle Coach, Loan Manager, or

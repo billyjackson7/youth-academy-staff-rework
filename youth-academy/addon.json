@@ -266,7 +266,9 @@
       "Choose one specialisation. You can switch later for a fee, once per season; Rank II becomes available at Level {n}.": "Choisis une spécialisation. Tu pourras en changer plus tard moyennant des frais, une fois par saison ; le rang II devient disponible au niveau {n}.",
       "Specialisations unlock at Academy Level {n}. You will be able to choose one specialisation.": "Les spécialisations se débloquent au niveau {n} de l'académie. Tu pourras en choisir une.",
       "Level {n} unlocks one specialisation.": "Le niveau {n} débloque une spécialisation.",
-      "Specialisation switched to {name}.": "Spécialisation changée pour {name}."
+      "Specialisation switched to {name}.": "Spécialisation changée pour {name}.",
+      "coach": "coach",
+      "Bonuses from your Tier {n} Youth Development Coach are shown in orange, at ages 15-17. The coach's chance falls by 5 points and its gain by 0.05 every three years, to {chance}% and +{gain}.": "Les bonus de ton coach de développement des jeunes de niveau {n} sont affichés en orange, pour les 15-17 ans. La chance du coach baisse de 5 points et son gain de 0,05 tous les trois ans, jusqu'à {chance} % et +{gain}."
     }
   }
 }
