@@ -7,11 +7,45 @@ const LEGACY_INITIAL_COST = 1000000;
 const LEGACY_UPGRADE_COSTS = [0, 500000, 350000];
 const CAPACITY_BY_TIER = [0, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11];
 const MAX_ACADEMY_TIER = 10;
-const ACADEMY_BASE_WEEKLY_CHANCE_PERCENT = 15;
+const ACADEMY_LEVEL_ONE_WEEKLY_CHANCE_PERCENT = 10;
 const ACADEMY_WEEKLY_CHANCE_PER_TIER_PERCENT = 0.5;
 const ACADEMY_AMOUNT_HUNDREDTHS_PER_TIER = 1;
-const ACADEMY_RETRY_TIER = 9;
-const ACADEMY_RETRY_CHANCE_AT_TIER_NINE = 0.2;
+const SPEC_UNLOCK_TIER = 5;
+const SPEC_UPGRADE_TIER = 10;
+// Base (real-economy) price of switching to a different specialisation. It gets the same
+// economy scaling and Engineer discount as other Academy prices. Allowed once per season.
+const SPEC_SWITCH_COST = 2000000;
+// Prices are base (real-economy) values; they get the same legacy scaling and Engineer
+// discount as every other Academy price. Index 0 is Rank I, index 1 is Rank II.
+const ACADEMY_SPECS = {
+  training_ground: {
+    name: "Training Ground",
+    prices: [1500000, 2500000],
+    chancePercentPoints: [4, 8]
+  },
+  performance_lab: {
+    name: "Performance Lab",
+    prices: [1500000, 2500000],
+    amountHundredths: [5, 10]
+  },
+  second_chance: {
+    name: "Second Chance Programme",
+    prices: [1500000, 2500000],
+    retryChance: [0.25, 0.5]
+  },
+  residence: {
+    name: "Residence",
+    prices: [3000000, 5000000],
+    places: [2, 5]
+  },
+  open_trials: {
+    name: "Open Trials",
+    prices: [500000, 1000000],
+    prospects: [[1, 2], [2, 3]],
+    scoutTier: ["bad", "mid"]
+  }
+};
+const SPEC_IDS = Object.keys(ACADEMY_SPECS);
 const ROSTER_MAX = 7;
 const YOUTH_CONTRACT_WAGES = { starter: 200, sub: 100 };
 const REPORTS_PER_SCOUT = 28;
@@ -121,6 +155,10 @@ function academyData(hub, state) {
       paid: 0,
       rentMonth: null,
       rentArrears: 0,
+      spec: null,
+      specPaid: 0,
+      specSwitchSeason: null,
+      openTrials: { season: null, used: [] },
       assignments: [],
       reports: [],
       academyProspects: [],
@@ -187,8 +225,15 @@ function academyData(hub, state) {
   if (academy.tier > 0 && !/^\d{4}-\d{2}$/.test(String(academy.rentMonth || ""))) {
     academy.rentMonth = monthOf(state.currentDate);
   }
+  academy.spec = academySpec(academy);
+  if (!Number.isFinite(academy.specPaid) || academy.specPaid < 0) academy.specPaid = 0;
+  if (!Number.isInteger(academy.specSwitchSeason)) academy.specSwitchSeason = null;
+  if (!academy.openTrials || typeof academy.openTrials !== "object" || Array.isArray(academy.openTrials)) {
+    academy.openTrials = { season: null, used: [] };
+  }
+  if (!Array.isArray(academy.openTrials.used)) academy.openTrials.used = [];
   linkAssignmentsToStaffScouts(hub, state, academy);
-  academy.schemaVersion = 6;
+  academy.schemaVersion = 7;
   return academy;
 }
 
@@ -309,21 +354,49 @@ function youthCoachGrowthForAge(tier, age) {
   };
 }
 
-function academyGrowthForLevel(level, age, coachTier) {
+// Level 1 gives 10%, then +0.5 percentage points per level (14.5% at Level 10).
+function academyLevelChancePercent(level) {
+  const numericLevel = Math.max(0, Math.min(MAX_ACADEMY_TIER, Math.floor(Number(level) || 0)));
+  return ACADEMY_LEVEL_ONE_WEEKLY_CHANCE_PERCENT +
+    Math.max(0, numericLevel - 1) * ACADEMY_WEEKLY_CHANCE_PER_TIER_PERCENT;
+}
+
+function academySpec(academy) {
+  const spec = academy && academy.spec;
+  if (!spec || !Object.prototype.hasOwnProperty.call(ACADEMY_SPECS, spec.id)) return null;
+  return { id: spec.id, rank: Number(spec.rank) === 2 ? 2 : 1 };
+}
+
+function specBonus(spec, key) {
+  const normalized = spec && Object.prototype.hasOwnProperty.call(ACADEMY_SPECS, spec.id)
+    ? { id: spec.id, rank: Number(spec.rank) === 2 ? 2 : 1 }
+    : null;
+  const values = normalized && ACADEMY_SPECS[normalized.id][key];
+  return Array.isArray(values) ? Number(values[normalized.rank - 1]) || 0 : 0;
+}
+
+function academyCapacity(academy) {
+  const base = CAPACITY_BY_TIER[academy.tier] || 0;
+  const spec = academySpec(academy);
+  return base + (spec && spec.id === "residence" ? specBonus(spec, "places") : 0);
+}
+
+function specCost(hub, state, id, rank) {
+  return academyPrice(hub, state, ACADEMY_SPECS[id].prices[rank - 1]);
+}
+
+function academyGrowthForLevel(level, age, coachTier, spec) {
   const numericLevel = Math.max(0, Math.min(MAX_ACADEMY_TIER, Math.floor(Number(level) || 0)));
   const coachGrowth = youthCoachGrowthForAge(coachTier, age);
-  const academyChancePercent = ACADEMY_BASE_WEEKLY_CHANCE_PERCENT +
-    numericLevel * ACADEMY_WEEKLY_CHANCE_PER_TIER_PERCENT;
-  const retryChance = numericLevel >= MAX_ACADEMY_TIER
-    ? 1
-    : numericLevel >= ACADEMY_RETRY_TIER
-      ? ACADEMY_RETRY_CHANCE_AT_TIER_NINE
-      : 0;
+  const academyChancePercent = academyLevelChancePercent(numericLevel) +
+    specBonus(spec, "chancePercentPoints");
   return {
-    chance: (academyChancePercent + (coachGrowth ? coachGrowth.chance * 100 : 0)) / 100,
+    chance: Math.min(0.95, (academyChancePercent + (coachGrowth ? coachGrowth.chance * 100 : 0)) / 100),
     amount: (numericLevel * ACADEMY_AMOUNT_HUNDREDTHS_PER_TIER +
-      (coachGrowth ? Math.round(coachGrowth.amount * 100) : 0)) / 100,
-    retryChance
+      (coachGrowth ? Math.round(coachGrowth.amount * 100) : 0) +
+      specBonus(spec, "amountHundredths")) / 100,
+    // Only the Second Chance Programme specialisation retries failed rolls.
+    retryChance: specBonus(spec, "retryChance")
   };
 }
 
@@ -341,14 +414,8 @@ function academyLevelBenefits(hub, state) {
     return {
       level,
       capacity: CAPACITY_BY_TIER[level],
-      weeklyChancePercent: ACADEMY_BASE_WEEKLY_CHANCE_PERCENT +
-        level * ACADEMY_WEEKLY_CHANCE_PER_TIER_PERCENT,
+      weeklyChancePercent: academyLevelChancePercent(level),
       ratingGain: level * ACADEMY_AMOUNT_HUNDREDTHS_PER_TIER / 100,
-      retryChance: level >= MAX_ACADEMY_TIER
-        ? 1
-        : level >= ACADEMY_RETRY_TIER
-          ? ACADEMY_RETRY_CHANCE_AT_TIER_NINE
-          : 0,
       cost: academyPrice(hub, state, upgradeCost)
     };
   });
@@ -607,6 +674,7 @@ function reportMail(state, report) {
   const months = Number(report.durationMonths) || 1;
   const duration = months + (months === 1 ? " month" : " months");
   const found = report.prospects.length;
+  const trials = !!report.openTrials;
   const scout = report.scoutName || "Your scout";
   state.inbox.push({
     id,
@@ -615,12 +683,13 @@ function reportMail(state, report) {
     resolved: false,
     type: "board",
     title: found
-      ? "Youth scouting report: " + location
+      ? (trials ? "Open Trials report: " : "Youth scouting report: ") + location
       : "Youth scouting report: " + location + " - no prospects found",
     body: found
-      ? "Your scout found " + found + (found === 1 ? " prospect" : " prospects") + " in " +
-        location + " after a " + months + "-month search. Visit Squad > Youth Academy to " +
-        "review and sign prospects."
+      ? (trials ? "Your Open Trials found " : "Your scout found ") + found +
+        (found === 1 ? " prospect" : " prospects") + " in " + location +
+        (trials ? "" : " after a " + months + "-month search") +
+        ". Visit Squad > Youth Academy to review and sign prospects."
       : scout + " searched " + location + " for " + duration + " but was unable to find any " +
         "youth prospects. The search fee is not refunded. Searches of 4 or 6 months always " +
         "find at least one prospect.",
@@ -647,14 +716,16 @@ function scoutEstimateRange(random, value, width, floor, ceiling) {
   return { min: Math.max(floor, min), max: Math.min(ceiling, max) };
 }
 
-function generateReport(hub, academy, state, assignment, month) {
-  const staffScout = staffScoutById(hub, state, assignment.scoutId);
+function generateReport(hub, academy, state, assignment, month, options) {
+  const staffScout = options && options.scout || staffScoutById(hub, state, assignment.scoutId);
   if (!staffScout) return null;
   const random = randomFor("youth-academy:" + academy.randomSeed + ":" + assignment.id + ":" + month);
   const scoutTier = SCOUT_RANGE_WIDTHS[staffScout.tier] ? staffScout.tier : "bad";
-  const countRange = assignment.legacyScouting
-    ? LEGACY_SCOUT_PROSPECT_COUNTS[scoutTier]
-    : SCOUT_PROSPECT_COUNTS_BY_DURATION[assignment.durationMonths];
+  const countRange = options && options.countRange
+    ? options.countRange
+    : assignment.legacyScouting
+      ? LEGACY_SCOUT_PROSPECT_COUNTS[scoutTier]
+      : SCOUT_PROSPECT_COUNTS_BY_DURATION[assignment.durationMonths];
   if (!countRange) throw new RangeError("Invalid Youth Academy scouting duration.");
   const count = randomInt(random, countRange[0], countRange[1]);
   const scoutRangeWidth = SCOUT_RANGE_WIDTHS[scoutTier];
@@ -716,7 +787,7 @@ function generateReport(hub, academy, state, assignment, month) {
       status: "available"
     });
   }
-  return {
+  const report = {
     id: academy.nextReportId++,
     month,
     date: state.currentDate,
@@ -736,6 +807,8 @@ function generateReport(hub, academy, state, assignment, month) {
     coachBonus,
     prospects
   };
+  if (options && options.openTrials) report.openTrials = Object.assign({}, options.openTrials);
+  return report;
 }
 
 function tickReports(hub, state) {
@@ -884,7 +957,9 @@ function tickYouthDevelopment(hub, state) {
     for (const prospect of suspended ? [] : academy.academyProspects) {
       if (!prospect || prospect.status !== "academy") continue;
       const entry = developmentEntry(academy, prospect);
-      const growth = academyGrowthForLevel(academy.tier, prospect.age, coachTier);
+      const growth = academyGrowthForLevel(
+        academy.tier, prospect.age, coachTier, academySpec(academy)
+      );
       entry.age = Number.isFinite(Number(prospect.age)) ? Number(prospect.age) : entry.age;
       const random = randomFor(
         "youth-academy-development:" + academy.randomSeed + ":" + prospect.id + ":" + weekDate
@@ -1057,6 +1132,171 @@ function payRentArrears(hub, engine, state) {
   return { ok: true, paid: due };
 }
 
+function chargeAcademy(hub, state, team, cost, note) {
+  team.budget = Math.round((Number(team.budget) || 0) - cost);
+  recordExpense(hub, state, cost, note);
+}
+
+function chooseAcademySpec(hub, engine, state, payload) {
+  if (!isManager(engine, state)) return { ok: false, error: "Youth Academy is only available in Manager Career." };
+  const academy = academyData(hub, state);
+  const id = String(payload && payload.spec || "");
+  if (academy.tier === 0) return { ok: false, error: "The Youth Academy must be built first." };
+  if (academy.tier < SPEC_UNLOCK_TIER) {
+    return { ok: false, error: "Specialisations unlock at Academy Level " + SPEC_UNLOCK_TIER + "." };
+  }
+  if (!Object.prototype.hasOwnProperty.call(ACADEMY_SPECS, id)) {
+    return { ok: false, error: "Unknown Academy specialisation." };
+  }
+  if (academySpec(academy)) return { ok: false, error: "The Academy already has a specialisation." };
+  if (rentSuspended(academy)) return { ok: false, error: "The Youth Academy is suspended until its outstanding rent is paid." };
+  const team = currentTeam(engine, state);
+  if (!team) return { ok: false, error: "No club found." };
+  const cost = specCost(hub, state, id, 1);
+  if ((Number(team.budget) || 0) < cost) return { ok: false, error: "Not enough club budget." };
+  chargeAcademy(hub, state, team, cost, "Youth Academy specialisation: " + ACADEMY_SPECS[id].name + " (Rank I)");
+  academy.spec = { id, rank: 1 };
+  academy.specPaid = (Number(academy.specPaid) || 0) + cost;
+  return { ok: true, spec: { id, rank: 1 }, cost, capacity: academyCapacity(academy) };
+}
+
+function upgradeAcademySpec(hub, engine, state) {
+  if (!isManager(engine, state)) return { ok: false, error: "Youth Academy is only available in Manager Career." };
+  const academy = academyData(hub, state);
+  const spec = academySpec(academy);
+  if (academy.tier === 0) return { ok: false, error: "The Youth Academy must be built first." };
+  if (!spec) return { ok: false, error: "Choose a specialisation first." };
+  if (spec.rank >= 2) return { ok: false, error: "The specialisation is already at Rank II." };
+  if (academy.tier < SPEC_UPGRADE_TIER) {
+    return { ok: false, error: "Rank II unlocks at Academy Level " + SPEC_UPGRADE_TIER + "." };
+  }
+  if (rentSuspended(academy)) return { ok: false, error: "The Youth Academy is suspended until its outstanding rent is paid." };
+  const team = currentTeam(engine, state);
+  if (!team) return { ok: false, error: "No club found." };
+  const cost = specCost(hub, state, spec.id, 2);
+  if ((Number(team.budget) || 0) < cost) return { ok: false, error: "Not enough club budget." };
+  chargeAcademy(hub, state, team, cost, "Youth Academy specialisation: " + ACADEMY_SPECS[spec.id].name + " (Rank II)");
+  academy.spec = { id: spec.id, rank: 2 };
+  academy.specPaid = (Number(academy.specPaid) || 0) + cost;
+  return { ok: true, spec: { id: spec.id, rank: 2 }, cost, capacity: academyCapacity(academy) };
+}
+
+function switchAcademySpec(hub, engine, state, payload) {
+  if (!isManager(engine, state)) return { ok: false, error: "Youth Academy is only available in Manager Career." };
+  const academy = academyData(hub, state);
+  const id = String(payload && payload.spec || "");
+  const current = academySpec(academy);
+  if (academy.tier === 0) return { ok: false, error: "The Youth Academy must be built first." };
+  if (!current) return { ok: false, error: "Choose a specialisation first." };
+  if (!Object.prototype.hasOwnProperty.call(ACADEMY_SPECS, id)) {
+    return { ok: false, error: "Unknown Academy specialisation." };
+  }
+  if (id === current.id) return { ok: false, error: "The Academy already has this specialisation." };
+  if (rentSuspended(academy)) return { ok: false, error: "The Youth Academy is suspended until its outstanding rent is paid." };
+  const season = Number(state.season) || 0;
+  if (academy.specSwitchSeason === season) {
+    return { ok: false, error: "The specialisation can be changed again when the next season starts." };
+  }
+  const blockedPlaces = specSwitchBlockedPlaces(academy);
+  if (blockedPlaces > 0) {
+    return { ok: false, error: "Free up " + blockedPlaces + " Academy place" + (blockedPlaces === 1 ? "" : "s") +
+      " before switching away from Residence." };
+  }
+  const team = currentTeam(engine, state);
+  if (!team) return { ok: false, error: "No club found." };
+  const cost = academyPrice(hub, state, SPEC_SWITCH_COST);
+  if ((Number(team.budget) || 0) < cost) return { ok: false, error: "Not enough club budget." };
+  chargeAcademy(hub, state, team, cost, "Youth Academy specialisation switch: " +
+    ACADEMY_SPECS[current.id].name + " to " + ACADEMY_SPECS[id].name);
+  // The new specialisation always starts at Rank I; ranks bought for the old one are not refunded.
+  academy.spec = { id, rank: 1 };
+  academy.specPaid = (Number(academy.specPaid) || 0) + cost;
+  academy.specSwitchSeason = season;
+  return { ok: true, spec: { id, rank: 1 }, cost, capacity: academyCapacity(academy) };
+}
+
+// Residence adds places. Switching away is blocked while more prospects are enrolled than the
+// Academy's level alone can hold.
+function specSwitchBlockedPlaces(academy) {
+  const current = academySpec(academy);
+  if (!current || current.id !== "residence") return 0;
+  return Math.max(0, academy.academyProspects.length - (CAPACITY_BY_TIER[academy.tier] || 0));
+}
+
+function openTrialsState(academy, state) {
+  const season = Number(state.season) || 0;
+  if (academy.openTrials.season !== season) academy.openTrials = { season, used: [] };
+  return academy.openTrials;
+}
+
+function runOpenTrials(hub, engine, state, payload) {
+  if (!isManager(engine, state)) return { ok: false, error: "Youth Academy is only available in Manager Career." };
+  const academy = academyData(hub, state);
+  const spec = academySpec(academy);
+  if (academy.tier === 0) return { ok: false, error: "The Youth Academy must be built first." };
+  if (!spec || spec.id !== "open_trials") {
+    return { ok: false, error: "Open Trials is not this Academy's specialisation." };
+  }
+  if (rentSuspended(academy)) return { ok: false, error: "The Youth Academy is suspended until its outstanding rent is paid." };
+  const kind = payload && payload.kind === "abroad" ? "abroad" : "home";
+  if (kind === "abroad" && spec.rank < 2) {
+    return { ok: false, error: "Overseas trials unlock with Open Trials Rank II." };
+  }
+  const trials = openTrialsState(academy, state);
+  if (trials.used.includes(kind)) {
+    return { ok: false, error: "This trial has already been run this season." };
+  }
+  const team = currentTeam(engine, state);
+  if (!team) return { ok: false, error: "No club found." };
+  const playstyle = String(payload && payload.playstyle || "any");
+  if (playstyle !== "any" && !STYLE_IDS.includes(playstyle)) {
+    return { ok: false, error: "Invalid playstyle." };
+  }
+  const month = monthOf(state.currentDate);
+  if (!month) return { ok: false, error: "The career date is invalid." };
+  let region;
+  let cost = 0;
+  if (kind === "home") {
+    region = team.region;
+    if (!region) return { ok: false, error: "The club has no region." };
+  } else {
+    region = String(payload && payload.region || "");
+    if (!(state.regions || []).some((item) => item && item.id === region) ||
+        !regionIsDifferentFromClub(engine, state, region)) {
+      return { ok: false, error: "Choose a region other than your own for an overseas trial." };
+    }
+    cost = scoutSearchCost(hub, engine, state, 2, region);
+    if ((Number(team.budget) || 0) < cost) {
+      return { ok: false, error: "Not enough club budget for an overseas trial." };
+    }
+  }
+  const definition = ACADEMY_SPECS.open_trials;
+  const index = spec.rank - 1;
+  const assignment = {
+    id: "trials:" + (Number(state.season) || 0) + ":" + kind,
+    scoutId: null,
+    scoutName: "Open Trials",
+    region,
+    country: null,
+    playstyle,
+    durationMonths: 0,
+    differentRegionSearch: kind === "abroad"
+  };
+  const report = generateReport(hub, academy, state, assignment, month, {
+    scout: { id: null, name: "Open Trials", tier: definition.scoutTier[index] },
+    countRange: definition.prospects[index],
+    openTrials: { rank: spec.rank, kind }
+  });
+  if (!report) return { ok: false, error: "The trial could not be run." };
+  if (cost > 0) {
+    chargeAcademy(hub, state, team, cost, "Youth Academy Open Trials: " + regionName(state, region));
+  }
+  trials.used.push(kind);
+  academy.reports.push(report);
+  reportMail(state, report);
+  return { ok: true, kind, prospects: report.prospects.length, cost, reportId: report.id };
+}
+
 function buyOrUpgrade(hub, engine, state, operation) {
   if (!isManager(engine, state)) return { ok: false, error: "Youth Academy is only available in Manager Career." };
   const academy = academyData(hub, state);
@@ -1083,7 +1323,7 @@ function buyOrUpgrade(hub, engine, state, operation) {
   recordExpense(hub, state, cost, "Youth Academy Tier " + [
     "I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X"
   ][nextTier - 1]);
-  return { ok: true, tier: nextTier, capacity: CAPACITY_BY_TIER[nextTier], cost };
+  return { ok: true, tier: nextTier, capacity: academyCapacity(academy), cost };
 }
 
 function assignScout(hub, engine, state, payload) {
@@ -2074,7 +2314,7 @@ function signProspect(hub, engine, state, payload) {
   if (!isManager(engine, state)) return { ok: false, error: "Youth Academy is only available in Manager Career." };
   const academy = academyData(hub, state);
   if (academy.tier === 0) return { ok: false, error: "The Youth Academy must be built first." };
-  const capacity = CAPACITY_BY_TIER[academy.tier];
+  const capacity = academyCapacity(academy);
   const placesUsed = academy.academyProspects.length;
   if (placesUsed >= capacity) return { ok: false, error: "Academy capacity reached. Upgrade the facility to sign more players." };
 
@@ -2269,7 +2509,7 @@ function view(hub, engine, state) {
     }
   }
   const staffScouts = staffScoutsFor(hub, state);
-  const capacity = CAPACITY_BY_TIER[academy.tier];
+  const capacity = academyCapacity(academy);
   const players = academy.youthIds.map((id) => findPlayer(state, engine, id)).filter((player) => {
     if (!player || player.retired || player.youthAcademy !== true) return false;
     const loan = activeLoanForPlayer(academy, player.id);
@@ -2335,6 +2575,38 @@ function view(hub, engine, state) {
       ? academyPrice(hub, state, UPGRADE_COSTS[academy.tier])
       : null,
     levelBenefits: academyLevelBenefits(hub, state),
+    baseCapacity: CAPACITY_BY_TIER[academy.tier] || 0,
+    spec: academySpec(academy)
+      ? Object.assign({ name: ACADEMY_SPECS[academySpec(academy).id].name }, academySpec(academy))
+      : null,
+    specPaid: academy.specPaid,
+    specSwitchCost: academyPrice(hub, state, SPEC_SWITCH_COST),
+    specSwitchedThisSeason: academy.specSwitchSeason === (Number(state.season) || 0),
+    specSwitchBlockedPlaces: specSwitchBlockedPlaces(academy),
+    specUnlockTier: SPEC_UNLOCK_TIER,
+    specUpgradeTier: SPEC_UPGRADE_TIER,
+    specs: SPEC_IDS.map((id) => {
+      const definition = ACADEMY_SPECS[id];
+      return {
+        id,
+        name: definition.name,
+        costs: [specCost(hub, state, id, 1), specCost(hub, state, id, 2)],
+        values: definition.chancePercentPoints || definition.amountHundredths ||
+          definition.retryChance || definition.places || definition.prospects
+      };
+    }),
+    openTrials: (() => {
+      const used = academy.openTrials.season === (Number(state.season) || 0)
+        ? academy.openTrials.used.slice()
+        : [];
+      return {
+        used,
+        abroadCost: scoutSearchCost(hub, engine, state, 2, differentRegion),
+        regions: (state.regions || [])
+          .filter((region) => region && regionIsDifferentFromClub(engine, state, region.id))
+          .map((region) => ({ id: region.id, name: region.name || region.short || region.id }))
+      };
+    })(),
     budget: team ? Number(team.budget) || 0 : 0,
     weeklyWageRoom,
     academyStarterWage: YOUTH_CONTRACT_WAGES.starter,
@@ -2657,6 +2929,26 @@ function install(hub) {
       if (result.ok) notifyStaffReworkFinanceChanged(hub, state);
       return { rlc: result };
     }
+    if (payload.op === "spec-choose") {
+      const result = chooseAcademySpec(hub, engine, state, payload);
+      if (result.ok) notifyStaffReworkFinanceChanged(hub, state);
+      return { rlc: result };
+    }
+    if (payload.op === "spec-upgrade") {
+      const result = upgradeAcademySpec(hub, engine, state);
+      if (result.ok) notifyStaffReworkFinanceChanged(hub, state);
+      return { rlc: result };
+    }
+    if (payload.op === "spec-switch") {
+      const result = switchAcademySpec(hub, engine, state, payload);
+      if (result.ok) notifyStaffReworkFinanceChanged(hub, state);
+      return { rlc: result };
+    }
+    if (payload.op === "trials") {
+      const result = runOpenTrials(hub, engine, state, payload);
+      if (result.ok && result.cost > 0) notifyStaffReworkFinanceChanged(hub, state);
+      return { rlc: result };
+    }
     if (payload.op === "assign") {
       const result = assignScout(hub, engine, state, payload);
       if (result.ok) notifyStaffReworkFinanceChanged(hub, state);
@@ -2705,6 +2997,12 @@ module.exports = {
   academyGrowthForLevel,
   developmentRollSucceeds,
   academyLevelBenefits,
+  academyCapacity,
+  chooseAcademySpec,
+  switchAcademySpec,
+  upgradeAcademySpec,
+  runOpenTrials,
+  ACADEMY_SPECS,
   scoutSearchCost,
   unassignScout,
   signProspect,

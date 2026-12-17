@@ -15,13 +15,13 @@ Club Business. If Club Business is installed, the Academy also appears as a card
 - Prices use the real/legacy economy scaling used by the game's other facilities.
 - The Engineer discounts Academy build and upgrade prices and rent by 15%/25%/40% at Tiers I/II/III.
 - Each level adds 0.5 percentage points to the Academy's weekly development chance and
-  +0.01 rating per successful roll. The built Academy starts at a 15% weekly chance, so
-  its chance is 15.5% at Level 1 and 20% at Level 10. These benefits work without a
+  +0.01 rating per successful roll. The Academy's weekly chance is 10% at Level 1 and rises
+  by 0.5 points per level to 14.5% at Level 10. These benefits work without a
   Youth Development Coach and do not decay with prospect age.
-- Level 9 gives each failed development roll a 20% chance to trigger one retry; Level 10
-  always retries a failed roll. A successful retry resumes the normal repeat-roll sequence.
+- Levels 9 and 10 no longer retry failed development rolls on their own; retries now come
+  from the Second Chance Programme specialisation (see Specialisations below).
 - The Squad > Youth Academy screen (and the Club Business card, if installed) show the capacity, cost,
-  weekly Academy chance, Academy gain, and retry chance for every level.
+  weekly Academy chance, and Academy gain for every level.
 
 A Youth Academy tile always appears in the Squad tab directly below Training. Before the
 Academy is built, clicking it opens a prompt with the cost, starting capacity, monthly rent
@@ -81,6 +81,57 @@ Academy; the next monthly charge also clears arrears automatically if the budget
 Staff Rework's Pay now button and the Financial Director's auto-pay settle Academy arrears
 together with facility rent.
 
+Specialisations
+---------------
+At Academy Level 5 the Academy unlocks one specialisation, chosen on the
+Squad > Youth Academy screen. At Level 10 the chosen specialisation can be upgraded from
+Rank I to Rank II. There is exactly one specialisation per Academy at a time, and fees are
+never refunded. Specialisation fees are charged when you choose, switch or upgrade,
+use the same real/legacy scaling and Engineer discount as other Academy prices, are shown
+in the confirmation prompt, are recorded in the ledger, and do not change the monthly rent
+(rent is based on level costs only). Choosing, switching or upgrading is blocked while the
+Academy is suspended for unpaid rent.
+Switching: a specialised Academy can change to a different specialisation from the
+"Change specialisation" panel on the Squad > Youth Academy screen. A switch costs 2,000,000
+(base price, before economy scaling; the Engineer discount applies, so 1,700,000 / 1,500,000 /
+1,200,000 at Tiers I/II/III on the real economy), is recorded in the ledger, and can be done
+once per season: after a switch the option unlocks again when the next season starts. The
+new specialisation always starts at Rank I, so ranks bought for the old one are lost; Rank II
+must be bought again with the normal upgrade fee at Level 10. The first choice does not
+use up the season's switch. Switching away from Residence is blocked while more prospects
+are enrolled than the Academy's level alone can hold (free up the places first). Open
+Trials allowances belong to the season, not the specialisation, so switching does not
+reset a trial already run this season. A club can choose at any time once it has reached Level 5 (a
+specialisation chosen for the first time at Level 10 is paid at Rank I and Rank II
+separately). Base prices, before scaling and Engineer discounts:
+- Training Ground: Rank I 1,500,000 (+4 percentage points weekly growth chance for every
+  enrolled prospect); Rank II upgrade +2,500,000 (+8 points in total).
+- Performance Lab: Rank I 1,500,000 (+0.05 rating on every successful growth roll);
+  Rank II upgrade +2,500,000 (+0.10 in total).
+- Second Chance Programme: Rank I 1,500,000 (a failed growth roll has a 25% chance of one
+  retry); Rank II upgrade +2,500,000 (50%). This replaces the former built-in retry at
+  Levels 9 and 10, which has been removed.
+- Residence: Rank I 3,000,000 (+2 Academy places); Rank II upgrade +5,000,000 (+5 places
+  in total, so 16 places at Level 10).
+- Open Trials: Rank I 500,000; Rank II upgrade +1,000,000. Once per season a free home
+  trial can be run from the Academy screen, with an optional playstyle: it needs no Scout
+  and immediately sends an inbox report labelled Open Trials with 1-2 prospects at Rank I
+  (Tier I scouting odds and estimate ranges) or 2-3 prospects at Rank II (Tier II odds and
+  ranges). Rank II also allows one overseas trial per season in a chosen other region, which
+  costs the price of a 2-month search in another region (including the different-region
+  odds shift). Trials are generated deterministically like normal reports, so reloading a
+  save does not reroll them, and the allowance resets each season. Unaccepted trial
+  prospects are removed at season rollover like other report prospects.
+The Academy level benefits table shows the chosen specialisation's bonus in colour on every
+row: (+2) / (+5) beside Youth slots for Residence, (+4%) / (+8%) beside Academy chance / week
+for Training Ground, (+0.05) / (+0.10) beside Academy gain / success for Performance Lab, and
+an extra Retry chance column (25% / 50%) for Second Chance Programme. Open Trials does not
+change the table. The table updates immediately when a specialisation is chosen or upgraded.
+Growth specialisations add to the level bonuses and Youth Development Coach bonuses, and
+growth chance is capped at 95%. Residence and Open Trials do not affect growth. Saves made
+before specialisations existed keep their Academy; clubs at Level 5 or above can choose a
+specialisation immediately.
+
 Reports can be filtered by scout and are displayed in a responsive list; the Academy
 view scrolls to fit the window. Passing a prospect removes it from the
 review list while keeping its passed status in report history. Accepting a report
@@ -106,9 +157,10 @@ band (18-20, 21-23, etc.) to floors of 5%/10%/15%. The Coach adds +0.25 rating p
 successful roll at ages 15-17, decreasing by +0.05 each age band to a +0.05 floor.
 Academy-level bonuses remain flat with age.
 
-After each successful roll, that prospect rolls again for the same week. On a failed
-roll, Level 9 may trigger one retry (20% chance); Level 10 always retries. If no retry
-triggers or the retry fails, that prospect's development ends for the week. Growth cannot
+After each successful roll, that prospect rolls again for the same week. A failed roll
+ends that prospect's development for the week unless the Second Chance Programme
+specialisation triggers one retry (25% at Rank I, 50% at Rank II); a successful retry
+resumes the normal repeat-roll sequence, and a failed retry ends the week. Growth cannot
 exceed potential and stops once a player receives a normal-squad contract. A monthly inbox report shows
 the player's age, starting and current ratings to two decimals, rating gained, and
 successful roll count. After a player signs a two-year main-squad contract, they are

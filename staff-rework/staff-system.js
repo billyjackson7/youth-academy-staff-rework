@@ -129,9 +129,9 @@ const ROLES = {
     summary: "Raises reachable potential for eligible young first-team players, cushions older players' season-start rating decline, and supports Youth Academy prospect growth.",
     names: ["Nia Okoye", "Tomas Vale", "Freya Sol", "Noah Idris", "Amara Keane", "Jae Moreno", "Kiana Brooks", "Tariq Bell", "Sana Wolfe", "Emil Park"],
     tiers: {
-      bad: { wage: 5500, realWage: 180, fee: 0, realFee: 0, potential: 1, decay: 0.15, desc: "Adds +1 to reachable potential for club players aged 22 or younger (up to 99); restores 15% of rating lost by players aged 24+ at season start. In the Youth Academy, adds a 10% weekly growth chance and +0.25 rating per success at ages 15-17. Its chance falls by 5 percentage points and gain by 0.05 every three years, to floors of 5% and +0.05. These bonuses stack with the Academy's level benefits; successful rolls repeat until a failed roll ends the week (Academy Levels 9 and 10 can retry a failed roll)." },
-      mid: { wage: 11500, realWage: 370, fee: 0, realFee: 0, potential: 2, decay: 0.30, desc: "Adds +2 to reachable potential for club players aged 22 or younger (up to 99); restores 30% of rating lost by players aged 24+ at season start. In the Youth Academy, adds a 20% weekly growth chance and +0.25 rating per success at ages 15-17. Its chance falls by 5 percentage points and gain by 0.05 every three years, to floors of 10% and +0.05. These bonuses stack with the Academy's level benefits; successful rolls repeat until a failed roll ends the week (Academy Levels 9 and 10 can retry a failed roll)." },
-      best: { wage: 21500, realWage: 700, fee: 4400000, realFee: 200000, potential: 3, decay: 0.50, desc: "Adds +3 to reachable potential for club players aged 22 or younger (up to 99); restores 50% of rating lost by players aged 24+ at season start. In the Youth Academy, adds a 30% weekly growth chance and +0.25 rating per success at ages 15-17. Its chance falls by 5 percentage points and gain by 0.05 every three years, to floors of 15% and +0.05. These bonuses stack with the Academy's level benefits; successful rolls repeat until a failed roll ends the week (Academy Levels 9 and 10 can retry a failed roll)." }
+      bad: { wage: 5500, realWage: 180, fee: 0, realFee: 0, potential: 1, decay: 0.15, desc: "Adds +1 to reachable potential for club players aged 22 or younger (up to 99); restores 15% of rating lost by players aged 24+ at season start. In the Youth Academy, adds a 10% weekly growth chance and +0.25 rating per success at ages 15-17. Its chance falls by 5 percentage points and gain by 0.05 every three years, to floors of 5% and +0.05. These bonuses stack with the Academy's level benefits; successful rolls repeat until a failed roll ends the week (the Youth Academy's Second Chance Programme specialisation can retry a failed roll)." },
+      mid: { wage: 11500, realWage: 370, fee: 0, realFee: 0, potential: 2, decay: 0.30, desc: "Adds +2 to reachable potential for club players aged 22 or younger (up to 99); restores 30% of rating lost by players aged 24+ at season start. In the Youth Academy, adds a 20% weekly growth chance and +0.25 rating per success at ages 15-17. Its chance falls by 5 percentage points and gain by 0.05 every three years, to floors of 10% and +0.05. These bonuses stack with the Academy's level benefits; successful rolls repeat until a failed roll ends the week (the Youth Academy's Second Chance Programme specialisation can retry a failed roll)." },
+      best: { wage: 21500, realWage: 700, fee: 4400000, realFee: 200000, potential: 3, decay: 0.50, desc: "Adds +3 to reachable potential for club players aged 22 or younger (up to 99); restores 50% of rating lost by players aged 24+ at season start. In the Youth Academy, adds a 30% weekly growth chance and +0.25 rating per success at ages 15-17. Its chance falls by 5 percentage points and gain by 0.05 every three years, to floors of 15% and +0.05. These bonuses stack with the Academy's level benefits; successful rolls repeat until a failed roll ends the week (the Youth Academy's Second Chance Programme specialisation can retry a failed roll)." }
     }
   },
   playstyle_coach: {
@@ -1085,6 +1085,93 @@ function analystClubPeriod(fixtures, teamId) {
   };
 }
 
+// Best series = the largest margin among series the club won; worst series = the largest
+// margin among series it lost. Ties go to the better/worse goal difference, then the earlier date.
+// A side is null when the month contains no decided series of that kind.
+function analystSeriesHighlights(fixtures, teamId, engine, state) {
+  const entries = [];
+  for (const fixture of fixtures) {
+    const isHome = String(fixture.homeId) === String(teamId);
+    const winsFor = Number(isHome ? fixture.homeWins : fixture.awayWins);
+    const winsAgainst = Number(isHome ? fixture.awayWins : fixture.homeWins);
+    if (fixture.homeWins == null || fixture.awayWins == null ||
+        !Number.isFinite(winsFor) || !Number.isFinite(winsAgainst) || winsFor === winsAgainst) continue;
+    const rawFor = isHome ? fixture.homeGoals : fixture.awayGoals;
+    const rawAgainst = isHome ? fixture.awayGoals : fixture.homeGoals;
+    const goalsFor = rawFor != null && Number.isFinite(Number(rawFor)) ? Number(rawFor) : null;
+    const goalsAgainst = rawAgainst != null && Number.isFinite(Number(rawAgainst)) ? Number(rawAgainst) : null;
+    const opponentId = isHome ? fixture.awayId : fixture.homeId;
+    entries.push({
+      date: String(fixture.date),
+      opponentId,
+      opponentName: analystTeamName(engine, state, opponentId),
+      winsFor,
+      winsAgainst,
+      margin: winsFor - winsAgainst,
+      goalsFor,
+      goalsAgainst,
+      goalDifference: goalsFor != null && goalsAgainst != null ? goalsFor - goalsAgainst : null
+    });
+  }
+  const goalDifference = (entry) => entry.goalDifference == null ? -Infinity : entry.goalDifference;
+  const compare = (a, b) => {
+    if (a.margin !== b.margin) return b.margin - a.margin;
+    const ga = goalDifference(a);
+    const gb = goalDifference(b);
+    if (ga !== gb) return ga < gb ? 1 : -1;
+    return a.date.localeCompare(b.date);
+  };
+  const won = entries.filter((entry) => entry.margin > 0).sort(compare);
+  const lost = entries.filter((entry) => entry.margin < 0).sort((a, b) => -compare(a, b) ||
+    a.date.localeCompare(b.date));
+  return {
+    samples: entries.length,
+    best: won.length ? won[0] : null,
+    worst: lost.length ? lost[0] : null
+  };
+}
+
+// The player whose per-game output changed the most (in percent) against the previous month.
+// Uses Score per game when available, otherwise goals + assists per game. A player needs at
+// least MIN_LINES recorded lines in both months and a positive previous value.
+function analystBiggestMover(currentPlayers, previousPlayersById) {
+  const MIN_LINES = 2;
+  const specs = [
+    { metric: "pointsPerGame", samples: "pointsGames" },
+    { metric: "contributionsPerGame", samples: "contributionGames" }
+  ];
+  for (const spec of specs) {
+    const candidates = [];
+    for (const player of currentPlayers) {
+      const previous = previousPlayersById.get(String(player.id));
+      if (!previous) continue;
+      const current = player[spec.metric];
+      const before = previous[spec.metric];
+      if (current == null || before == null || !(before > 0)) continue;
+      if (player[spec.samples] < MIN_LINES || previous[spec.samples] < MIN_LINES) continue;
+      const change = current - before;
+      if (change === 0) continue;
+      candidates.push({
+        id: player.id,
+        name: player.name,
+        metric: spec.metric,
+        previous: before,
+        previousSamples: previous[spec.samples],
+        current,
+        currentSamples: player[spec.samples],
+        change,
+        changePercent: change / before * 100
+      });
+    }
+    if (candidates.length) {
+      candidates.sort((a, b) => Math.abs(b.changePercent) - Math.abs(a.changePercent) ||
+        Math.abs(b.change) - Math.abs(a.change) || a.name.localeCompare(b.name));
+      return Object.assign({ minLines: MIN_LINES, candidates: candidates.length }, candidates[0]);
+    }
+  }
+  return null;
+}
+
 function monthlyAnalystReport(state, month, engine) {
   const teamId = state.userTeamId;
   const fixtures = (Array.isArray(state.fixtures) ? state.fixtures : []).filter((fixture) =>
@@ -1193,6 +1280,8 @@ function monthlyAnalystReport(state, month, engine) {
     playerChanges,
     playerComparisonCount,
     contributionConcentration,
+    seriesHighlights: analystSeriesHighlights(fixtures, teamId, engine, state),
+    biggestMover: analystBiggestMover(currentPlayers, previousPlayersById),
     areasToWatch
   }, current);
 }
@@ -1256,6 +1345,174 @@ function processDataAnalystMonthlyReport(hub, engine, state) {
     monthlyAnalystReport(state, reportMonth, engine),
     "rlcDataAnalystMonthlyReport")) return;
   data.analysisMonthlyReportAnchor = currentMonth;
+}
+
+function analystPlaystyleProfile(state, player) {
+  if (!player) return null;
+  const snapshotProfiles = state && PLAYSTYLE_CACHE.get(state);
+  const profiles = state && state.playstyles;
+  const profile = player.youthAcademyStyleProfile ||
+    (snapshotProfiles && snapshotProfiles[player.id]) ||
+    (profiles && profiles[player.id]) || null;
+  return profile && typeof profile === "object" ? profile : null;
+}
+
+function analystStyleName(id) {
+  const option = PLAYSTYLE_OPTIONS.find((style) => style.id === id);
+  return option ? option.name : null;
+}
+
+// Counts how many current roster players have each playstyle as their main or extra style.
+function analystStyleProfile(state, teamId) {
+  const counts = new Map();
+  let total = 0;
+  let known = 0;
+  for (const player of Array.isArray(state.players) ? state.players : []) {
+    if (!player || player.retired || String(player.teamId) !== String(teamId)) continue;
+    total++;
+    const profile = analystPlaystyleProfile(state, player);
+    if (!profile || !PLAYSTYLE_IDS.includes(profile.main)) continue;
+    known++;
+    const entry = (id) => {
+      if (!counts.has(id)) counts.set(id, { id, name: analystStyleName(id), main: 0, secondary: 0 });
+      return counts.get(id);
+    };
+    entry(profile.main).main++;
+    const extras = Array.isArray(profile.extra) ? profile.extra : [];
+    for (const id of new Set(extras)) {
+      if (PLAYSTYLE_IDS.includes(id) && id !== profile.main) entry(id).secondary++;
+    }
+  }
+  return {
+    players: total,
+    known,
+    styles: Array.from(counts.values()).sort((a, b) =>
+      b.main - a.main || b.secondary - a.secondary || a.name.localeCompare(b.name))
+  };
+}
+
+// The two players most likely to hurt you, ranked by recorded goal contributions per game
+// (or Score per game when contribution data is missing). Needs at least two recorded lines.
+function analystOpponentThreats(state, players) {
+  let metric = "contributionsPerGame";
+  let pool = players.filter((player) =>
+    player.contributionGames >= 2 && player.contributionsPerGame != null);
+  if (!pool.length) {
+    metric = "pointsPerGame";
+    pool = players.filter((player) => player.pointsGames >= 2 && player.pointsPerGame != null);
+  }
+  const ranked = rankAnalystPlayersByMetric(pool, metric, 2);
+  return {
+    metric,
+    players: ranked.map((player) => {
+      const profile = analystPlaystyleProfile(state, engineSafePlayer(state, player.id));
+      let role = null;
+      if (metric === "contributionsPerGame") {
+        const goals = player.goalsPerGame || 0;
+        const assists = player.assistsPerGame || 0;
+        role = goals > 0 && goals >= assists * 1.5 ? "scorer"
+          : assists > 0 && assists >= goals * 1.5 ? "playmaker" : "all_round";
+      }
+      return {
+        id: player.id,
+        name: player.name,
+        style: profile && PLAYSTYLE_IDS.includes(profile.main) ? profile.main : null,
+        styleName: profile && PLAYSTYLE_IDS.includes(profile.main) ? analystStyleName(profile.main) : null,
+        role,
+        samples: metric === "contributionsPerGame" ? player.contributionGames : player.pointsGames,
+        contributionsPerGame: player.contributionsPerGame,
+        goalsPerGame: player.goalsPerGame,
+        assistsPerGame: player.assistsPerGame,
+        shotsPerGame: player.shotsPerGame,
+        shotConversion: player.shotConversion,
+        pointsPerGame: player.pointsPerGame
+      };
+    })
+  };
+}
+
+function engineSafePlayer(state, id) {
+  return (Array.isArray(state.players) ? state.players : [])
+    .find((player) => player && String(player.id) === String(id)) || null;
+}
+
+function analystAddDefenseSample(totals, fixture, isHome) {
+  const rawAgainst = isHome ? fixture.awayGoals : fixture.homeGoals;
+  const against = Number(rawAgainst);
+  const hasAgainst = rawAgainst != null && Number.isFinite(against);
+  if (hasAgainst) {
+    totals.against += against;
+    totals.againstSamples++;
+  }
+  let saves = 0;
+  let savesRecorded = false;
+  for (const game of Array.isArray(fixture.games) ? fixture.games : []) {
+    if (!game) continue;
+    for (const line of Array.isArray(isHome ? game.homeLines : game.awayLines)
+      ? (isHome ? game.homeLines : game.awayLines) : []) {
+      if (line && line.saves != null && Number.isFinite(Number(line.saves))) {
+        saves += Number(line.saves);
+        savesRecorded = true;
+      }
+    }
+  }
+  if (hasAgainst && savesRecorded) {
+    totals.pairedSaves += saves;
+    totals.pairedAgainst += against;
+    totals.pairedSamples++;
+  }
+}
+
+function analystDefenseTotals() {
+  return { against: 0, againstSamples: 0, pairedSaves: 0, pairedAgainst: 0, pairedSamples: 0 };
+}
+
+// Compares the opponent's recent defence with the retained league-wide baseline.
+// Goals conceded per fixture: higher is worse. Saves per goal allowed (SVPGA): lower is worse.
+// Saves are never judged on their own, because they are not adjusted for shots faced.
+function analystDefenseWeakness(state, opponentId, opponentFixtures, beforeDate) {
+  const opponent = analystDefenseTotals();
+  for (const fixture of opponentFixtures) {
+    analystAddDefenseSample(opponent, fixture, String(fixture.homeId) === String(opponentId));
+  }
+  const league = analystDefenseTotals();
+  for (const fixture of Array.isArray(state.fixtures) ? state.fixtures : []) {
+    if (!fixture || !fixture.played || !validDate(fixture.date) ||
+        String(fixture.date) >= beforeDate) continue;
+    analystAddDefenseSample(league, fixture, true);
+    analystAddDefenseSample(league, fixture, false);
+  }
+  const MIN_SAMPLES = 3;
+  const indicators = [];
+  const leagueAgainst = league.againstSamples ? league.against / league.againstSamples : null;
+  const opponentAgainst = opponent.againstSamples ? opponent.against / opponent.againstSamples : null;
+  if (opponentAgainst != null && leagueAgainst != null && leagueAgainst > 0) {
+    indicators.push({
+      key: "goals_against",
+      value: opponentAgainst,
+      league: leagueAgainst,
+      samples: opponent.againstSamples,
+      gapPercent: (opponentAgainst - leagueAgainst) / leagueAgainst * 100
+    });
+  }
+  const opponentSvpga = opponent.pairedAgainst > 0 ? opponent.pairedSaves / opponent.pairedAgainst : null;
+  const leagueSvpga = league.pairedAgainst > 0 ? league.pairedSaves / league.pairedAgainst : null;
+  if (opponentSvpga != null && leagueSvpga != null && leagueSvpga > 0) {
+    indicators.push({
+      key: "svpga",
+      value: opponentSvpga,
+      league: leagueSvpga,
+      samples: opponent.pairedSamples,
+      gapPercent: (leagueSvpga - opponentSvpga) / leagueSvpga * 100
+    });
+  }
+  const eligible = indicators.filter((item) => item.samples >= MIN_SAMPLES && item.gapPercent > 0)
+    .sort((a, b) => b.gapPercent - a.gapPercent);
+  return {
+    indicators,
+    weakest: eligible.length ? eligible[0].key : null,
+    minSamples: MIN_SAMPLES
+  };
 }
 
 function opponentAnalystReport(engine, state, fixture, teamId) {
@@ -1353,6 +1610,12 @@ function opponentAnalystReport(engine, state, fixture, teamId) {
     clubRecentFixtureCount: clubRecent.length,
     clubRecentPeriod: clubPeriod,
     playerMetric: opponentRanking.metric,
+    styleProfile: {
+      opponent: analystStyleProfile(state, opponentId),
+      club: analystStyleProfile(state, teamId)
+    },
+    threats: analystOpponentThreats(state, opponentPlayers),
+    defense: analystDefenseWeakness(state, opponentId, prior, beforeDate),
     keyFindings,
     headToHeadSamples: headToHeadWins + headToHeadLosses,
     headToHeadWins,
@@ -2491,24 +2754,28 @@ function beforeAbsences(engine, state) {
   return new Map(userSquad(engine, state).map((player) => [player.id, player.absence && player.absence.until || null]));
 }
 
-function analystMarketValues(engine, state, report) {
+function analystPlayerAttributes(engine, state, report) {
+  const result = { marketValues: {}, ratings: {} };
   const analystRole = report.roles.find((role) => role.key === "data_analyst");
   const analyst = analystRole && analystRole.hired[0];
-  if (!analyst) return {};
+  if (!analyst) return result;
 
   const teams = Array.isArray(state.teams) ? state.teams : [];
   const careerTeamIds = new Set(teams.filter((team) =>
     team && team.id != null).map((team) => String(team.id)));
-  const values = {};
   (Array.isArray(state.players) ? state.players : []).forEach((player) => {
     if (!player || player.id == null || player.retired ||
         !careerTeamIds.has(String(player.teamId))) return;
     const view = engine.playerView(state, player);
-    if (!view || view.ratingKnown !== true || view.value == null) return;
+    // Only expose what the game itself shows: ratings and values of players whose rating is known.
+    if (!view || view.ratingKnown !== true) return;
+    const rating = ratingOf(player);
+    if (rating != null) result.ratings[String(player.id)] = Math.floor(rating + 1e-9);
+    if (view.value == null) return;
     const value = Number(view.value);
-    if (Number.isFinite(value)) values[String(player.id)] = value;
+    if (Number.isFinite(value)) result.marketValues[String(player.id)] = value;
   });
-  return values;
+  return result;
 }
 
 function install(hub) {
@@ -3139,7 +3406,9 @@ function install(hub) {
       }
       patchFinanceStaffRows(snapshot, state);
       const report = reportFor(hub, state, engine);
-      report.marketValues = analystMarketValues(engine, state, report);
+      const attributes = analystPlayerAttributes(engine, state, report);
+      report.marketValues = attributes.marketValues;
+      report.playerRatings = attributes.ratings;
       snapshot.staffRework = report;
     }
   });

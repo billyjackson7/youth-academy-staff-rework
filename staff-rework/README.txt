@@ -142,8 +142,8 @@ of rating lost by players aged 24 or older. In Youth Academy, it adds a
 Every three-year age band, its chance decreases by 5 percentage points and its
 gain by 0.05, down to chance floors of 5%/10%/15% and a +0.05 gain floor.
 These Coach bonuses add to the Academy's level-based growth. Rolls repeat
-after each success; failed rolls may receive an Academy-level retry at Levels
-9 and 10. Growth is capped at potential.
+after each success; failed rolls are retried only if the Youth Academy has the
+Second Chance Programme specialisation. Growth is capped at potential.
 
 Playstyle Coach: Choose one of six playstyles. A player gets one roll per
 completed series only if that style is their main, secondary, or tertiary
@@ -168,9 +168,10 @@ Academy's level bonuses. At ages 15-17, the Coach adds a 10%/20%/30% chance
 per roll and +0.25 rating per success at Tiers I/II/III. Coach chance falls by
 5 percentage points and gain by 0.05 every three-year age band, to chance
 floors of 5%/10%/15% and a +0.05 gain floor. Rolls repeat after each success.
-At Academy Level 9, each failed roll has a 20% chance to trigger one retry;
-Level 10 always retries a failure. A successful retry resumes the roll sequence;
-if no retry occurs or it fails, that prospect's weekly growth ends. Gains stop at
+Failed rolls are retried only with the Youth Academy's Second Chance Programme
+specialisation (25% at Rank I, 50% at Rank II; the former built-in retry at Levels
+9 and 10 was removed). A successful retry resumes the roll sequence; if no retry
+occurs or it fails, that prospect's weekly growth ends. Gains stop at
 the prospect's potential. Weekly gains apply only while prospects remain in the
 Academy roster; they stop after a prospect signs a first-team contract. Monthly
 Youth Academy inbox reports show age, decimal rating progress, and successful
@@ -281,6 +282,15 @@ players, based only on complete player lines; it does not treat missing stats
 as zero.
 Changes in win rate, scoring, or goals conceded are flagged only when both
 periods have at least three recorded samples.
+The monthly report also names the month's best and worst series. The best series is
+the won series with the largest margin in games (for example 3-0 beats 3-2); the worst
+is the lost series with the largest margin against. Ties are broken by goal difference,
+then the earlier date. Each shows the opponent, date, series score and goal totals, and
+a side is omitted when the month has no series of that kind. A biggest-mover line names
+the player whose output changed the most (in percent) against the previous month, using
+Score per recorded game, or goals plus assists per game when Score is unavailable. The
+player needs at least two recorded lines in both months and a positive previous value;
+the line shows both months' values, the change and the line counts.
 
 Opponent reviews compare the opponent's and user's last five played fixtures,
 including form, series record, and goals per fixture, alongside available
@@ -289,6 +299,32 @@ the opponent's recent record and goal difference, leading recorded Score or
 goal-contribution performer. It also lists recent standout players, including
 saves per game and the number of recorded stat lines used. It does not infer
 positional matchups or make guaranteed predictions.
+
+Opponent reviews also include three tactical sections:
+- Style profile: how many opponent players (and your own) have each playstyle as their
+  main or an extra style, from the same profile data used by the Playstyle Coach. It
+  reports how many opponent players have style data and which styles both squads share.
+  It does not claim any style counters another.
+- Top two threats: the opponent's two current players with the highest recorded goals +
+  assists per game over the last five fixtures (Score per game if contribution data is
+  missing). A player needs at least two recorded lines. Each is tagged Scorer, Playmaker
+  or All-round from the goals/assists balance, with shots per game and shot conversion.
+- Defensive weak point: compares the opponent's goals conceded per fixture and Saves per
+  Goal Allowed (SVPGA) over its last five fixtures with the league-wide average of all
+  retained earlier fixtures. The weakest indicator is the one furthest worse than the
+  league and needs at least three recorded fixtures. Saves alone are never judged
+  because they are not adjusted for shots faced.
+
+The Overview adds three player cards. Rating vs. Production plots rating against Score
+per game (goals + assists per game when Score is unavailable) with a fitted line, and
+lists players above and below the line; only players whose rating the game shows and
+who have at least three recorded individual games are included, and it follows the
+usual player group, region and playstyle filters. Contribution Share shows how each
+stat (goals, assists, saves, shots) is split across your club's current roster using
+season totals. Win Share compares your club's series win rate with and without each
+player, counted from that player's first recorded appearance for the club, using only
+series with retained player lines; players need at least three appearances and samples
+under five series are flagged. It shows an association, not proof of impact.
 
 The dashboard derives club records and goals per fixture from played fixtures.
 Player season totals include games, goals, assists, saves, shots, MVPs, wins,

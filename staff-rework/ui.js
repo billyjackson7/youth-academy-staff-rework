@@ -204,6 +204,61 @@
           return "<strong>" + escHtml(status) + "</strong><br>" +
             escHtml(detail);
         }
+        function analystSeriesHighlightsSection(report) {
+          var highlights = report.seriesHighlights;
+          if (!highlights) return "";
+          function goalsText(entry) {
+            if (entry.goalsFor == null || entry.goalsAgainst == null) return "";
+            return " " + tl("Goals: {for}-{against} ({difference}).", {
+              for: entry.goalsFor, against: entry.goalsAgainst,
+              difference: (entry.goalDifference > 0 ? "+" : "") + entry.goalDifference
+            });
+          }
+          var items = [];
+          if (highlights.best) {
+            items.push(tl("Best series: won {winsFor}-{winsAgainst} against {opponent} on {date} (margin +{margin}).", {
+              winsFor: highlights.best.winsFor, winsAgainst: highlights.best.winsAgainst,
+              opponent: highlights.best.opponentName, date: highlights.best.date,
+              margin: highlights.best.margin
+            }) + goalsText(highlights.best));
+          } else {
+            items.push(tl("No series were won this month."));
+          }
+          if (highlights.worst) {
+            items.push(tl("Worst series: lost {winsFor}-{winsAgainst} against {opponent} on {date} (margin {margin}).", {
+              winsFor: highlights.worst.winsFor, winsAgainst: highlights.worst.winsAgainst,
+              opponent: highlights.worst.opponentName, date: highlights.worst.date,
+              margin: highlights.worst.margin
+            }) + goalsText(highlights.worst));
+          } else {
+            items.push(tl("No series were lost this month."));
+          }
+          return "<h4>" + escHtml(tl("Best and worst series")) + "</h4>" + (highlights.samples
+            ? "<ul>" + items.map(function (item) { return "<li>" + escHtml(item) + "</li>"; }).join("") + "</ul>"
+            : "<p>" + escHtml(tl("No decided series were recorded this month.")) + "</p>");
+        }
+        function analystBiggestMoverSection(report) {
+          if (!("biggestMover" in report)) return "";
+          var mover = report.biggestMover;
+          var body;
+          if (mover) {
+            body = tl("{player}'s {metric} {direction} from {previous} to {current} per game ({change}, {percent}%), based on {previousSamples} lines last month and {currentSamples} lines this month.", {
+              player: mover.name,
+              metric: (mover.metric === "pointsPerGame"
+                ? tl("Score per recorded game") : tl("Goals + assists per game")).toLowerCase(),
+              direction: mover.change > 0 ? tl("rose") : tl("fell"),
+              previous: Number(mover.previous).toFixed(1), current: Number(mover.current).toFixed(1),
+              change: (mover.change > 0 ? "+" : "") + Number(mover.change).toFixed(1),
+              percent: (mover.changePercent > 0 ? "+" : "") + Number(mover.changePercent).toFixed(0),
+              previousSamples: mover.previousSamples, currentSamples: mover.currentSamples
+            }) + " " + tl("Compared {count} players with at least {min} recorded lines in both months.", {
+              count: mover.candidates, min: mover.minLines
+            });
+          } else {
+            body = tl("No player has at least 2 recorded lines in both months with a comparable output rate.");
+          }
+          return "<h4>" + escHtml(tl("Biggest mover")) + "</h4><p>" + escHtml(body) + "</p>";
+        }
         function analystPlayerChangesSection(report) {
           var changes = Array.isArray(report.playerChanges) ? report.playerChanges : [];
           var content;
@@ -359,6 +414,8 @@
             escHtml(tl("Metric")) + "</th><th>" + escHtml(tl(analystMonthly.month)) +
             "</th><th>" + escHtml(tl(analystMonthly.comparisonMonth)) +
             "</th></tr></thead><tbody>" + monthRows + "</tbody></table></div>" +
+            analystSeriesHighlightsSection(analystMonthly) +
+            analystBiggestMoverSection(analystMonthly) +
             analystPlayerChangesSection(analystMonthly) +
             analystContributionConcentrationSection(analystMonthly) +
             "<h4>" + escHtml(tl("Standout players")) + "</h4>" +
@@ -414,6 +471,95 @@
             tl("No key findings were stored in this report.")
           ) + "</li>";
         }
+        function analystOpponentExtras() {
+          var out = "";
+          var sp = analystOpponent.styleProfile;
+          if (sp && sp.opponent) {
+            var ids = [];
+            var byId = { opp: {}, club: {} };
+            (sp.opponent.styles || []).forEach(function (style) { byId.opp[style.id] = style; if (ids.indexOf(style.id) < 0) ids.push(style.id); });
+            ((sp.club && sp.club.styles) || []).forEach(function (style) { byId.club[style.id] = style; if (ids.indexOf(style.id) < 0) ids.push(style.id); });
+            function styleCell(style) {
+              if (!style) return "—";
+              var parts = [];
+              if (style.main) parts.push(tl("{n} main", { n: style.main }));
+              if (style.secondary) parts.push(tl("{n} extra", { n: style.secondary }));
+              return parts.join(" · ") || "—";
+            }
+            out += "<h4>" + escHtml(tl("Style profile")) + "</h4>";
+            if (sp.opponent.known && ids.length) {
+              var shared = ids.filter(function (id) {
+                return byId.opp[id] && byId.club[id] && byId.opp[id].main && byId.club[id].main;
+              }).map(function (id) { return tl(byId.opp[id].name); });
+              out += '<div class="srw-analysis-table-wrap"><table class="srw-analysis-table"><thead><tr><th>' +
+                escHtml(tl("Playstyle")) + "</th><th>" + escHtml(analystOpponent.opponentName || tl("Opponent")) +
+                "</th><th>" + escHtml(tl("Your club")) + "</th></tr></thead><tbody>" + ids.map(function (id) {
+                  var name = (byId.opp[id] || byId.club[id]).name;
+                  return "<tr><td>" + escHtml(tl(name)) + "</td><td>" + escHtml(styleCell(byId.opp[id])) +
+                    "</td><td>" + escHtml(styleCell(byId.club[id])) + "</td></tr>";
+                }).join("") + "</tbody></table></div><p>" + escHtml(tl("Style data is available for {known} of {total} opponent players.", {
+                  known: sp.opponent.known, total: sp.opponent.players
+                })) + (shared.length ? " " + escHtml(tl("Both squads have players built around: {styles}.", { styles: shared.join(", ") })) : "") + "</p>";
+            } else {
+              out += "<p>" + escHtml(tl("Playstyle data is unavailable for the opponent's players.")) + "</p>";
+            }
+          }
+          var threats = analystOpponent.threats;
+          if (threats) {
+            out += "<h4>" + escHtml(tl("Top two threats")) + "</h4>";
+            if (threats.players && threats.players.length) {
+              out += "<ul>" + threats.players.map(function (threat) {
+                var role = threat.role === "scorer" ? tl("Scorer")
+                  : threat.role === "playmaker" ? tl("Playmaker")
+                  : threat.role === "all_round" ? tl("All-round threat") : "";
+                var head = threat.name + (threat.styleName ? " (" + tl(threat.styleName) + ")" : "") +
+                  (role ? " — " + role : "");
+                var detail = threats.metric === "pointsPerGame"
+                  ? tl("Score {value} per game over {count} lines.", {
+                    value: analystRate(threat.pointsPerGame), count: threat.samples
+                  })
+                  : tl("{value} goals + assists per game ({goals} goals, {assists} assists), {shots} shots per game, {conversion} shot conversion; {count} lines.", {
+                    value: analystRate(threat.contributionsPerGame),
+                    goals: analystRate(threat.goalsPerGame), assists: analystRate(threat.assistsPerGame),
+                    shots: analystRate(threat.shotsPerGame),
+                    conversion: analystRate(threat.shotConversion, "%"), count: threat.samples
+                  });
+                return "<li><strong>" + escHtml(head) + "</strong><br>" + escHtml(detail) + "</li>";
+              }).join("") + "</ul>";
+            } else {
+              out += "<p>" + escHtml(tl("Not enough recorded player lines to name reliable threats (at least 2 lines per player).")) + "</p>";
+            }
+          }
+          var defense = analystOpponent.defense;
+          if (defense) {
+            out += "<h4>" + escHtml(tl("Defensive weak point")) + "</h4>";
+            var labels = { goals_against: "Goals conceded per fixture", svpga: "Saves per Goal Allowed (SVPGA)" };
+            if (defense.indicators && defense.indicators.length) {
+              out += '<div class="srw-analysis-table-wrap"><table class="srw-analysis-table"><thead><tr><th>' +
+                escHtml(tl("Indicator")) + "</th><th>" + escHtml(analystOpponent.opponentName || tl("Opponent")) +
+                "</th><th>" + escHtml(tl("League average")) + "</th><th>" + escHtml(tl("Gap vs league")) +
+                "</th></tr></thead><tbody>" + defense.indicators.map(function (item) {
+                  var weakest = item.key === defense.weakest;
+                  return "<tr><td>" + escHtml(tl(labels[item.key] || item.key)) + (weakest
+                    ? ' <strong>(' + escHtml(tl("Weakest")) + ")</strong>" : "") + "</td><td>" +
+                    escHtml(Number(item.value).toFixed(2) + " (" + item.samples + " " + tl("fixtures") + ")") +
+                    "</td><td>" + escHtml(Number(item.league).toFixed(2)) + "</td><td>" +
+                    escHtml((item.gapPercent > 0 ? "+" : "") + Math.round(item.gapPercent) + "% " +
+                      (item.gapPercent > 0 ? tl("worse") : tl("better or equal"))) + "</td></tr>";
+                }).join("") + "</tbody></table></div>";
+              var weakestItem = defense.indicators.filter(function (item) { return item.key === defense.weakest; })[0];
+              out += "<p>" + escHtml(weakestItem
+                ? tl("Weakest defensive indicator: {indicator}, {gap}% worse than the league average over {count} recorded fixtures.", {
+                  indicator: tl(labels[weakestItem.key]).toLowerCase(), gap: Math.round(weakestItem.gapPercent), count: weakestItem.samples
+                })
+                : tl("No defensive indicator is clearly worse than the league average over at least {min} recorded fixtures.", { min: defense.minSamples })) +
+                "</p><p>" + escHtml(tl("Saves per Goal Allowed is saves divided by goals conceded; lower means fewer shots stopped per goal. Saves are not adjusted for shots faced.")) + "</p>";
+            } else {
+              out += "<p>" + escHtml(tl("Not enough recorded data to judge the opponent's defence.")) + "</p>";
+            }
+          }
+          return out;
+        }
         function teamReviewRow(name, period) {
           return "<tr><td>" + escHtml(name) + "</td><td>" +
             escHtml(period.form && period.form.length ? period.form.join("-") : tl("Unavailable")) +
@@ -465,7 +611,7 @@
           teamReviewRow(analystOpponent.opponentName || tl("Opponent"), opponentPeriod) +
           teamReviewRow(tl("Your club"), clubPeriod) +
           "</tbody></table></div><h4>" + escHtml(tl("Recent standout players")) + "</h4>" +
-          analystPlayerTable(players, false) +
+          analystPlayerTable(players, false) + analystOpponentExtras() +
           "<h4>" + escHtml(tl("Key findings")) + "</h4><ul>" +
           keyFindingRows + "</ul></div>";
       }
@@ -901,6 +1047,30 @@
     }
   ];
 
+  // Staff groups start collapsed; the groups you open stay open while you play.
+  var staffGroupsOpen = {};
+
+  function staffGroupSectionHtml(key, title, groupRoles, totalRoles, model) {
+    var open = !!staffGroupsOpen[key];
+    var filled = groupRoles.filter(function (role) {
+      return Array.isArray(role.hired) && role.hired.length > 0;
+    }).length;
+    var bodyId = "srw-staff-group-" + key;
+    return '<section class="srw-staff-group' + (open ? "" : " srw-group-collapsed") +
+      '" data-srw-staff-group="' + escHtml(key) + '">' +
+      '<header class="srw-group-head" data-srw-group-toggle="' + escHtml(key) + '"><h3>' +
+      '<button type="button" class="srw-group-toggle" data-srw-group-toggle="' + escHtml(key) +
+      '" aria-expanded="' + (open ? "true" : "false") + '" aria-controls="' + bodyId + '">' +
+      '<span class="srw-group-chevron" aria-hidden="true"></span><span>' + escHtml(tl(title)) +
+      "</span></button></h3>" +
+      '<span class="srw-group-count">' +
+      escHtml(tl("{n} / {max} roles filled", { n: filled, max: totalRoles })) +
+      "</span></header>" +
+      '<div class="srw-grid" id="' + bodyId + '">' +
+      groupRoles.map(function (role) { return roleCard(role, model); }).join("") +
+      "</div></section>";
+  }
+
   function staffGroupsHtml(roles, model) {
     roles = Array.isArray(roles) ? roles : [];
     var byKey = {};
@@ -917,33 +1087,13 @@
         return true;
       });
       if (!groupRoles.length) return "";
-      var filled = groupRoles.filter(function (role) {
-        return Array.isArray(role.hired) && role.hired.length > 0;
-      }).length;
-      return '<section class="srw-staff-group" data-srw-staff-group="' + escHtml(group.key) + '">' +
-        '<header class="srw-group-head"><h3>' + escHtml(tl(group.title)) + '</h3>' +
-        '<span class="srw-group-count">' +
-        escHtml(tl("{n} / {max} roles filled", { n: filled, max: group.roles.length })) +
-        "</span></header>" +
-        '<div class="srw-grid">' +
-        groupRoles.map(function (role) { return roleCard(role, model); }).join("") +
-        "</div></section>";
+      return staffGroupSectionHtml(group.key, group.title, groupRoles, group.roles.length, model);
     }).filter(Boolean);
     var otherRoles = roles.filter(function (role) {
       return role && role.key && !grouped[role.key];
     });
     if (otherRoles.length) {
-      var otherFilled = otherRoles.filter(function (role) {
-        return Array.isArray(role.hired) && role.hired.length > 0;
-      }).length;
-      groups.push('<section class="srw-staff-group" data-srw-staff-group="other">' +
-        '<header class="srw-group-head"><h3>' + escHtml(tl("Other Staff")) + '</h3>' +
-        '<span class="srw-group-count">' +
-        escHtml(tl("{n} / {max} roles filled", { n: otherFilled, max: otherRoles.length })) +
-        "</span></header>" +
-        '<div class="srw-grid">' +
-        otherRoles.map(function (role) { return roleCard(role, model); }).join("") +
-        "</div></section>");
+      groups.push(staffGroupSectionHtml("other", "Other Staff", otherRoles, otherRoles.length, model));
     }
     return groups.join("");
   }
@@ -1099,6 +1249,9 @@
       "</p></div>" + financialPreferences + "</section>" +
       '<section class="srw-staff-section"><div class="srw-section-head"><div><h2>' + escHtml(tl("Your staff")) +
       '</h2><p>' + escHtml(tl("Manage your specialists and their contracts.")) + "</p></div></div>" +
+      '<div class="srw-group-tools"><button type="button" class="btn sm" data-srw-group-toggle-all="open">' +
+      escHtml(tl("Expand all")) + '</button><button type="button" class="btn sm" data-srw-group-toggle-all="close">' +
+      escHtml(tl("Collapse all")) + "</button></div>" +
       '<div class="srw-staff-groups">' + staffGroups + "</div></section></div></main>";
   }
 
@@ -1452,6 +1605,437 @@
       (metric === "shot_conversion" ? "%" : "");
   }
 
+  // ---- Rating vs. production (value over rating) ----
+  var VOR_MIN_GAMES = 3;
+
+  function analysisValueOverRating(players) {
+    var eligible = players.filter(function (row) {
+      return row.rating != null && Number.isFinite(Number(row.rating)) &&
+        analysisNumber(row.games) >= VOR_MIN_GAMES;
+    });
+    function build(kind) {
+      var list = [];
+      eligible.forEach(function (row) {
+        var y = null;
+        if (kind === "score") y = analysisMetricValue(row, "score_per_game");
+        else {
+          var goals = analysisMetricValue(row, "goals_per_game");
+          var assists = analysisMetricValue(row, "assists_per_game");
+          y = goals != null && assists != null ? goals + assists : null;
+        }
+        if (y != null && Number.isFinite(y)) list.push({ row: row, x: Number(row.rating), y: y });
+      });
+      return list;
+    }
+    var kind = "score";
+    var points = build(kind);
+    if (points.length < 4) {
+      kind = "contributions";
+      points = build(kind);
+    }
+    if (points.length < 4) return null;
+    var n = points.length;
+    var meanX = points.reduce(function (sum, point) { return sum + point.x; }, 0) / n;
+    var meanY = points.reduce(function (sum, point) { return sum + point.y; }, 0) / n;
+    var sxx = 0;
+    var sxy = 0;
+    points.forEach(function (point) {
+      sxx += (point.x - meanX) * (point.x - meanX);
+      sxy += (point.x - meanX) * (point.y - meanY);
+    });
+    if (!(sxx > 0)) return null;
+    var slope = sxy / sxx;
+    var intercept = meanY - slope * meanX;
+    points.forEach(function (point) {
+      point.expected = intercept + slope * point.x;
+      point.delta = point.y - point.expected;
+    });
+    return {
+      kind: kind,
+      label: kind === "score" ? "Score per Recorded Individual Game" : "Goals + assists per game",
+      points: points,
+      slope: slope,
+      intercept: intercept
+    };
+  }
+
+  function analysisVorFormat(model, value) {
+    return String(Number(Number(value).toFixed(model.kind === "score" ? 1 : 2)));
+  }
+
+  function analysisVorSigned(model, value) {
+    var text = analysisVorFormat(model, Math.abs(value));
+    return (value < 0 ? "-" : "+") + text;
+  }
+
+  function analysisVorBounds(model) {
+    var xs = model.points.map(function (point) { return point.x; });
+    var ys = model.points.map(function (point) { return point.y; });
+    var minX = Math.floor(Math.min.apply(null, xs)) - 1;
+    var maxX = Math.ceil(Math.max.apply(null, xs)) + 1;
+    var maxY = Math.max.apply(null, ys.concat([
+      model.intercept + model.slope * maxX,
+      model.intercept + model.slope * minX,
+      0.01
+    ])) * 1.08;
+    return { minX: minX, maxX: maxX, maxY: maxY };
+  }
+
+  function analysisVorLineY(model, bounds, x) {
+    return Math.max(0, Math.min(bounds.maxY, model.intercept + model.slope * x));
+  }
+
+  function analysisValueOverRatingPreview(model, userTeamId) {
+    var bounds = analysisVorBounds(model);
+    var w = 100;
+    var h = 60;
+    function sx(x) { return ((x - bounds.minX) / (bounds.maxX - bounds.minX) * (w - 6) + 3).toFixed(2); }
+    function sy(y) { return (h - 3 - y / bounds.maxY * (h - 6)).toFixed(2); }
+    var dots = model.points.slice().sort(function (a, b) {
+      var aUser = a.row.team && String(a.row.team.id) === String(userTeamId);
+      var bUser = b.row.team && String(b.row.team.id) === String(userTeamId);
+      return Number(aUser) - Number(bUser);
+    }).map(function (point) {
+      var isUser = point.row.team && String(point.row.team.id) === String(userTeamId);
+      return '<circle class="' + (isUser ? "srw-vor-dot-user" : "srw-vor-dot-other") +
+        '" cx="' + sx(point.x) + '" cy="' + sy(point.y) + '" r="1.7"></circle>';
+    }).join("");
+    return '<svg class="srw-vor-preview" viewBox="0 0 ' + w + " " + h + '" role="img" aria-label="' +
+      escHtml(tl("Rating vs. Production")) + '"><line class="srw-vor-line" x1="' +
+      sx(bounds.minX) + '" y1="' + sy(analysisVorLineY(model, bounds, bounds.minX)) +
+      '" x2="' + sx(bounds.maxX) + '" y2="' + sy(analysisVorLineY(model, bounds, bounds.maxX)) +
+      '"></line>' + dots + '</svg><span class="srw-insight-quadrant-axes">' +
+      escHtml(tl("Rating")) + " × " + escHtml(tl(model.label)) +
+      '</span><span class="srw-insight-preview-legend"><span><i class="srw-scatter-dot-user"></i>' +
+      escHtml(tl("Your club")) + '</span><span><i class="srw-scatter-dot-other"></i>' +
+      escHtml(tl("Other clubs")) + "</span></span>";
+  }
+
+  function analysisValueOverRatingChart(model, userTeamId) {
+    var width = 660;
+    var height = 390;
+    var left = 58;
+    var right = 22;
+    var top = 26;
+    var bottom = 54;
+    var plotWidth = width - left - right;
+    var plotHeight = height - top - bottom;
+    var bounds = analysisVorBounds(model);
+    function sx(x) { return left + (x - bounds.minX) / (bounds.maxX - bounds.minX) * plotWidth; }
+    function sy(y) { return top + plotHeight - y / bounds.maxY * plotHeight; }
+    var grid = [0.25, 0.5, 0.75].map(function (fraction) {
+      var x = left + fraction * plotWidth;
+      var y = top + fraction * plotHeight;
+      return '<line class="srw-scatter-grid" x1="' + x.toFixed(1) + '" y1="' + top +
+        '" x2="' + x.toFixed(1) + '" y2="' + (height - bottom) +
+        '"></line><line class="srw-scatter-grid" x1="' + left + '" y1="' + y.toFixed(1) +
+        '" x2="' + (width - right) + '" y2="' + y.toFixed(1) + '"></line>';
+    }).join("");
+    var ticks = [0, 0.5, 1].map(function (fraction) {
+      var x = left + fraction * plotWidth;
+      var y = top + plotHeight - fraction * plotHeight;
+      return '<text class="srw-scatter-tick" x="' + x.toFixed(1) + '" y="' + (height - bottom + 18) +
+        '" text-anchor="middle">' +
+        escHtml(String(Math.round(bounds.minX + fraction * (bounds.maxX - bounds.minX)))) +
+        '</text><text class="srw-scatter-tick" x="' + (left - 8) + '" y="' + (y + 4).toFixed(1) +
+        '" text-anchor="end">' + escHtml(analysisVorFormat(model, bounds.maxY * fraction)) + "</text>";
+    }).join("");
+    var line = '<line class="srw-vor-line" x1="' + sx(bounds.minX).toFixed(1) + '" y1="' +
+      sy(analysisVorLineY(model, bounds, bounds.minX)).toFixed(1) + '" x2="' +
+      sx(bounds.maxX).toFixed(1) + '" y2="' +
+      sy(analysisVorLineY(model, bounds, bounds.maxX)).toFixed(1) + '"></line>';
+    var dots = model.points.slice().sort(function (a, b) {
+      var aUser = a.row.team && String(a.row.team.id) === String(userTeamId);
+      var bUser = b.row.team && String(b.row.team.id) === String(userTeamId);
+      return Number(aUser) - Number(bUser);
+    }).map(function (point) {
+      var isUser = point.row.team && String(point.row.team.id) === String(userTeamId);
+      var details = point.row.player.name + " — " +
+        (point.row.team ? point.row.team.name : tl("Unknown")) + ": " + tl("Rating") + " " +
+        point.x + ", " + tl(model.label) + " " + analysisVorFormat(model, point.y) + ", " +
+        tl("Expected for this rating") + " " + analysisVorFormat(model, point.expected) + " (" +
+        analysisVorSigned(model, point.delta) + ")";
+      return '<circle class="srw-scatter-dot ' +
+        (isUser ? "srw-scatter-dot-user" : "srw-scatter-dot-other") + '" cx="' +
+        sx(point.x).toFixed(1) + '" cy="' + sy(point.y).toFixed(1) + '" r="5" role="img" aria-label="' +
+        escHtml(details) + '"><title>' + escHtml(details) + "</title></circle>";
+    }).join("");
+    return '<section class="srw-analysis-chart"><h2>' + escHtml(tl("Rating vs. Production")) +
+      '</h2><p class="srw-chart-caption">' +
+      escHtml(tl("Each dot is a player. The dashed line is the typical production for a given rating; dots above it produce more than their rating suggests.")) +
+      '</p><svg class="srw-scatter-chart" viewBox="0 0 ' + width + " " + height +
+      '" role="img" aria-label="' + escHtml(tl("Rating vs. Production")) + '">' + grid + ticks + line +
+      dots + '<text class="srw-scatter-tick" x="' + (left + plotWidth / 2) + '" y="' + (height - 8) +
+      '" text-anchor="middle">' + escHtml(tl("Rating")) + '</text><text class="srw-scatter-tick" x="' +
+      left + '" y="' + (top - 10) + '" text-anchor="start">' + escHtml(tl(model.label)) +
+      '</text></svg><div class="srw-scatter-legend"><span><i class="srw-scatter-dot-user"></i>' +
+      escHtml(tl("Your club")) + '</span><span><i class="srw-scatter-dot-other"></i>' +
+      escHtml(tl("Other clubs")) + "</span></div></section>";
+  }
+
+  function analysisValueOverRatingTable(model) {
+    var sorted = model.points.slice().sort(function (a, b) { return b.delta - a.delta; });
+    function rows(list) {
+      return list.map(function (point) {
+        return "<tr><td>" + escHtml(point.row.player.name) + "</td><td>" +
+          escHtml(point.row.team ? point.row.team.name : tl("Unknown")) + "</td><td>" +
+          escHtml(String(point.x)) + "</td><td>" + escHtml(analysisVorFormat(model, point.y)) +
+          "</td><td>" + escHtml(analysisVorFormat(model, point.expected)) + "</td><td>" +
+          escHtml(analysisVorSigned(model, point.delta)) + "</td></tr>";
+      }).join("");
+    }
+    function table(title, list) {
+      if (!list.length) return "";
+      return "<h4>" + escHtml(tl(title)) + '</h4><div class="srw-analysis-table-wrap"><table class="srw-analysis-table"><thead><tr><th>' +
+        escHtml(tl("Player")) + "</th><th>" + escHtml(tl("Club")) + "</th><th>" + escHtml(tl("Rating")) +
+        "</th><th>" + escHtml(tl(model.label)) + "</th><th>" + escHtml(tl("Expected for this rating")) +
+        "</th><th>" + escHtml(tl("Difference")) + "</th></tr></thead><tbody>" + rows(list) +
+        "</tbody></table></div>";
+    }
+    var over = sorted.slice(0, 5).filter(function (point) { return point.delta > 0; });
+    var under = sorted.slice(-5).reverse().filter(function (point) { return point.delta < 0; });
+    return table("Outperforming their rating", over) + table("Below what their rating suggests", under);
+  }
+
+  function analysisValueOverRatingCommentary(model, userTeamId) {
+    var sorted = model.points.slice().sort(function (a, b) { return b.delta - a.delta; });
+    var best = sorted[0];
+    var worst = sorted[sorted.length - 1];
+    var lines = [];
+    if (best.delta > 0) {
+      lines.push(tl("{player} outperforms their rating the most: {actual} against {expected} expected at rating {rating} ({diff}).", {
+        player: best.row.player.name, actual: analysisVorFormat(model, best.y),
+        expected: analysisVorFormat(model, best.expected), rating: best.x,
+        diff: analysisVorSigned(model, best.delta)
+      }));
+    }
+    if (worst.delta < 0 && worst !== best) {
+      lines.push(tl("{player} is furthest below what their rating suggests: {actual} against {expected} expected at rating {rating} ({diff}).", {
+        player: worst.row.player.name, actual: analysisVorFormat(model, worst.y),
+        expected: analysisVorFormat(model, worst.expected), rating: worst.x,
+        diff: analysisVorSigned(model, worst.delta)
+      }));
+    }
+    var club = sorted.filter(function (point) {
+      return point.row.team && String(point.row.team.id) === String(userTeamId);
+    });
+    if (club.length && club[0] !== best && club[0].delta > 0) {
+      lines.push(tl("In your club, {player} gives the most production for their rating ({diff}).", {
+        player: club[0].row.player.name, diff: analysisVorSigned(model, club[0].delta)
+      }));
+    }
+    lines.push(tl("Based on {count} players with a known rating and at least {games} recorded individual games.", {
+      count: model.points.length, games: VOR_MIN_GAMES
+    }));
+    return lines;
+  }
+
+  // ---- Contribution share ----
+  var SHARE_METRICS = [["goals", "Goals"], ["assists", "Assists"], ["saves", "Saves"], ["shots", "Shots"]];
+
+  function analysisShareColor(index) {
+    return "hsl(" + Math.round((index * 137.5) % 360) + " 55% 50%)";
+  }
+
+  function analysisContributionShare(clubRows) {
+    var roster = clubRows.slice().sort(function (a, b) {
+      return String(a.player.name).localeCompare(String(b.player.name));
+    });
+    var colors = {};
+    roster.forEach(function (row, index) { colors[String(row.player.id)] = analysisShareColor(index); });
+    var metrics = [];
+    SHARE_METRICS.forEach(function (entry) {
+      var total = roster.reduce(function (sum, row) { return sum + analysisNumber(row[entry[0]]); }, 0);
+      if (!(total > 0)) return;
+      var segments = roster.filter(function (row) { return analysisNumber(row[entry[0]]) > 0; })
+        .map(function (row) {
+          var value = analysisNumber(row[entry[0]]);
+          return {
+            id: row.player.id, name: row.player.name, value: value,
+            share: value / total * 100, color: colors[String(row.player.id)]
+          };
+        }).sort(function (a, b) { return b.value - a.value || a.name.localeCompare(b.name); });
+      metrics.push({ key: entry[0], label: entry[1], total: total, segments: segments });
+    });
+    if (!metrics.length || roster.length < 2) return null;
+    return { metrics: metrics, roster: roster.map(function (row) {
+      return { id: row.player.id, name: row.player.name, color: colors[String(row.player.id)] };
+    }) };
+  }
+
+  function analysisShareBars(model, compact) {
+    return '<div class="srw-share-bars' + (compact ? " srw-share-compact" : "") + '">' +
+      model.metrics.map(function (metric) {
+        return '<div class="srw-share-row">' + (compact ? "" :
+          '<span class="srw-share-label">' + escHtml(tl(metric.label)) + " <small>(" +
+          escHtml(String(metric.total)) + ")</small></span>") +
+          '<span class="srw-share-bar" role="img" aria-label="' + escHtml(tl(metric.label)) + '">' +
+          metric.segments.map(function (seg) {
+            var title = seg.name + ": " + seg.value + " (" + seg.share.toFixed(1) + "%)";
+            return '<span class="srw-share-seg" style="width:' + seg.share.toFixed(2) +
+              "%;background:" + seg.color + '" title="' + escHtml(title) + '">' +
+              (!compact && seg.share >= 12 ? "<b>" + Math.round(seg.share) + "%</b>" : "") + "</span>";
+          }).join("") + "</span></div>";
+      }).join("") + "</div>";
+  }
+
+  function analysisShareLegend(model) {
+    return '<ul class="srw-share-legend">' + model.roster.map(function (entry) {
+      return '<li><i style="background:' + entry.color + '"></i>' + escHtml(entry.name) + "</li>";
+    }).join("") + "</ul>";
+  }
+
+  function analysisShareCommentary(model) {
+    var ranked = model.metrics.slice().sort(function (a, b) {
+      return b.segments[0].share - a.segments[0].share;
+    });
+    var lines = ranked.slice(0, 2).map(function (metric) {
+      return tl("{player} accounts for {share}% of the club's recorded {metric}.", {
+        player: metric.segments[0].name, share: Math.round(metric.segments[0].share),
+        metric: tl(metric.label)
+      });
+    });
+    return lines;
+  }
+
+  // ---- Win share ----
+  var WIN_SHARE_MIN_WITH = 3;
+  var WIN_SHARE_CAUTION = 5;
+
+  function analysisWinShare(fixtures, clubRows, userTeamId) {
+    var teamKey = String(userTeamId);
+    var eligible = [];
+    (Array.isArray(fixtures) ? fixtures : []).forEach(function (fixture, index) {
+      if (!fixture || !fixture.played) return;
+      var isHome = String(fixture.homeId) === teamKey;
+      var isAway = String(fixture.awayId) === teamKey;
+      if (!isHome && !isAway) return;
+      var homeWins = Number(fixture.homeWins);
+      var awayWins = Number(fixture.awayWins);
+      if (fixture.homeWins == null || fixture.awayWins == null ||
+          !Number.isFinite(homeWins) || !Number.isFinite(awayWins) || homeWins === awayWins) return;
+      var appeared = {};
+      var any = false;
+      (Array.isArray(fixture.games) ? fixture.games : []).forEach(function (game) {
+        if (!game) return;
+        var lines = isHome ? game.homeLines : game.awayLines;
+        (Array.isArray(lines) ? lines : []).forEach(function (line) {
+          if (line && line.id != null) {
+            appeared[String(line.id)] = true;
+            any = true;
+          }
+        });
+      });
+      if (!any) return;
+      eligible.push({
+        order: index, date: String(fixture.date || ""),
+        won: isHome ? homeWins > awayWins : awayWins > homeWins, appeared: appeared
+      });
+    });
+    eligible.sort(function (a, b) { return a.date.localeCompare(b.date) || a.order - b.order; });
+    if (!eligible.length) return null;
+    var clubWins = eligible.filter(function (entry) { return entry.won; }).length;
+    var players = [];
+    var alwaysPlayed = 0;
+    clubRows.forEach(function (row) {
+      var id = String(row.player.id);
+      var first = -1;
+      for (var i = 0; i < eligible.length; i++) {
+        if (eligible[i].appeared[id]) { first = i; break; }
+      }
+      if (first < 0) return;
+      var withN = 0;
+      var withWins = 0;
+      var withoutN = 0;
+      var withoutWins = 0;
+      // Only count series from the player's first recorded appearance for the club onward.
+      for (var j = first; j < eligible.length; j++) {
+        if (eligible[j].appeared[id]) {
+          withN++;
+          if (eligible[j].won) withWins++;
+        } else {
+          withoutN++;
+          if (eligible[j].won) withoutWins++;
+        }
+      }
+      if (withN < WIN_SHARE_MIN_WITH) return;
+      if (!withoutN) {
+        alwaysPlayed++;
+        return;
+      }
+      var withRate = withWins / withN * 100;
+      var withoutRate = withoutWins / withoutN * 100;
+      players.push({
+        row: row, name: row.player.name, withN: withN, withWins: withWins,
+        withoutN: withoutN, withoutWins: withoutWins, withRate: withRate,
+        withoutRate: withoutRate, delta: withRate - withoutRate,
+        limited: withN < WIN_SHARE_CAUTION || withoutN < WIN_SHARE_CAUTION
+      });
+    });
+    if (!players.length) return null;
+    players.sort(function (a, b) { return b.delta - a.delta || a.name.localeCompare(b.name); });
+    return {
+      players: players, alwaysPlayed: alwaysPlayed, sample: eligible.length,
+      clubWinRate: clubWins / eligible.length * 100
+    };
+  }
+
+  function analysisWinShareTrack(delta, maxAbs) {
+    var width = maxAbs > 0 ? Math.min(50, Math.abs(delta) / maxAbs * 50) : 0;
+    return '<span class="srw-ws-track"><span class="srw-ws-fill ' +
+      (delta >= 0 ? "srw-ws-pos" : "srw-ws-neg") + '" style="left:' +
+      (delta >= 0 ? 50 : 50 - width).toFixed(1) + "%;width:" + width.toFixed(1) + '%"></span></span>';
+  }
+
+  function analysisWinShareMaxAbs(model) {
+    return Math.max.apply(null, model.players.map(function (entry) { return Math.abs(entry.delta); }).concat([1]));
+  }
+
+  function analysisWinSharePreview(model) {
+    var maxAbs = analysisWinShareMaxAbs(model);
+    var top = model.players.slice().sort(function (a, b) {
+      return Math.abs(b.delta) - Math.abs(a.delta);
+    }).slice(0, 3);
+    return '<div class="srw-ws-preview">' + top.map(function (entry) {
+      return '<span class="srw-ws-row"><span class="srw-ws-name">' + escHtml(entry.name) + "</span>" +
+        analysisWinShareTrack(entry.delta, maxAbs) + "</span>";
+    }).join("") + '</div><span class="srw-insight-quadrant-axes">' +
+      escHtml(tl("Series win rate with vs. without the player")) + "</span>";
+  }
+
+  function analysisWinShareTable(model) {
+    var maxAbs = analysisWinShareMaxAbs(model);
+    return '<div class="srw-analysis-table-wrap"><table class="srw-analysis-table"><thead><tr><th>' +
+      escHtml(tl("Player")) + "</th><th>" + escHtml(tl("Series win rate when playing")) + "</th><th>" +
+      escHtml(tl("Series win rate when not playing")) + "</th><th>" + escHtml(tl("Difference")) +
+      "</th></tr></thead><tbody>" + model.players.map(function (entry) {
+        return "<tr><td>" + escHtml(entry.name) + (entry.limited
+          ? ' <small title="' + escHtml(tl("Small sample: interpret with caution.")) + '">*</small>' : "") +
+          "</td><td>" + escHtml(Math.round(entry.withRate) + "% (" + entry.withWins + "/" + entry.withN + ")") +
+          "</td><td>" + escHtml(Math.round(entry.withoutRate) + "% (" + entry.withoutWins + "/" + entry.withoutN + ")") +
+          "</td><td>" + analysisWinShareTrack(entry.delta, maxAbs) + " " +
+          escHtml((entry.delta > 0 ? "+" : "") + Math.round(entry.delta) + " " + tl("pts")) +
+          "</td></tr>";
+      }).join("") + "</tbody></table></div>";
+  }
+
+  function analysisWinShareCommentary(model) {
+    function sentence(entry) {
+      return tl("The club wins {withRate}% of recorded series when {player} plays and {withoutRate}% when they do not ({delta} points; {withN} and {withoutN} series).", {
+        player: entry.name, withRate: Math.round(entry.withRate), withoutRate: Math.round(entry.withoutRate),
+        delta: (entry.delta > 0 ? "+" : "") + Math.round(entry.delta),
+        withN: entry.withN, withoutN: entry.withoutN
+      }) + (entry.limited ? " " + tl("Small sample: interpret with caution.") : "");
+    }
+    var lines = [];
+    var best = model.players[0];
+    var worst = model.players[model.players.length - 1];
+    if (best.delta > 0) lines.push(sentence(best));
+    if (worst !== best && worst.delta < 0) lines.push(sentence(worst));
+    if (!lines.length) lines.push(sentence(best));
+    return lines;
+  }
+
   function analysisStatGuideHtml() {
     var rows = [
       ["Player totals", "Games", "Individual game appearances recorded for the season; may include appearances for a previous club after a transfer.", "Use as the sample size for season-wide individual-game rates."],
@@ -1478,6 +2062,9 @@
       ["Per-fixture rates", "Score per Fixture with Recorded Lines", "Player Score divided by fixtures with at least one retained Score line.", "Compares Score per series while making the recorded-line sample explicit."],
       ["Derived player metrics", "Goal Participation% (Recorded Fixtures)", "(Player goals + assists) divided by team goals, using only the same fixtures with complete retained player lines.", "Shows the player's share of their current club's goals in the recorded sample. Coverage is shown beside the value; it is not a full-season rate when fixtures are missing."],
       ["Derived player metrics", "Shot Conversion%", "Player goals divided by player shots, using the available player totals or recorded filtered lines.", "Shows how often shots become goals; useful alongside shots per game to distinguish volume from finishing."],
+      ["Derived player metrics", "Rating vs. Production", "Compares each player's production per individual game (Score, or goals + assists when Score is unavailable) with the typical production for players of the same rating, using a straight-line fit across the displayed group.", "Highlights players who produce more or less than their rating suggests. Only players with a known rating and at least 3 recorded games are included, and it describes the displayed group rather than predicting results."],
+      ["Derived player metrics", "Contribution Share", "A player's share of the club's recorded goals, assists, saves or shots, using season totals for the current roster.", "Shows who carries each part of the team's output; totals can include previous clubs after a transfer."],
+      ["Derived player metrics", "Win Share", "The club's recorded series win rate when a player appears compared with series they did not appear in, counted from the player's first recorded appearance for the club.", "Shows how results differ with and without a player. It is an association, not proof of impact, and small samples are flagged."],
       ["Derived player metrics", "Saves per Goal Allowed (SVPGA)", "Player saves divided by goals conceded by the player's current club in the matching fixture scope.", "Relates a player's saves to team goals allowed. It is not a player-only conceded-goal stat, and transferred players' season saves may cover more than their current club."],
       ["Player finances", "Weekly wage", "The player's current weekly wage.", "Compares current payroll cost; it is not a season average."],
       ["Player finances", "Market value", "The game's estimated player market value, when known.", "Provides a valuation comparison; it is not a transfer fee or asking price."],
@@ -3264,7 +3851,7 @@
       '"><polyline points="' + points + '"></polyline></svg>';
   }
 
-  function analysisData(career, analyst, regionFilter, marketValues) {
+  function analysisData(career, analyst, regionFilter, marketValues, playerRatings) {
     var teams = Array.isArray(career.teams) ? career.teams : [];
     var players = Array.isArray(career.players) ? career.players : [];
     var teamById = {};
@@ -3361,6 +3948,9 @@
         marketValue: marketValues && marketValues[String(player.id)] != null &&
           Number.isFinite(Number(marketValues[String(player.id)]))
           ? Number(marketValues[String(player.id)]) : null,
+        rating: playerRatings && playerRatings[String(player.id)] != null &&
+          Number.isFinite(Number(playerRatings[String(player.id)]))
+          ? Number(playerRatings[String(player.id)]) : null,
         games: analysisNumber(season.games),
         goals: analysisNumber(season.goals),
         assists: analysisNumber(season.assists),
@@ -4011,7 +4601,8 @@
     analysisFixtureId = "all";
     analysisMonth = "all";
     var data = analysisData(
-      career, analyst, analysisRegionId, S.staffRework && S.staffRework.marketValues
+      career, analyst, analysisRegionId, S.staffRework && S.staffRework.marketValues,
+      S.staffRework && S.staffRework.playerRatings
     );
     Object.keys(analysisPlayerFilterStates).forEach(function (context) {
       var state = analysisPlayerFilterState(context);
@@ -5365,6 +5956,82 @@
         "defensive-contribution"
       ));
     }
+    var vorContext = "value-over-rating";
+    var vorPopulation = playerPopulationFor(vorContext);
+    var vorModel = analysisValueOverRating(vorPopulation);
+    if (vorModel) {
+      overviewExtraModels.push({
+        id: "value-over-rating",
+        title: "Rating vs. Production",
+        previewStatus: "Production vs rating",
+        previewHtml: analysisValueOverRatingPreview(vorModel, career.userTeamId),
+        commentary: analysisValueOverRatingCommentary(vorModel, career.userTeamId),
+        note: "Ratings come from the game's own player view, so players whose rating is hidden are excluded. Player-season totals may include previous clubs after a transfer.",
+        detailHtml: playerFilterControl(vorContext, playerFor(vorContext)) +
+          analysisValueOverRatingChart(vorModel, career.userTeamId) +
+          analysisValueOverRatingTable(vorModel)
+      });
+    } else {
+      overviewExtraModels.push(unavailablePlayerInsight(
+        "value-over-rating", "Rating vs. Production", vorContext
+      ));
+    }
+    var shareClubRows = rankedPlayers.filter(function (row) {
+      return row.team && String(row.team.id) === String(career.userTeamId);
+    });
+    var shareModel = analysisContributionShare(shareClubRows);
+    if (shareModel) {
+      overviewExtraModels.push({
+        id: "contribution-share",
+        title: "Contribution Share",
+        previewStatus: "Share of club output",
+        previewHtml: analysisShareBars(shareModel, true),
+        commentary: analysisShareCommentary(shareModel),
+        note: "Uses recorded season totals for your club's current roster. Totals can include games for previous clubs after a transfer, so shares may not add up to the club's whole output.",
+        detailHtml: '<section class="srw-analysis-chart"><h2>' + escHtml(tl("Contribution Share")) +
+          '</h2><p class="srw-chart-caption">' +
+          escHtml(tl("Each bar splits one stat across your club's players. Hover a segment for exact values.")) +
+          "</p>" + analysisShareBars(shareModel, false) + analysisShareLegend(shareModel) + "</section>"
+      });
+    } else {
+      overviewExtraModels.push({
+        id: "contribution-share",
+        title: "Contribution Share",
+        previewStatus: "Limited data",
+        previewHtml: '<span class="srw-insight-preview-empty">' + escHtml(noPlayerDataMessage()) + "</span>",
+        commentary: [noPlayerDataMessage()],
+        detailHtml: '<p class="srw-analysis-note">' + escHtml(noPlayerDataMessage()) + "</p>"
+      });
+    }
+    var winShareModel = analysisWinShare(career.fixtures, shareClubRows, career.userTeamId);
+    if (winShareModel) {
+      overviewExtraModels.push({
+        id: "win-share",
+        title: "Win Share",
+        previewStatus: "Results with vs. without",
+        previewHtml: analysisWinSharePreview(winShareModel),
+        commentary: analysisWinShareCommentary(winShareModel),
+        note: "Counts recorded series with retained player lines for your club, from each player's first recorded appearance. It shows an association, not proof of impact, and also reflects the opposition faced.",
+        detailHtml: '<section class="srw-analysis-chart"><h2>' + escHtml(tl("Win Share")) +
+          '</h2><p class="srw-chart-caption">' +
+          escHtml(tl("Your club's series win rate when each player appears compared with series they missed. Players need at least {n} recorded appearances; * marks a small sample.", { n: WIN_SHARE_MIN_WITH })) +
+          "</p>" + analysisWinShareTable(winShareModel) +
+          '<p class="srw-analysis-note">' + escHtml(tl("{sample} recorded series; club win rate {rate}%.", {
+            sample: winShareModel.sample, rate: Math.round(winShareModel.clubWinRate)
+          })) + (winShareModel.alwaysPlayed
+            ? " " + escHtml(tl("{count} players appeared in every series since their first appearance, so they have no comparison.", { count: winShareModel.alwaysPlayed }))
+            : "") + "</p></section>"
+      });
+    } else {
+      overviewExtraModels.push({
+        id: "win-share",
+        title: "Win Share",
+        previewStatus: "Limited data",
+        previewHtml: '<span class="srw-insight-preview-empty">' + escHtml(tl("Not enough recorded series with player lines to compare results with and without a player.")) + "</span>",
+        commentary: [tl("Not enough recorded series with player lines to compare results with and without a player.")],
+        detailHtml: '<p class="srw-analysis-note">' + escHtml(tl("Not enough recorded series with player lines to compare results with and without a player.")) + "</p>"
+      });
+    }
     var preferences = model.analysisPreferences || {};
     var preferencesContent = '<section class="srw-settings"><div class="srw-settings-head"><h2>' +
       escHtml(tl("Analysis Preferences")) + '</h2><p>' +
@@ -5957,12 +6624,24 @@
 
   document.addEventListener("click", function (event) {
     var target = event.target && event.target.closest
-      ? event.target.closest("[data-srw-analysis-insight-open], [data-srw-analysis-insight-close], [data-srw-analysis-search-choice], [data-srw-analysis-view], [data-srw-hire], [data-srw-upgrade], [data-srw-fire], [data-srw-pay-rent], [data-srw-loan-action], [data-srw-scatter-player-id], [data-srw-scatter-clear], [data-srw-club-scatter-id], [data-srw-club-scatter-clear], [data-srw-table-sort]")
+      ? event.target.closest("[data-srw-group-toggle], [data-srw-group-toggle-all], [data-srw-analysis-insight-open], [data-srw-analysis-insight-close], [data-srw-analysis-search-choice], [data-srw-analysis-view], [data-srw-hire], [data-srw-upgrade], [data-srw-fire], [data-srw-pay-rent], [data-srw-loan-action], [data-srw-scatter-player-id], [data-srw-scatter-clear], [data-srw-club-scatter-id], [data-srw-club-scatter-clear], [data-srw-table-sort]")
       : null;
     if (!target || target.disabled) return;
     event.preventDefault();
     event.stopPropagation();
-    if (target.hasAttribute("data-srw-analysis-insight-open")) {
+    if (target.hasAttribute("data-srw-group-toggle-all")) {
+      var openAll = target.getAttribute("data-srw-group-toggle-all") === "open";
+      Array.prototype.forEach.call(document.querySelectorAll("[data-srw-staff-group]"), function (section) {
+        staffGroupsOpen[section.getAttribute("data-srw-staff-group")] = openAll;
+      });
+      renderPreservingScroll(target);
+    } else if (target.hasAttribute("data-srw-group-toggle")) {
+      var groupKey = target.getAttribute("data-srw-group-toggle");
+      staffGroupsOpen[groupKey] = !staffGroupsOpen[groupKey];
+      renderPreservingScroll(target);
+      var groupButton = document.querySelector('button[data-srw-group-toggle="' + groupKey + '"]');
+      if (groupButton && typeof groupButton.focus === "function") groupButton.focus();
+    } else if (target.hasAttribute("data-srw-analysis-insight-open")) {
       var insightId = target.getAttribute("data-srw-analysis-insight-open");
       if (analysisOverviewModels.some(function (model) { return model.id === insightId; })) {
         analysisInsightOpenId = insightId;
@@ -6426,5 +7105,7 @@
   style.textContent += ".srw-analysis-metric-filter{display:flex;flex-wrap:wrap;gap:8px 14px;padding:10px 12px;margin:12px 0;border:1px solid var(--rule);border-radius:8px}.srw-analysis-metric-filter legend{padding:0 5px;color:var(--text-dim);font-size:max(var(--f-tiny),13px)}.srw-analysis-metric-filter label{display:inline-flex;align-items:center;gap:6px;color:var(--text);font-size:max(var(--f-tiny),13px);cursor:pointer}.srw-analysis-metric-filter input{width:15px;height:15px;accent-color:var(--accent,#5b8def)}";
   style.textContent += ".srw-stat-guide-table{min-width:860px;table-layout:fixed;white-space:normal}.srw-stat-guide-table th,.srw-stat-guide-table td{white-space:normal;vertical-align:top;line-height:1.45}.srw-stat-guide-table th:nth-child(1){width:15%}.srw-stat-guide-table th:nth-child(2){width:23%}.srw-stat-guide-table th:nth-child(3){width:31%}.srw-stat-guide-table th:nth-child(4){width:31%}";
   style.textContent += "@media(max-width:700px){.srw-analysis-insight-grid{grid-template-columns:1fr}.srw-analysis-insight-card{min-height:210px;padding:16px}}";
+  style.textContent += ".srw-vor-preview{display:block;width:100%;height:120px}.srw-vor-dot-user{fill:var(--accent)}.srw-vor-dot-other{fill:none;stroke:var(--text-dim);stroke-width:.6}.srw-vor-line{stroke:var(--text-dim);stroke-width:1.5;stroke-dasharray:5 4;opacity:.8}.srw-share-bars{display:grid;gap:10px}.srw-share-compact{gap:6px;margin:8px 0}.srw-share-row{display:grid;grid-template-columns:minmax(80px,120px) minmax(0,1fr);align-items:center;gap:10px}.srw-share-compact .srw-share-row{grid-template-columns:minmax(0,1fr)}.srw-share-label{font-size:var(--f-small);color:var(--text)}.srw-share-label small{color:var(--text-dim)}.srw-share-bar{display:flex;height:26px;border-radius:6px;overflow:hidden;background:var(--panel-2);border:1px solid var(--rule)}.srw-share-compact .srw-share-bar{height:12px}.srw-share-seg{display:flex;align-items:center;justify-content:center;min-width:2px;color:#fff;font-size:11px;overflow:hidden;border-right:1px solid rgba(0,0,0,.25)}.srw-share-seg b{font-weight:600;text-shadow:0 1px 2px rgba(0,0,0,.45)}.srw-share-legend{display:flex;flex-wrap:wrap;gap:6px 16px;margin:14px 0 0;padding:0;list-style:none;font-size:var(--f-small)}.srw-share-legend i{display:inline-block;width:11px;height:11px;border-radius:3px;margin-right:6px;vertical-align:-1px}.srw-ws-track{position:relative;display:inline-block;width:120px;height:12px;vertical-align:middle;border-radius:6px;background:var(--panel-2);border:1px solid var(--rule)}.srw-ws-track::before{content:'';position:absolute;left:50%;top:-2px;bottom:-2px;width:1px;background:var(--text-dim)}.srw-ws-fill{position:absolute;top:1px;bottom:1px;border-radius:5px}.srw-ws-pos{background:#2e9e5b}.srw-ws-neg{background:var(--danger,#d0503f)}.srw-ws-preview{display:grid;gap:6px;margin:8px 0}.srw-ws-row{display:grid;grid-template-columns:minmax(0,90px) 1fr;align-items:center;gap:8px;font-size:var(--f-tiny)}.srw-ws-row .srw-ws-track{width:100%}.srw-ws-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}";
+  style.textContent += ".srw-group-head[data-srw-group-toggle]{cursor:pointer}.srw-group-head h3{margin:0}.srw-group-toggle{display:inline-flex;align-items:center;gap:9px;margin:0;padding:2px 0;border:0;background:none;color:inherit;font:inherit;font-size:16px;font-weight:inherit;letter-spacing:-.01em;cursor:pointer;text-align:left}.srw-group-toggle:focus-visible{outline:2px solid var(--accent,#35c2ca);outline-offset:3px;border-radius:4px}.srw-group-chevron{display:inline-block;width:8px;height:8px;border-right:2px solid var(--text-dim);border-bottom:2px solid var(--text-dim);transform:rotate(45deg);transition:transform .15s ease;margin:-3px 2px 0 1px}.srw-group-collapsed .srw-group-chevron{transform:rotate(-45deg);margin:0 4px 0 -1px}.srw-group-collapsed .srw-grid{display:none}.srw-group-collapsed .srw-group-head{margin-bottom:0;border-bottom-color:transparent}.srw-group-tools{display:flex;justify-content:flex-end;gap:8px;margin:-6px 0 12px}";
   document.head.appendChild(style);
 })();

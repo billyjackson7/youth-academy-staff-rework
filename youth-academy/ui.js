@@ -81,27 +81,48 @@
       esc(label) + '</span><span class="fac-row-v"><b>' + esc(value) + "</b></span></div></div>";
   }
 
+  function benefitsSpecBonus(data) {
+    if (!data.spec) return null;
+    var definition = (data.specs || []).find(function (item) { return item.id === data.spec.id; });
+    var value = definition && definition.values ? Number(definition.values[data.spec.rank - 1]) : NaN;
+    if (!definition || !isFinite(value)) return null;
+    if (["training_ground", "performance_lab", "second_chance", "residence"].indexOf(data.spec.id) < 0) return null;
+    return { id: data.spec.id, rank: data.spec.rank, name: definition.name, value: value };
+  }
+
   function academyLevelBenefitsHtml(data) {
     var benefits = Array.isArray(data.levelBenefits) ? data.levelBenefits : [];
     if (!benefits.length) return "";
+    var bonus = benefitsSpecBonus(data);
+    var plus = function (text) { return ' <span class="ya-bonus">(' + esc(text) + ")</span>"; };
     var rows = benefits.map(function (benefit) {
+      var slots = esc(benefit.capacity);
+      var chance = esc(Number(benefit.weeklyChancePercent).toFixed(1)) + "%";
+      var gain = "+" + esc(Number(benefit.ratingGain).toFixed(2));
+      var retry = "";
+      if (bonus && bonus.id === "residence") slots += plus("+" + bonus.value);
+      if (bonus && bonus.id === "training_ground") chance += plus("+" + bonus.value + "%");
+      if (bonus && bonus.id === "performance_lab") gain += plus("+" + (bonus.value / 100).toFixed(2));
+      if (bonus && bonus.id === "second_chance") {
+        retry = '<td><span class="ya-bonus">' + esc(Math.round(bonus.value * 100) + "%") + "</span></td>";
+      }
       return '<tr' + (Number(benefit.level) === Number(data.tier) ? ' class="ya-benefit-current"' : "") +
         "><td>" + esc(benefit.level) + "</td><td>" + esc(money(benefit.cost)) +
-        "</td><td>" + esc(benefit.capacity) + "</td><td>" +
-        esc(Number(benefit.weeklyChancePercent).toFixed(1)) + "%</td><td>+" +
-        esc(Number(benefit.ratingGain).toFixed(2)) + "</td><td>" +
-        esc(Number(benefit.retryChance) > 0
-          ? Math.round(Number(benefit.retryChance) * 100) + "%"
-          : tl("No retry")) + "</td></tr>";
+        "</td><td>" + slots + "</td><td>" + chance + "</td><td>" + gain + "</td>" + retry + "</tr>";
     }).join("");
+    var note = bonus
+      ? '<p class="ya-bonus-note">' + esc(tl("Bonuses from your {name} specialisation (Rank {n}) are shown in colour.", {
+        name: tl(bonus.name), n: bonus.rank === 2 ? "II" : "I"
+      })) + "</p>"
+      : "";
     return '<section class="ya-level-benefits"><h3>' + esc(tl("Academy level benefits")) +
-      '</h3><p>' + esc(tl("Academy growth works without a Youth Development Coach. A coach adds its age-banded chance and rating gain. After each successful roll, rolling continues until a failed roll; Levels 9 and 10 can retry failures as shown.")) +
-      '</p><div class="ya-benefits-scroll"><table class="ya-benefits"><thead><tr><th>' +
+      '</h3><p>' + esc(tl("Academy growth works without a Youth Development Coach. A coach adds its age-banded chance and rating gain. After each successful roll, rolling continues until a failed roll; the Second Chance Programme specialisation can retry failed rolls. Specialisations unlock at Level 5, and Rank II at Level 10.")) +
+      '</p>' + note + '<div class="ya-benefits-scroll"><table class="ya-benefits"><thead><tr><th>' +
       esc(tl("Level")) + "</th><th>" + esc(tl("Cost to reach")) + "</th><th>" +
       esc(tl("Youth slots")) + "</th><th>" + esc(tl("Academy chance / week")) +
-      "</th><th>" + esc(tl("Academy gain / success")) + "</th><th>" +
-      esc(tl("Retry chance after failure")) +
-      "</th></tr></thead><tbody>" + rows + "</tbody></table></div></section>";
+      "</th><th>" + esc(tl("Academy gain / success")) + "</th>" +
+      (bonus && bonus.id === "second_chance" ? "<th>" + esc(tl("Retry chance")) + "</th>" : "") +
+      "</tr></thead><tbody>" + rows + "</tbody></table></div></section>";
   }
 
   function academyBuildingCard() {
@@ -243,9 +264,12 @@
       return prospectHtml(report, prospect, data);
     }).join("");
     var scoutTier = ({ bad: "I", mid: "II", best: "III" })[report.scoutTier];
-    var staffDetails = scoutTier
-      ? tl("Scout tier: {tier}", { tier: scoutTier })
-      : tl("No hired scout - standard estimate");
+    var staffDetails = report.openTrials
+      ? tl("Open Trials · Rank {n}", { n: report.openTrials.rank === 2 ? "II" : "I" }) +
+        (report.openTrials.kind === "abroad" ? " · " + tl("Overseas trial") : "")
+      : scoutTier
+        ? tl("Scout tier: {tier}", { tier: scoutTier })
+        : tl("No hired scout - standard estimate");
     if (Number(report.durationMonths) > 0) {
       staffDetails += " · " + tl("{n}-month search", { n: report.durationMonths });
     }
@@ -524,6 +548,188 @@
       "<small>" + esc(description) + "</small></button>";
   }
 
+  function specName(spec) {
+    return tl(spec.name);
+  }
+
+  function specEffectText(id, values, rank) {
+    var value = values && values[rank - 1];
+    if (id === "training_ground") {
+      return tl("+{n} percentage points weekly growth chance for every enrolled prospect.", { n: value });
+    }
+    if (id === "performance_lab") {
+      return tl("+{n} rating on every successful growth roll.", { n: (Number(value) / 100).toFixed(2) });
+    }
+    if (id === "second_chance") {
+      return tl("A failed growth roll has a {n}% chance of one retry.", { n: Math.round(Number(value) * 100) });
+    }
+    if (id === "residence") {
+      return tl("+{n} Academy places in total.", { n: value });
+    }
+    if (id === "open_trials") {
+      var range = Array.isArray(value) ? value : [1, 2];
+      return rank === 1
+        ? tl("Once a season, run a free home trial: {a}-{b} prospects with Tier I scouting odds.", { a: range[0], b: range[1] })
+        : tl("Once a season, run a free home trial ({a}-{b} prospects, Tier II odds), plus one paid overseas trial.", { a: range[0], b: range[1] });
+    }
+    return "";
+  }
+
+  function specCardHtml(spec, data, mode) {
+    var current = data.spec && data.spec.id === spec.id ? data.spec : null;
+    var rank = current ? current.rank : 1;
+    var html = '<article class="ya-spec-card' + (current ? " ya-spec-current" : "") + '"><h4>' + esc(specName(spec)) +
+      (current ? ' <span class="ya-spec-rank">' + esc(tl("Rank {n}", { n: rank === 2 ? "II" : "I" })) + "</span>" : "") + "</h4>";
+    if (current) {
+      html += "<p>" + esc(specEffectText(spec.id, spec.values, rank)) + "</p>";
+      if (rank === 1) {
+        html += '<p class="ya-spec-next">' + esc(tl("Rank II: {effect}", { effect: specEffectText(spec.id, spec.values, 2) })) + "</p>";
+        var canUpgrade = data.tier >= data.specUpgradeTier && !data.rentSuspended;
+        html += '<button type="button" class="btn sm" data-ya-spec-upgrade' + (canUpgrade ? "" : " disabled") + ">" +
+          esc(data.tier >= data.specUpgradeTier
+            ? tl("Upgrade to Rank II for {money}", { money: money(spec.costs[1]) })
+            : tl("Rank II unlocks at Level {n} ({money})", { n: data.specUpgradeTier, money: money(spec.costs[1]) })) + "</button>";
+      } else {
+        html += '<small class="ya-spec-maxed">' + esc(tl("Maximum rank reached.")) + "</small>";
+      }
+      return html + "</article>";
+    }
+    html += "<p>" + esc(tl("Rank I: {effect}", { effect: specEffectText(spec.id, spec.values, 1) })) + "</p>" +
+      '<p class="ya-spec-next">' + esc(tl("Rank II: {effect}", { effect: specEffectText(spec.id, spec.values, 2) })) + "</p>" +
+      "<small>" + esc(tl("Rank I {a} · Rank II upgrade {b}", { a: money(spec.costs[0]), b: money(spec.costs[1]) })) + "</small>";
+    if (mode === "pick") {
+      html += '<button type="button" class="btn sm" data-ya-spec-pick="' + esc(spec.id) + '"' +
+        (data.rentSuspended ? " disabled" : "") + ">" + esc(tl("Choose")) + "</button>";
+    }
+    return html + "</article>";
+  }
+
+  function openTrialsHtml(data) {
+    if (!data.spec || data.spec.id !== "open_trials") return "";
+    var trials = data.openTrials || { used: [], regions: [], abroadCost: 0 };
+    var homeUsed = trials.used.indexOf("home") >= 0;
+    var abroadUsed = trials.used.indexOf("abroad") >= 0;
+    var styles = (data.styles || []).map(function (style) {
+      return '<option value="' + esc(style.id) + '">' + esc(styleLabel(style.id)) + "</option>";
+    }).join("");
+    var html = '<div class="ya-trials"><h4>' + esc(tl("Open Trials")) + '</h4>' +
+      '<label class="ya-trial-style">' + esc(tl("Playstyle")) + '<select data-ya-trial-style>' + styles + "</select></label>" +
+      '<div class="ya-trial-row"><div class="ya-trial-text"><b>' + esc(tl("Home trial")) + "</b><small>" +
+      esc(tl("Free · once per season · prospects from your own region")) + '</small></div><span aria-hidden="true"></span>' +
+      '<button type="button" class="btn primary" data-ya-trials-run="home"' +
+      (homeUsed || data.rentSuspended ? " disabled" : "") + ">" +
+      esc(homeUsed ? tl("Already run this season") : tl("Run home trial")) + "</button></div>";
+    if (data.spec.rank >= 2) {
+      var regionList = trials.regions || [];
+      var regions = regionList.map(function (region) {
+        return '<option value="' + esc(region.id) + '">' + esc(region.name) + "</option>";
+      }).join("");
+      var cantAfford = Number(data.budget) < Number(trials.abroadCost);
+      html += '<div class="ya-trial-row"><div class="ya-trial-text"><b>' + esc(tl("Overseas trial")) + "</b><small>" +
+        esc(tl("Once per season · scouts a region other than your own")) + "</small></div>" +
+        "<label>" + esc(tl("Destination region")) + '<select data-ya-trial-region>' + regions + "</select></label>" +
+        '<button type="button" class="btn primary" data-ya-trials-run="abroad"' +
+        (abroadUsed || cantAfford || !regionList.length || data.rentSuspended ? " disabled" : "") + ">" +
+        esc(abroadUsed ? tl("Already run this season") : tl("Run overseas trial for {money}", { money: money(trials.abroadCost) })) +
+        "</button></div>";
+    }
+    return html + "</div>";
+  }
+
+  function specSectionHtml(data) {
+    var specs = Array.isArray(data.specs) ? data.specs : [];
+    if (!specs.length) return "";
+    var html = '<section class="ya-specs"><h3>' + esc(tl("Specialisation")) + "</h3>";
+    if (data.spec) {
+      var current = specs.find(function (spec) { return spec.id === data.spec.id; });
+      html += "<p>" + esc(tl("Your Academy's specialisation.")) + '</p><div class="ya-spec-grid">' +
+        (current ? specCardHtml(current, data, "current") : "") + "</div>" + openTrialsHtml(data) + specSwitchHtml(data);
+    } else {
+      var unlocked = data.tier >= data.specUnlockTier;
+      html += "<p>" + esc(unlocked
+        ? tl("Choose one specialisation. You can switch later for a fee, once per season; Rank II becomes available at Level {n}.", { n: data.specUpgradeTier })
+        : tl("Specialisations unlock at Academy Level {n}. You will be able to choose one specialisation.", { n: data.specUnlockTier })) +
+        '</p><div class="ya-spec-grid">' + specs.map(function (spec) {
+          return specCardHtml(spec, data, unlocked ? "pick" : "preview");
+        }).join("") + "</div>";
+    }
+    return html + "</section>";
+  }
+
+  function specSwitchBlockReason(data) {
+    if (data.specSwitchedThisSeason) {
+      return tl("You have already changed your specialisation this season. You can change it again when the next season starts.");
+    }
+    if (data.rentSuspended) return tl("Switching is blocked while the Academy is suspended for unpaid rent.");
+    if (Number(data.specSwitchBlockedPlaces) > 0) {
+      return tl("Free up {n} Academy places before switching away from Residence.", { n: data.specSwitchBlockedPlaces });
+    }
+    return "";
+  }
+
+  function specSwitchHtml(data) {
+    var specs = Array.isArray(data.specs) ? data.specs : [];
+    if (!data.spec || data.tier < data.specUnlockTier) return "";
+    var cost = Number(data.specSwitchCost) || 0;
+    var reason = specSwitchBlockReason(data);
+    var cards = specs.filter(function (spec) { return spec.id !== data.spec.id; }).map(function (spec) {
+      return '<article class="ya-spec-card"><h4>' + esc(specName(spec)) + "</h4><p>" +
+        esc(tl("Rank I: {effect}", { effect: specEffectText(spec.id, spec.values, 1) })) +
+        '</p><button type="button" class="btn sm" data-ya-spec-switch="' + esc(spec.id) + '"' +
+        (reason ? " disabled" : "") + ">" + esc(tl("Switch for {money}", { money: money(cost) })) + "</button></article>";
+    }).join("");
+    return '<details class="ya-spec-switch"><summary>' + esc(tl("Change specialisation")) + "</summary><p>" +
+      esc(tl("Switching costs {money} and can be done once per season. The new specialisation starts at Rank I; ranks bought for the old one are not refunded.", { money: money(cost) })) +
+      "</p>" + (reason ? '<p class="ya-spec-blocked">' + esc(reason) + "</p>" : "") +
+      '<div class="ya-spec-grid">' + cards + "</div></details>";
+  }
+
+  function specPromptHtml(data, mode) {
+    var switching = String(mode).indexOf("spec-switch:") === 0;
+    var upgrade = mode === "spec-upgrade";
+    var id = upgrade ? (data.spec && data.spec.id) : switching ? String(mode).slice(12) : String(mode).slice(5);
+    var spec = (data.specs || []).find(function (item) { return item.id === id; });
+    if (!spec) return "";
+    if (switching ? (!data.spec || data.spec.id === id || data.tier < data.specUnlockTier)
+      : upgrade ? (!data.spec || data.spec.rank >= 2 || data.tier < data.specUpgradeTier)
+      : (data.spec || data.tier < data.specUnlockTier)) return "";
+    var rank = upgrade ? 2 : 1;
+    var cost = Number(switching ? data.specSwitchCost : spec.costs[rank - 1]) || 0;
+    var budget = Number(data.budget) || 0;
+    var reason = switching ? specSwitchBlockReason(data) : "";
+    var affordable = budget >= cost && !data.rentSuspended && !reason;
+    var currentSpec = switching ? (data.specs || []).find(function (item) { return item.id === data.spec.id; }) : null;
+    var row = function (label, value) {
+      return '<div class="ya-modal-row"><span>' + esc(label) + "</span><b>" + esc(value) + "</b></div>";
+    };
+    var rows = row(tl("Cost"), money(cost));
+    if (switching) {
+      rows += row(tl("Current"), currentSpec ? specName(currentSpec) + " · " + tl("Rank {n}", { n: data.spec.rank === 2 ? "II" : "I" }) : "") +
+        row(tl("New"), specName(spec) + " · " + tl("Rank {n}", { n: "I" }));
+    }
+    rows += row(tl("Effect"), specEffectText(spec.id, spec.values, rank)) + row(tl("Club budget"), money(budget));
+    if (affordable) rows += row(tl("Budget after purchase"), money(budget - cost));
+    var notes = '<p class="ya-modal-note">' + esc(switching
+      ? tl("The new specialisation starts at Rank I. Ranks you bought for {name} are lost and not refunded. You can switch once per season. Specialisation fees do not change your monthly rent.", { name: currentSpec ? specName(currentSpec) : "" })
+      : upgrade
+        ? tl("Specialisation fees do not change your monthly rent.")
+        : tl("Fees are not refunded. You can switch specialisation later for {money} (once per season). Specialisation fees do not change your monthly rent.", { money: money(data.specSwitchCost) })) + "</p>";
+    if (reason) notes += '<p class="ya-modal-note ya-spec-blocked">' + esc(reason) + "</p>";
+    if (Number(data.engineerDiscount) > 0) {
+      notes += '<p class="ya-modal-note">' + esc(tl("The Engineer discount is already included in these prices.")) + "</p>";
+    }
+    var label = affordable
+      ? tl(switching ? "Switch for {money}" : upgrade ? "Upgrade for {money}" : "Choose for {money}", { money: money(cost) })
+      : (reason ? tl("Switching unavailable") : tl("Not enough money ({money})", { money: money(cost) }));
+    return '<div class="ya-modal-back" data-ya-modal-back><div class="ya-modal" role="dialog" aria-modal="true"><h3>' +
+      esc(switching ? tl("Switch to {name}?", { name: specName(spec) })
+        : upgrade ? tl("Upgrade {name} to Rank II?", { name: specName(spec) }) : tl("Choose {name}?", { name: specName(spec) })) +
+      '</h3><div class="ya-modal-rows">' + rows + "</div>" + notes +
+      '<div class="ya-modal-actions"><button type="button" class="btn" data-ya-modal-cancel>' + esc(tl("Cancel")) +
+      '</button><button type="button" class="fac-buy" data-ya-modal-confirm' + (affordable ? "" : " disabled") + ">" +
+      esc(label) + "</button></div></div></div>";
+  }
+
   function academyManagementPanel() {
     var data = academy();
     if (!data || !data.tier || !academyPanelOpen) return "";
@@ -591,7 +797,7 @@
         ? '<div class="ya-notice">' + esc(tl("The Youth Academy is suspended: Academy rent has been unpaid for {n} months ({money} owed). Prospect development, new searches and upgrades resume once it is paid (Staff > Pay now).", {
           n: data.rentMissedMonths, money: money(data.rentArrears)
         })) + "</div>"
-        : "") + academyLevelBenefitsHtml(data) +
+        : "") + specSectionHtml(data) + academyLevelBenefitsHtml(data) +
       '<div class="ya-assign-form"><label class="ya-country-picker">' + esc(tl("Search countries")) +
       '<input type="search" data-ya-country autocomplete="off" value="' + esc(countrySearchText) +
       '" placeholder="' + esc(tl("Type a country name")) + '"><div class="ya-country-list" data-ya-country-list role="listbox">' +
@@ -813,6 +1019,7 @@
     var data = academy();
     var mode = purchasePromptMode;
     if (!data || !mode) return "";
+    if (mode === "spec-upgrade" || String(mode).indexOf("spec:") === 0 || String(mode).indexOf("spec-switch:") === 0) return specPromptHtml(data, mode);
     var upgrade = mode === "upgrade";
     if (upgrade ? (!data.tier || data.tier >= 10) : data.tier > 0) return "";
     var cost = Number(upgrade ? data.nextUpgradeCost : data.initialCost) || 0;
@@ -839,6 +1046,12 @@
     }
     if (!upgrade && data.staffReworkEnabled && !(data.scouts || []).length) {
       notes += '<p class="ya-modal-note">' + esc(tl("Hire a Scout in Staff Rework to start scouting once it is built.")) + "</p>";
+    }
+    if (upgrade && data.tier + 1 === data.specUnlockTier) {
+      notes += '<p class="ya-modal-note">' + esc(tl("Level {n} unlocks one specialisation.", { n: data.specUnlockTier })) + "</p>";
+    }
+    if (upgrade && data.tier + 1 === data.specUpgradeTier) {
+      notes += '<p class="ya-modal-note">' + esc(tl("Level {n} unlocks the Rank II upgrade of your specialisation.", { n: data.specUpgradeTier })) + "</p>";
     }
     var label = affordable
       ? tl(upgrade ? "Upgrade for {money}" : "Build for {money}", { money: money(cost) })
@@ -877,9 +1090,17 @@
     var mode = purchasePromptMode;
     if (!mode) return;
     closePurchasePrompt();
-    runAction({ op: mode }, function () {
-      if (mode === "buy") academyPanelOpen = true;
-    });
+    if (mode === "spec-upgrade") {
+      runAction({ op: "spec-upgrade" });
+    } else if (String(mode).indexOf("spec-switch:") === 0) {
+      runAction({ op: "spec-switch", spec: String(mode).slice(12) });
+    } else if (String(mode).indexOf("spec:") === 0) {
+      runAction({ op: "spec-choose", spec: String(mode).slice(5) });
+    } else {
+      runAction({ op: mode }, function () {
+        if (mode === "buy") academyPanelOpen = true;
+      });
+    }
   }
 
   function runAction(payload, done) {
@@ -899,6 +1120,16 @@
         showToast(tl("Youth Academy built."));
       } else if (payload.op === "upgrade") {
         showToast(tl("Youth Academy upgraded to Level {n}.", { n: result.tier }));
+      } else if (payload.op === "spec-choose") {
+        showToast(tl("Specialisation chosen: {name}.", { name: tl(((S.youthAcademy && S.youthAcademy.spec) || {}).name || "") }));
+      } else if (payload.op === "spec-switch") {
+        showToast(tl("Specialisation switched to {name}.", { name: tl(((S.youthAcademy && S.youthAcademy.spec) || {}).name || "") }));
+      } else if (payload.op === "spec-upgrade") {
+        showToast(tl("Specialisation upgraded to Rank II."));
+      } else if (payload.op === "trials") {
+        showToast(result.prospects === 1
+          ? tl("Open Trials found 1 prospect. Review it in the Academy reports.")
+          : tl("Open Trials found {n} prospects. Review them in the Academy reports.", { n: result.prospects }));
       } else if (payload.op === "sign" && result.player) {
         showToast(tl("Youth player signed: {name}.", { name: result.player.name }));
       } else if (payload.op === "loan-accept" && result.loan) {
@@ -1080,6 +1311,42 @@
       openPurchasePrompt("buy");
       return;
     }
+    var specPick = event.target && event.target.closest ? event.target.closest("[data-ya-spec-pick]") : null;
+    if (specPick && !specPick.disabled && academy() && academy().tier) {
+      event.preventDefault();
+      event.stopPropagation();
+      openPurchasePrompt("spec:" + specPick.getAttribute("data-ya-spec-pick"));
+      return;
+    }
+    var specSwitch = event.target && event.target.closest ? event.target.closest("[data-ya-spec-switch]") : null;
+    if (specSwitch && !specSwitch.disabled && academy() && academy().tier) {
+      event.preventDefault();
+      event.stopPropagation();
+      openPurchasePrompt("spec-switch:" + specSwitch.getAttribute("data-ya-spec-switch"));
+      return;
+    }
+    var specUpgrade = event.target && event.target.closest ? event.target.closest("[data-ya-spec-upgrade]") : null;
+    if (specUpgrade && !specUpgrade.disabled && academy() && academy().tier) {
+      event.preventDefault();
+      event.stopPropagation();
+      openPurchasePrompt("spec-upgrade");
+      return;
+    }
+    var trialsRun = event.target && event.target.closest ? event.target.closest("[data-ya-trials-run]") : null;
+    if (trialsRun && !trialsRun.disabled) {
+      event.preventDefault();
+      event.stopPropagation();
+      var trialKind = trialsRun.getAttribute("data-ya-trials-run");
+      var trialStyle = document.querySelector("[data-ya-trial-style]");
+      var trialRegion = document.querySelector("[data-ya-trial-region]");
+      runAction({
+        op: "trials",
+        kind: trialKind,
+        playstyle: trialStyle ? trialStyle.value : "any",
+        region: trialKind === "abroad" && trialRegion ? trialRegion.value : undefined
+      });
+      return;
+    }
     var upgradeButton = event.target && event.target.closest ? event.target.closest("[data-ya-squad-upgrade]") : null;
     if (upgradeButton && !upgradeButton.disabled && academy() && academy().tier) {
       event.preventDefault();
@@ -1236,5 +1503,23 @@
     ".ya-modal-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:8px 12px;border-bottom:1px solid var(--rule);font-size:var(--f-small)}.ya-modal-row:last-child{border-bottom:0}.ya-modal-row span{color:var(--text-dim)}" +
     ".ya-modal .ya-modal-note{margin:12px 0 0;font-size:var(--f-tiny)}" +
     ".ya-modal-actions{display:flex;justify-content:flex-end;gap:10px;margin-top:18px}.ya-modal-actions .fac-buy{width:auto;flex:1 1 auto}.ya-upgrade-btn{margin-top:2px}";
+  style.textContent += ".ya-specs{margin:12px 0;padding:14px 16px;border:1px solid var(--rule);border-radius:10px;background:var(--panel-2)}" +
+    ".ya-specs h3{margin:0 0 4px}.ya-specs>p{margin:0 0 10px;color:var(--text-dim);font-size:var(--f-small)}" +
+    ".ya-spec-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:10px}" +
+    ".ya-spec-card{display:flex;flex-direction:column;gap:6px;padding:12px;border:1px solid var(--rule);border-radius:8px;background:var(--panel)}" +
+    ".ya-spec-card h4{margin:0;font-size:14px}.ya-spec-card p{margin:0;font-size:var(--f-small)}.ya-spec-card small{color:var(--text-dim)}" +
+    ".ya-spec-card .btn{align-self:flex-start;margin-top:auto}.ya-spec-next{color:var(--text-dim)}" +
+    ".ya-spec-current{border-color:var(--accent,#35c2ca)}.ya-spec-rank{font-weight:600;font-size:var(--f-tiny);color:var(--accent,#35c2ca);margin-left:6px}" +
+    ".ya-trials{margin-top:12px;padding:14px;border:1px solid var(--rule);border-radius:9px;background:var(--panel);display:flex;flex-direction:column;gap:12px}" +
+    ".ya-trials h4{margin:0}" +
+    ".ya-trials label{display:flex;flex-direction:column;gap:5px;font-size:max(var(--f-tiny),13px);color:var(--text-dim)}" +
+    ".ya-trials select{box-sizing:border-box;width:100%;min-width:0;padding:8px 9px;border:1px solid var(--rule);border-radius:7px;background:var(--panel);color:var(--text);font:inherit}" +
+    ".ya-trial-style{max-width:280px}" +
+    ".ya-trial-row{display:grid;grid-template-columns:minmax(0,1fr) minmax(160px,240px) auto;gap:10px;align-items:end;padding:12px;border:1px solid var(--rule);border-radius:8px;background:var(--panel-2)}" +
+    ".ya-trial-text{display:flex;flex-direction:column;gap:3px;min-width:0}.ya-trial-text b{font-size:var(--f-small)}.ya-trial-text small{color:var(--text-dim);font-size:max(var(--f-tiny),13px)}" +
+    ".ya-trial-row .btn{white-space:nowrap}" +
+    ".ya-bonus{color:var(--accent,#35c2ca);font-weight:600;white-space:nowrap}.ya-bonus-note{margin:0 0 8px;color:var(--text-dim);font-size:max(var(--f-tiny),13px)}" +
+    "@media(max-width:700px){.ya-trial-row{grid-template-columns:1fr}.ya-trial-style{max-width:none}}";
+  style.textContent += ".ya-spec-switch{margin-top:12px;padding-top:10px;border-top:1px solid var(--rule)}.ya-spec-switch summary{cursor:pointer;font-weight:600;font-size:var(--f-small)}.ya-spec-switch>p{margin:8px 0;color:var(--text-dim);font-size:var(--f-small)}.ya-spec-switch .ya-spec-grid{margin-top:10px}.ya-spec-blocked{color:var(--danger,#d0503f)!important}";
   document.head.appendChild(style);
 })();
