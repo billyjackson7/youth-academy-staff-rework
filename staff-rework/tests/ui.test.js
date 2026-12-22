@@ -2338,8 +2338,8 @@ test("Financial Preferences expose all budget policies only when a Director is h
 
   const locked = render({ roles: [], financialPreferencesUnlocked: false }).html;
   assert.match(locked, /Hire a Financial Director to unlock Financial Preferences/);
-  assert.doesNotMatch(locked, /data-srw-setting="autoManageFinances"/);
-  assert.doesNotMatch(locked, /data-srw-setting="autoPayArrears"/);
+  assert.match(locked, /data-srw-setting="autoManageFinances" disabled/);
+  assert.match(locked, /data-srw-setting="autoPayArrears" disabled/);
 });
 
 test("a full roster of Tier III scouts only offers the fire action", () => {
@@ -2611,12 +2611,14 @@ test("the hired Playstyle Coach exposes its saved focus selector", () => {
       { id: "anticipate", name: "Anticipate" }
     ],
     roles: [role("playstyle_coach", "Playstyle Coach", 1, [
-      { id: 1, name: "Rae Sullivan", tier: "mid", tierLabel: "Tier II", wage: 300 }
+      { id: 1, name: "Rae Sullivan", tier: "mid", tierLabel: "Tier II", wage: 300, specialism: "bruiser" }
     ], TIERS)]
   }).html;
 
   assert.match(html, /data-srw-playstyle-focus/);
   assert.match(html, /<option value="anticipate" selected>Anticipate<\/option>/);
+  // The focus option matching the coach's style specialty is tagged.
+  assert.match(html, /<option value="bruiser">Bruiser \(Specialty\)<\/option>/);
 });
 
 test("multi-slot staff cards span the layout and keep each member in its own grid row", () => {
@@ -3024,4 +3026,798 @@ test("Notifications Staff Reports tab displays an empty state without reports", 
   });
 
   assert.match(rendered.inboxPaneHtml(), /No staff reports yet\./);
+});
+
+test("Phase A UI renders contract status colour, severance, renewal controls, and season selector", () => {
+  const rendered = render({
+    budget: 50000,
+    weeklyWageRoom: 50000,
+    roles: [{
+      key: "engineer",
+      name: "Engineer",
+      summary: "Discounts",
+      max: 1,
+      hired: [{
+        id: 7,
+        role: "engineer",
+        roleName: "Engineer",
+        name: "Pavel Rios",
+        tier: "bad",
+        tierLabel: "Tier I",
+        wage: 4500,
+        contractEnd: "2026-09-06",
+        daysRemaining: 5,
+        renewalOpen: true,
+        renewalAskingWage: 4500,
+        severance: 100000
+      }],
+      tiers: [
+        { key: "bad", label: "Tier I", wage: 4500, fee: 0, unlocked: true, desc: "15% off" },
+        { key: "mid", label: "Tier II", wage: 10000, fee: 0, unlocked: true, desc: "25% off" }
+      ]
+    }]
+  });
+
+  assert.match(rendered.html, /srw-contract-critical/);
+  assert.match(rendered.html, /Contract ends 2026-09-06/);
+  assert.match(rendered.html, /Severance if fired: \$100,000/);
+  assert.match(rendered.html, /data-srw-fire="7" disabled/);
+  assert.match(rendered.html, /data-srw-renew="7"/);
+  assert.match(rendered.html, /data-srw-renew-seasons="7"/);
+  assert.match(rendered.html, /data-srw-contract-seasons="engineer"/);
+
+  const renewBtn = {
+    disabled: false,
+    hasAttribute: (attr) => attr === "data-srw-renew",
+    getAttribute: (attr) => attr === "data-srw-renew" ? "7" : null,
+    closest: (sel) => sel.indexOf("[data-srw-renew]") >= 0 ? renewBtn : null
+  };
+  rendered.listeners.click[2]({
+    target: renewBtn,
+    preventDefault: () => {},
+    stopPropagation: () => {}
+  });
+  assert.deepEqual(JSON.parse(JSON.stringify(rendered.hubCalls[0])), ["staff-rework", "staff", { op: "renew", id: 7, seasons: 2 }]);
+});
+
+test("market candidates render in the hire form with terms and listing details", () => {
+  const rendered = render({
+    budget: 1000000,
+    totalWage: 0,
+    monthlyRent: 0,
+    rentArrears: 0,
+    facilityBanUntil: null,
+    autoTrainUnlocked: false,
+    autoTrainEnabled: false,
+    autoFill: true,
+    skipCapped: false,
+    trainingStrategy: "random",
+    roles: [role("engineer", "Engineer", 1, [], TIERS.map((tier) => Object.assign({}, tier)))]
+  });
+  rendered.sandbox.S.staffRework.roles[0].candidates = [
+    {
+      id: 41, name: "Mila Novak", tier: "bad", tierLabel: "Tier I",
+      attributes: { organisation: 12 }, personalFactor: 1, specialism: "Youth Development",
+      wage: 160, fee: 0, listedOn: "2026-09-02", formerStaff: false,
+      requiredFacilityTier: 0, requiredFacilityTierName: "None", unlocked: true
+    },
+    {
+      id: 42, name: "Andrei Costa", tier: "mid", tierLabel: "Tier II",
+      attributes: { organisation: 15 }, personalFactor: 1, specialism: null,
+      wage: 320, fee: 25000, listedOn: "2026-09-05", formerStaff: true,
+      requiredFacilityTier: 0, requiredFacilityTierName: "None", unlocked: true
+    }
+  ];
+  const html = rendered.sandbox.tabInnerHtml();
+
+  assert.match(html, /<span>Candidate<\/span>/);
+  assert.match(html, /data-srw-candidate="engineer"/);
+  assert.match(html, /value="41"[^>]*data-tier="bad"[^>]*data-name="Mila Novak"[^>]*data-wage="160"/);
+  assert.match(html, /Mila Novak - Tier I - Organisation: 12 - Specialty: Youth Development - \$160 weekly - listed 2026-09-02/);
+  assert.match(html, /value="42"[^>]*data-tier="mid"/);
+  assert.match(html, /Andrei Costa - Tier II - Organisation: 15 - \$25,000 signing fee \/ \$320 weekly - listed 2026-09-05/);
+});
+
+test("roles without market candidates keep the legacy hire form", () => {
+  const html = render({
+    budget: 0,
+    totalWage: 0,
+    monthlyRent: 0,
+    rentArrears: 0,
+    facilityBanUntil: null,
+    autoTrainUnlocked: true,
+    autoTrainEnabled: false,
+    autoFill: true,
+    skipCapped: false,
+    trainingStrategy: "random",
+    roles: [role("mental_coach", "Mental Coach", 1, [], TIERS)]
+  }).html;
+  assert.doesNotMatch(html, /data-srw-candidate/);
+  assert.match(html, /Hire Mental Coach/);
+});
+
+test("selecting a market candidate relabels the hire button and hire sends the listing", () => {
+  const rendered = render({
+    budget: 1000000,
+    totalWage: 0,
+    monthlyRent: 0,
+    rentArrears: 0,
+    facilityBanUntil: null,
+    autoTrainUnlocked: false,
+    autoTrainEnabled: false,
+    autoFill: true,
+    skipCapped: false,
+    trainingStrategy: "random",
+    roles: [role("engineer", "Engineer", 1, [], TIERS.map((tier) => Object.assign({}, tier)))]
+  });
+  rendered.sandbox.S.staffRework.roles[0].candidates = [{
+    id: 41, name: "Mila Novak", tier: "bad", tierLabel: "Tier I",
+    attributes: {}, personalFactor: 1, specialism: null,
+    wage: 160, fee: 0, listedOn: "2026-09-02", formerStaff: false,
+    requiredFacilityTier: 0, requiredFacilityTierName: "None", unlocked: true
+  }];
+
+  const hireBtn = {
+    textContent: "Hire Engineer",
+    disabled: true,
+    title: "",
+    hasAttribute: (attr) => attr === "data-srw-replace",
+    getAttribute: (attr) => attr === "data-srw-current-wage" ? "0"
+      : attr === "data-srw-current-tier" ? "" : null
+  };
+  const select = {
+    value: "41",
+    selectedIndex: 0,
+    options: [{
+      getAttribute: (attr) => attr === "data-tier" ? "bad"
+        : attr === "data-name" ? "Mila Novak"
+        : attr === "data-wage" ? "160" : null
+    }],
+    matches: (selector) => selector === "[data-srw-candidate]",
+    getAttribute: (attr) => attr === "data-srw-candidate" ? "engineer" : null,
+    closest: () => ({ querySelector: (selector) => selector === "[data-srw-hire]" ? hireBtn : null })
+  };
+  rendered.listeners.change.forEach((listener) => listener({ target: select }));
+
+  assert.equal(hireBtn.textContent, "Replace with Mila Novak (Tier I)");
+  assert.equal(hireBtn.disabled, false);
+
+  const tierInput = { value: "bad" };
+  const nameInput = { value: "" };
+  const seasonsInput = { value: "2" };
+  rendered.sandbox.document.querySelector = (selector) => {
+    if (selector === '[data-srw-tier="engineer"]') return tierInput;
+    if (selector === '[data-srw-name="engineer"]') return nameInput;
+    if (selector === '[data-srw-contract-seasons="engineer"]') return seasonsInput;
+    if (selector === '[data-srw-candidate="engineer"]') return select;
+    return null;
+  };
+  const hireTarget = {
+    disabled: false,
+    hasAttribute: (attr) => attr === "data-srw-hire",
+    getAttribute: (attr) => attr === "data-srw-hire" ? "engineer" : null
+  };
+  rendered.listeners.click.forEach((listener) => listener({
+    target: { closest: (selector) => selector.indexOf("[data-srw-hire]") >= 0 ? hireTarget : null },
+    preventDefault: () => {},
+    stopPropagation: () => {}
+  }));
+  assert.deepEqual(JSON.parse(JSON.stringify(rendered.hubCalls[0])), [
+    "staff-rework", "staff", { op: "hire", role: "engineer", tier: "bad", name: "", listingId: 41, seasons: 2 }
+  ]);
+});
+
+test("candidate listings replace the tier dropdown as the single hiring control", () => {
+  const rendered = render({
+    budget: 1000000,
+    totalWage: 0,
+    monthlyRent: 0,
+    rentArrears: 0,
+    facilityBanUntil: null,
+    autoTrainUnlocked: false,
+    autoTrainEnabled: false,
+    autoFill: true,
+    skipCapped: false,
+    trainingStrategy: "random",
+    roles: [role("engineer", "Engineer", 1, [], TIERS.map((tier) => Object.assign({}, tier)))]
+  });
+  rendered.sandbox.S.staffRework.roles[0].candidates = [
+    {
+      id: 41, name: "Mila Novak", tier: "bad", tierLabel: "Tier I",
+      attributes: { organisation: 12 }, personalFactor: 1, specialism: null,
+      wage: 160, fee: 0, listedOn: "2026-09-02", formerStaff: false,
+      requiredFacilityTier: 0, requiredFacilityTierName: "None", unlocked: true
+    },
+    {
+      id: 42, name: "Andrei Costa", tier: "mid", tierLabel: "Tier II",
+      attributes: {}, personalFactor: 1, specialism: null,
+      wage: 320, fee: 0, listedOn: "2026-09-05", formerStaff: false,
+      requiredFacilityTier: 0, requiredFacilityTierName: "None", unlocked: true
+    }
+  ];
+  const html = rendered.sandbox.tabInnerHtml();
+
+  // The candidate dropdown is the only hiring control; the tier dropdown is hidden.
+  assert.match(html, /data-srw-candidate="engineer"/);
+  assert.doesNotMatch(html, /data-srw-tier="engineer"/);
+  // The hire button and effect preview follow the first listed candidate.
+  assert.match(html, />Hire Mila Novak<\/button>/);
+  assert.match(html, /data-srw-effect="engineer"><b>Selected tier effect<\/b>Tier I effect\./);
+});
+
+test("the tier dropdown remains as a fallback when no candidates are listed", () => {
+  const html = render({
+    budget: 1000000,
+    totalWage: 0,
+    monthlyRent: 0,
+    rentArrears: 0,
+    facilityBanUntil: null,
+    autoTrainUnlocked: false,
+    autoTrainEnabled: false,
+    autoFill: true,
+    skipCapped: false,
+    trainingStrategy: "random",
+    roles: [role("engineer", "Engineer", 1, [], TIERS.map((tier) => Object.assign({}, tier)))]
+  }).html;
+  assert.doesNotMatch(html, /data-srw-candidate/);
+  assert.match(html, /data-srw-tier="engineer"/);
+  assert.match(html, />Hire<\/button>/);
+});
+
+test("upgrade buttons bake in the selected tier when the tier dropdown is hidden", () => {
+  const rendered = render({
+    budget: 1000000,
+    totalWage: 0,
+    monthlyRent: 0,
+    rentArrears: 0,
+    facilityBanUntil: null,
+    autoTrainUnlocked: false,
+    autoTrainEnabled: false,
+    autoFill: true,
+    skipCapped: false,
+    trainingStrategy: "random",
+    roles: [role("engineer", "Engineer", 1, [{
+      id: 7, role: "engineer", roleName: "Engineer", name: "Pavel Rios",
+      tier: "bad", tierLabel: "Tier I", wage: 150, contractEnd: "2027-06-30",
+      daysRemaining: 200, renewalOpen: false, renewalAskingWage: 150, severance: 0
+    }], TIERS.map((tier) => Object.assign({}, tier)))]
+  });
+  rendered.sandbox.S.staffRework.roles[0].candidates = [{
+    id: 42, name: "Andrei Costa", tier: "mid", tierLabel: "Tier II",
+    attributes: {}, personalFactor: 1, specialism: null,
+    wage: 320, fee: 0, listedOn: "2026-09-05", formerStaff: false,
+    requiredFacilityTier: 0, requiredFacilityTierName: "None", unlocked: true
+  }];
+  const html = rendered.sandbox.tabInnerHtml();
+
+  assert.doesNotMatch(html, /data-srw-tier="engineer"/);
+  // The upgrade button carries the suggested tier so upgrades keep working
+  // without a tier dropdown on the card.
+  assert.match(html, /data-srw-upgrade="7"[^>]*data-srw-upgrade-tier="mid"/);
+  // Replace button follows the single candidate (higher tier, affordable, so enabled).
+  assert.match(html, />Replace with Andrei Costa \(Tier II\)<\/button>/);
+});
+test("upgrade buttons and the tier selector show the training costs", () => {
+  const html = render({
+    budget: 1000000,
+    totalWage: 0,
+    monthlyRent: 0,
+    rentArrears: 0,
+    facilityBanUntil: null,
+    autoTrainUnlocked: false,
+    autoTrainEnabled: false,
+    autoFill: true,
+    skipCapped: false,
+    trainingStrategy: "random",
+    upgradeCosts: { mid: 25000, best: 100000 },
+    roles: [
+      role("physio", "Physio", 2, [
+        { id: 3, name: "Dr. Anna Reed", tier: "bad", tierLabel: "Tier I", wage: 150 },
+        { id: 4, name: "Dr. Ben Ortiz", tier: "mid", tierLabel: "Tier II", wage: 300 }
+      ], TIERS.map((tier) => Object.assign({}, tier))),
+      role("engineer", "Engineer", 1, [
+        { id: 7, name: "Pavel Rios", tier: "bad", tierLabel: "Tier I", wage: 150 }
+      ], TIERS.map((tier) => Object.assign({}, tier)))
+    ]
+  }).html;
+
+  // The full role lists both training costs beside the Upgrade tier selector.
+  assert.match(html, /Upgrading costs \$25,000 \(Tier II\) \/ \$100,000 \(Tier III\) from the club budget/);
+  // Full-role upgrade buttons target Tier III and show its cost, with the
+  // training cost still explained on hover while enabled.
+  assert.match(html, />Upgrade to Tier III \(\$100,000\)<\/button>/);
+  assert.match(html, /data-srw-upgrade="3"[^>]*title="Training cost: \$100,000"/);
+  // The single-slot role's upgrade button targets the suggested Tier II.
+  assert.match(html, />Upgrade to Tier II \(\$25,000\)<\/button>/);
+  assert.match(html, /data-srw-upgrade="7"[^>]*title="Training cost: \$25,000"/);
+});
+
+test("attribute and specialism labels are formatted for display", () => {
+  const rendered = render({
+    budget: 1000000,
+    totalWage: 0,
+    monthlyRent: 0,
+    rentArrears: 0,
+    facilityBanUntil: null,
+    autoTrainUnlocked: false,
+    autoTrainEnabled: false,
+    autoFill: true,
+    skipCapped: false,
+    trainingStrategy: "random",
+    roles: [role("scout", "Scout", 1, [], TIERS.map((tier) => Object.assign({}, tier)))]
+  });
+  rendered.sandbox.S.staffRework.roles[0].candidates = [
+    {
+      id: 51, name: "Ivan Petrov", tier: "best", tierLabel: "Tier III",
+      attributes: { eye_for_talent: 14, efficiency: 11 }, personalFactor: 1, specialism: "mena",
+      wage: 500, fee: 0, listedOn: "2026-09-01", formerStaff: false,
+      requiredFacilityTier: 0, requiredFacilityTierName: "None", unlocked: true
+    },
+    {
+      id: 52, name: "Liam Cross", tier: "bad", tierLabel: "Tier I",
+      attributes: {}, personalFactor: 1, specialism: "tiki_taka",
+      wage: 150, fee: 0, listedOn: "2026-09-02", formerStaff: false,
+      requiredFacilityTier: 0, requiredFacilityTierName: "None", unlocked: true
+    },
+    {
+      id: 53, name: "Zoe Bennett", tier: "mid", tierLabel: "Tier II",
+      attributes: { efficiency: 9 }, personalFactor: 1, specialism: "na",
+      wage: 300, fee: 0, listedOn: "2026-09-03", formerStaff: false,
+      requiredFacilityTier: 0, requiredFacilityTierName: "None", unlocked: true
+    }
+  ];
+  const html = rendered.sandbox.tabInnerHtml();
+
+  // Multi-word attribute keys lose their underscores and start with a capital.
+  assert.match(html, /Eye for Talent: 14, Efficiency: 11/);
+  // Scout region specialisms are shown in all caps.
+  assert.match(html, /Ivan Petrov - Tier III - Eye for Talent: 14, Efficiency: 11 - Specialty: MENA/);
+  assert.match(html, /Zoe Bennett - Tier II - Efficiency: 9 - Specialty: NA/);
+  // Playstyle style specialisms are shown in title case.
+  assert.match(html, /Liam Cross - Tier I - Specialty: Tiki Taka/);
+});
+
+test("hired scouts and playstyle coaches show their specialty in the roster", () => {
+  const rendered = render({
+    budget: 1000000,
+    totalWage: 0,
+    monthlyRent: 0,
+    rentArrears: 0,
+    facilityBanUntil: null,
+    autoTrainUnlocked: false,
+    autoTrainEnabled: false,
+    autoFill: true,
+    skipCapped: false,
+    trainingStrategy: "random",
+    roles: [
+      {
+        key: "scout", name: "Scout", summary: "Scouts", max: 3,
+        hired: [{
+          id: 71, role: "scout", roleName: "Scout", name: "Rin Sato",
+          tier: "mid", tierLabel: "Tier II", wage: 9500,
+          specialism: "apac"
+        }],
+        tiers: [
+          { key: "bad", label: "Tier I", wage: 4500, fee: 0, unlocked: true, desc: "d" },
+          { key: "mid", label: "Tier II", wage: 9500, fee: 0, unlocked: true, desc: "d" },
+          { key: "best", label: "Tier III", wage: 16500, fee: 0, unlocked: true, desc: "d" }
+        ]
+      },
+      {
+        key: "playstyle_coach", name: "Playstyle Coach", summary: "Coaches", max: 1,
+        hired: [{
+          id: 72, role: "playstyle_coach", roleName: "Playstyle Coach", name: "Rae Sullivan",
+          tier: "best", tierLabel: "Tier III", wage: 21500,
+          specialism: "bruiser"
+        }],
+        tiers: [
+          { key: "bad", label: "Tier I", wage: 5500, fee: 0, unlocked: true, desc: "d" },
+          { key: "mid", label: "Tier II", wage: 11500, fee: 0, unlocked: true, desc: "d" },
+          { key: "best", label: "Tier III", wage: 21500, fee: 0, unlocked: true, desc: "d" }
+        ]
+      }
+    ]
+  });
+  const html = rendered.html;
+  // Scout regions are all caps; playstyle styles are title case.
+  assert.match(html, /Specialty: APAC/);
+  assert.match(html, /Specialty: Bruiser/);
+  // Staff without a specialism show no specialty line.
+  assert.doesNotMatch(html, /Specialty: Undefined/);
+});
+
+test("specialty descriptions explain what a Scout region and a Coach style do", () => {
+  const rendered = render({
+    budget: 1000000,
+    totalWage: 0,
+    monthlyRent: 0,
+    rentArrears: 0,
+    facilityBanUntil: null,
+    autoTrainUnlocked: false,
+    autoTrainEnabled: false,
+    autoFill: true,
+    skipCapped: false,
+    trainingStrategy: "random",
+    playstyleFocus: "technical",
+    roles: [
+      {
+        key: "scout", name: "Scout", summary: "Scouts", max: 3,
+        effectAttribute: "efficiency",
+        hired: [{
+          id: 71, role: "scout", roleName: "Scout", name: "Rin Sato",
+          tier: "mid", tierLabel: "Tier II", wage: 9500,
+          specialism: "apac", attributes: { efficiency: 14 }
+        }],
+        tiers: [
+          { key: "bad", label: "Tier I", wage: 4500, fee: 0, speed: 1, unlocked: true, desc: "d" },
+          { key: "mid", label: "Tier II", wage: 9500, fee: 0, speed: 1.3, unlocked: true, desc: "d" },
+          { key: "best", label: "Tier III", wage: 16500, fee: 0, speed: 1.8, unlocked: true, desc: "d" }
+        ],
+        candidates: [{
+          id: 70, name: "Kai Moreno", tier: "best", tierLabel: "Tier III",
+          attributes: { efficiency: 14 }, personalFactor: 1, specialism: "mena",
+          wage: 550, fee: 0, listedOn: "2026-09-02", formerStaff: false,
+          requiredFacilityTier: 0, requiredFacilityTierName: "None", unlocked: true
+        }]
+      },
+      {
+        key: "playstyle_coach", name: "Playstyle Coach", summary: "Coaches", max: 1,
+        effectAttribute: "tactics",
+        hired: [{
+          id: 72, role: "playstyle_coach", roleName: "Playstyle Coach", name: "Rae Sullivan",
+          tier: "best", tierLabel: "Tier III", wage: 21500,
+          specialism: "technical", attributes: { tactics: 14 }
+        }],
+        tiers: [
+          { key: "bad", label: "Tier I", wage: 5500, fee: 0, winChance: 0.25, lossChance: 0.125, unlocked: true, desc: "d" },
+          { key: "mid", label: "Tier II", wage: 11500, fee: 0, winChance: 0.40, lossChance: 0.20, unlocked: true, desc: "d" },
+          { key: "best", label: "Tier III", wage: 21500, fee: 0, winChance: 0.40, lossChance: 0.20, unlocked: true, desc: "d" }
+        ]
+      }
+    ]
+  });
+  const html = rendered.html;
+  // The hired Scout's specialty spells out the Academy point shift for Tier II.
+  assert.match(html, /Specialty APAC: Academy searches in APAC move 4 points from Standard to Promising \(Tier II\)/);
+  // The listed candidate's specialty uses its own region and tier.
+  assert.match(html, /Specialty MENA: Academy searches in MENA move 5 points from Standard to Promising \(Tier III\)/);
+  // The Playstyle Coach's specialty spells out both roll chances with values.
+  assert.match(html, /Specialty Technical: when your focus is Technical, the development roll chance rises from 40% to 44% after a win and from 20% to 22% after a loss \(capped at 50%\)/);
+  // Efficiency now reports the real post-floor tier speed.
+  assert.match(html, /Efficiency: 14 — scouting job speed \+15% \(1\.5x for this tier\)/);
+});
+
+test("a Scout at its tier's anchor states that Efficiency changes nothing", () => {
+  const rendered = render({
+    budget: 1000000,
+    totalWage: 0,
+    monthlyRent: 0,
+    rentArrears: 0,
+    facilityBanUntil: null,
+    autoTrainUnlocked: false,
+    autoTrainEnabled: false,
+    autoFill: true,
+    skipCapped: false,
+    trainingStrategy: "random",
+    roles: [{
+      key: "scout", name: "Scout", summary: "Scouts", max: 3,
+      effectAttribute: "efficiency",
+      hired: [{
+        id: 81, role: "scout", roleName: "Scout", name: "Noor Haddad",
+        tier: "bad", tierLabel: "Tier I", wage: 4500,
+        specialism: null, attributes: { efficiency: 3 }
+      }],
+      tiers: [
+        { key: "bad", label: "Tier I", wage: 4500, fee: 0, speed: 1, unlocked: true, desc: "d" },
+        { key: "mid", label: "Tier II", wage: 9500, fee: 0, speed: 1.3, unlocked: true, desc: "d" },
+        { key: "best", label: "Tier III", wage: 16500, fee: 0, speed: 1.8, unlocked: true, desc: "d" }
+      ]
+    }]
+  });
+  assert.match(rendered.html, /Efficiency: 3 — no change to this tier&#39;s scouting job speed \(at the tier base\)/);
+});
+
+test("effect preview shows the attribute bonus note for the selected candidate", () => {
+  const rendered = render({
+    budget: 1000000,
+    totalWage: 0,
+    monthlyRent: 0,
+    rentArrears: 0,
+    facilityBanUntil: null,
+    autoTrainUnlocked: false,
+    autoTrainEnabled: false,
+    autoFill: true,
+    skipCapped: false,
+    trainingStrategy: "random",
+    roles: [Object.assign(role("engineer", "Engineer", 1, [], TIERS.map((tier) => Object.assign({}, tier))), { effectAttribute: "cost_control" })]
+  });
+  rendered.sandbox.S.staffRework.roles[0].candidates = [
+    {
+      id: 41, name: "Mila Novak", tier: "bad", tierLabel: "Tier I",
+      attributes: { cost_control: 17 }, personalFactor: 1, specialism: null,
+      wage: 160, fee: 0, listedOn: "2026-09-02", formerStaff: false,
+      requiredFacilityTier: 0, requiredFacilityTierName: "None", unlocked: true
+    },
+    {
+      id: 42, name: "Andrei Costa", tier: "bad", tierLabel: "Tier I",
+      attributes: { cost_control: 6 }, personalFactor: 1, specialism: null,
+      wage: 320, fee: 0, listedOn: "2026-09-05", formerStaff: false,
+      requiredFacilityTier: 0, requiredFacilityTierName: "None", unlocked: true
+    }
+  ];
+  const html = rendered.sandbox.tabInnerHtml();
+
+  // The first candidate's attribute drives the supplementary note.
+  assert.match(html, /Cost Control: 17 — facility, Academy and business discounts \+42% above the tier base/);
+
+  // Switching candidates rebuilds the effect block; the note must survive.
+  const effectDiv = { innerHTML: "" };
+  const hireBtn = {
+    textContent: "", disabled: false, title: "",
+    hasAttribute: () => false,
+    getAttribute: () => null
+  };
+  const select = {
+    value: "42",
+    selectedIndex: 0,
+    options: [{
+      getAttribute: (attr) => attr === "data-tier" ? "bad"
+        : attr === "data-name" ? "Andrei Costa"
+        : attr === "data-wage" ? "320" : null
+    }],
+    matches: (selector) => selector === "[data-srw-candidate]",
+    getAttribute: (attr) => attr === "data-srw-candidate" ? "engineer" : null,
+    closest: () => ({
+      querySelector: (selector) => {
+        if (selector === "[data-srw-hire]") return hireBtn;
+        if (selector === '[data-srw-effect="engineer"]') return effectDiv;
+        return null;
+      }
+    })
+  };
+  rendered.listeners.change.forEach((listener) => listener({ target: select }));
+  // The note span must be part of the rebuilt effect block, not destroyed when
+  // the tier description is refreshed.
+  assert.ok(effectDiv.innerHTML.indexOf("data-srw-effect-attr") >= 0,
+    "effect block should keep the note span: " + effectDiv.innerHTML);
+  assert.ok(effectDiv.innerHTML.indexOf("Cost Control: 6 — facility, Academy and business discounts +9% above the tier base") >= 0,
+    "effect block should contain the updated note: " + effectDiv.innerHTML);
+});
+
+test("attribute bonus note is hidden when attribute effects are disabled", () => {
+  const rendered = render({
+    budget: 1000000,
+    totalWage: 0,
+    monthlyRent: 0,
+    rentArrears: 0,
+    facilityBanUntil: null,
+    autoTrainUnlocked: false,
+    autoTrainEnabled: false,
+    autoFill: true,
+    skipCapped: false,
+    trainingStrategy: "random",
+    attributeEffectsEnabled: false,
+    roles: [Object.assign(role("engineer", "Engineer", 1, [], TIERS.map((tier) => Object.assign({}, tier))), { effectAttribute: "cost_control" })]
+  });
+  rendered.sandbox.S.staffRework.roles[0].candidates = [{
+    id: 41, name: "Mila Novak", tier: "bad", tierLabel: "Tier I",
+    attributes: { cost_control: 17 }, personalFactor: 1, specialism: null,
+    wage: 160, fee: 0, listedOn: "2026-09-02", formerStaff: false,
+    requiredFacilityTier: 0, requiredFacilityTierName: "None", unlocked: true
+  }];
+  const html = rendered.sandbox.tabInnerHtml();
+  assert.doesNotMatch(html, /business discounts boosted/);
+  assert.match(html, /data-srw-effect-attr="engineer"><\/span>/);
+});
+
+test("hired staff show their attributes and effect note in the roster", () => {
+  const rendered = render({
+    budget: 1000000,
+    totalWage: 0,
+    monthlyRent: 0,
+    rentArrears: 0,
+    facilityBanUntil: null,
+    autoTrainUnlocked: false,
+    autoTrainEnabled: false,
+    autoFill: true,
+    skipCapped: false,
+    trainingStrategy: "random",
+    roles: [{
+      key: "assistant_coach", name: "Assistant Coach", summary: "Coaches", max: 1,
+      effectAttribute: "training",
+      hired: [{
+        id: 81, role: "assistant_coach", roleName: "Assistant Coach", name: "Ari Novak",
+        tier: "mid", tierLabel: "Tier II", wage: 12500,
+        attributes: { training: 17 }
+      }],
+      tiers: [
+        { key: "bad", label: "Tier I", wage: 6000, fee: 0, unlocked: true, desc: "d" },
+        { key: "mid", label: "Tier II", wage: 12500, fee: 0, unlocked: true, desc: "d" },
+        { key: "best", label: "Tier III", wage: 24000, fee: 0, unlocked: true, desc: "d" }
+      ]
+    }]
+  });
+  const html = rendered.html;
+  // The hired member's attributes are listed with display labels.
+  assert.match(html, /Attributes: Training: 17/);
+  // The supplementary effect note stays for hired staff too.
+  assert.match(html, /Training: 17 — training gains \+24% above the tier base/);
+});
+
+test("youth coach candidates show the Teaching effect note", () => {
+  const rendered = render({
+    budget: 1000000,
+    totalWage: 0,
+    monthlyRent: 0,
+    rentArrears: 0,
+    facilityBanUntil: null,
+    autoTrainUnlocked: false,
+    autoTrainEnabled: false,
+    autoFill: true,
+    skipCapped: false,
+    trainingStrategy: "random",
+    roles: [Object.assign(role("youth_coach", "Youth Development Coach", 1, [], TIERS.map((tier) => Object.assign({}, tier))), { effectAttribute: "teaching" })]
+  });
+  rendered.sandbox.S.staffRework.roles[0].candidates = [
+    {
+      id: 91, name: "Nia Okoye", tier: "bad", tierLabel: "Tier I",
+      attributes: { teaching: 7 }, personalFactor: 1, specialism: null,
+      wage: 180, fee: 0, listedOn: "2026-09-02", formerStaff: false,
+      requiredFacilityTier: 0, requiredFacilityTierName: "None", unlocked: true
+    }
+  ];
+  const html = rendered.sandbox.tabInnerHtml();
+  // Teaching 7 at Tier I anchor 3 -> multiplier 1.12 -> +12% above the tier base.
+  assert.match(html, /Teaching: 7 — Academy weekly growth chance \+12% above the tier base/);
+});
+
+test("scout notes describe both Efficiency and Eye for Talent", () => {
+  const rendered = render({
+    budget: 1000000,
+    totalWage: 0,
+    monthlyRent: 0,
+    rentArrears: 0,
+    facilityBanUntil: null,
+    autoTrainUnlocked: false,
+    autoTrainEnabled: false,
+    autoFill: true,
+    skipCapped: false,
+    trainingStrategy: "random",
+    roles: [Object.assign(
+      role("scout", "Scout", 3, [{
+        id: 96, role: "scout", roleName: "Scout", name: "Milo Vega",
+        tier: "mid", tierLabel: "Tier II", wage: 9500,
+        attributes: { efficiency: 12, eye_for_talent: 6 }
+      }], TIERS.map((tier) => Object.assign({}, tier))),
+      { effectAttribute: "efficiency" }
+    )]
+  });
+  rendered.sandbox.S.staffRework.roles[0].candidates = [
+    {
+      id: 95, name: "Rin Sato", tier: "mid", tierLabel: "Tier II",
+      attributes: { efficiency: 12, eye_for_talent: 14 }, personalFactor: 1,
+      specialism: "apac", wage: 300, fee: 0, listedOn: "2026-09-02", formerStaff: false,
+      requiredFacilityTier: 0, requiredFacilityTierName: "None", unlocked: true
+    }
+  ];
+  const html = rendered.sandbox.tabInnerHtml();
+
+  // The hire form shows the efficiency note and the Eye for Talent line.
+  assert.match(html, /Efficiency: 12 — scouting job speed \+9% above the tier base/);
+  assert.match(html, /Eye for Talent: 14 — Academy prospect quality odds shift 2\.5 points toward Promising and Prodigy \(mostly Promising\)/);
+  // The hired scout's roster note describes his own Eye for Talent too.
+  assert.match(html, /Eye for Talent: 6 — Academy prospect quality odds shift 1\.5 points toward Standard/);
+  // Neutral Eye for Talent (10) adds no extra line.
+  rendered.sandbox.S.staffRework.roles[0].candidates[0].attributes.eye_for_talent = 9;
+  const neutral = rendered.sandbox.tabInnerHtml();
+  const neutralNote = neutral.slice(neutral.indexOf("data-srw-effect-attr"), neutral.indexOf("</span></div>"));
+  assert.doesNotMatch(neutralNote, /Eye for Talent/);
+});
+
+test("the efficiency note respects the scout speed floor at Tier I", () => {
+  const tiersWithSpeed = [
+    { key: "bad", label: "Tier I", fee: 0, wage: 150, speed: 1, desc: "Tier I effect." },
+    { key: "mid", label: "Tier II", fee: 0, wage: 300, speed: 1.3, desc: "Tier II effect." },
+    { key: "best", label: "Tier III", fee: 0, wage: 550, speed: 1.8, desc: "Tier III effect." }
+  ];
+  const rendered = render({
+    budget: 1000000,
+    totalWage: 0,
+    monthlyRent: 0,
+    rentArrears: 0,
+    facilityBanUntil: null,
+    autoTrainUnlocked: false,
+    autoTrainEnabled: false,
+    autoFill: true,
+    skipCapped: false,
+    trainingStrategy: "random",
+    roles: [Object.assign(role("scout", "Scout", 3, [], tiersWithSpeed.map((tier) => Object.assign({}, tier))), { effectAttribute: "efficiency" })]
+  });
+  // Tier I (speed 1.0) with Efficiency 6: the engine floors the speed at
+  // 1.0x, so no reduction note may be shown.
+  rendered.sandbox.S.staffRework.roles[0].candidates = [{
+    id: 97, name: "Tariq Vale", tier: "bad", tierLabel: "Tier I",
+    attributes: { efficiency: 6 }, personalFactor: 1, specialism: null,
+    wage: 150, fee: 0, listedOn: "2026-09-02", formerStaff: false,
+    requiredFacilityTier: 0, requiredFacilityTierName: "None", unlocked: true
+  }];
+  const tierOne = rendered.sandbox.tabInnerHtml();
+  assert.doesNotMatch(tierOne, /scouting job speed (reduced|below)/);
+  // Tier II (speed 1.3) with the same Efficiency: the reduction is real.
+  rendered.sandbox.S.staffRework.roles[0].candidates[0].tier = "mid";
+  rendered.sandbox.S.staffRework.roles[0].candidates[0].tierLabel = "Tier II";
+  const tierTwo = rendered.sandbox.tabInnerHtml();
+  assert.match(tierTwo, /Efficiency: 6 — scouting job speed 9% below the tier base \(1\.18x for this tier\)/);
+});
+
+test("media and financial preferences render locked but visible before their staff are hired", () => {
+  const html = render({ roles: [] }).html;
+
+  // The full media fieldset is present with every control disabled.
+  assert.match(html, /class="srw-options srw-media-options"/);
+  assert.match(html, /<select data-srw-media-mode disabled>/);
+  assert.match(html, /data-srw-setting="mediaScheduleBlockedReports" disabled/);
+  assert.match(html, /data-srw-setting="mediaAutoAcceptReports" disabled/);
+  assert.match(html, /Hire a Media Trainer to set media offer preferences/);
+
+  // The full financial fieldset is present with every control disabled.
+  assert.match(html, /class="srw-options srw-financial-options"/);
+  assert.match(html, /data-srw-setting="autoManageFinances" disabled/);
+  assert.match(html, /data-srw-setting="sendMonthlyExpenseReport" disabled/);
+  assert.match(html, /data-srw-setting="autoPayArrears" disabled/);
+  assert.match(html, /<select data-srw-financial-policy disabled>/);
+  assert.match(html, /Hire a Financial Director to unlock Financial Preferences/);
+});
+
+test("unlocked media and financial preferences keep their controls enabled", () => {
+  const html = render({
+    roles: [],
+    mediaPreferencesUnlocked: true,
+    financialPreferencesUnlocked: true,
+    autoManageFinances: true
+  }).html;
+  assert.doesNotMatch(html, /<select data-srw-media-mode disabled>/);
+  assert.doesNotMatch(html, /<select data-srw-financial-policy disabled>/);
+  assert.doesNotMatch(html, /Hire a Media Trainer to set media offer preferences/);
+  assert.doesNotMatch(html, /Hire a Financial Director to unlock Financial Preferences/);
+});
+
+test("the staff XP help panel toggles from the question-mark button", () => {
+  const rendered = render({ roles: [] });
+  // The button is always present; the panel starts closed.
+  assert.match(rendered.html, /data-srw-xp-help/);
+  assert.match(rendered.html, /aria-expanded="false"/);
+  assert.doesNotMatch(rendered.html, /class="srw-xp-help"/);
+
+  const target = {
+    disabled: false,
+    hasAttribute: (name) => name === "data-srw-xp-help",
+    getAttribute: () => null,
+    closest: (selector) => selector.indexOf("[data-srw-xp-help]") >= 0 ? target : null
+  };
+  const click = () => rendered.listeners.click.forEach((listener) => listener({
+    target,
+    preventDefault: () => {},
+    stopPropagation: () => {}
+  }));
+
+  click();
+  const opened = rendered.sandbox.tabInnerHtml();
+  assert.match(opened, /class="srw-xp-help"/);
+  assert.match(opened, /aria-expanded="true"/);
+  assert.match(opened, /Earning experience/);
+  assert.match(opened, /Training points/);
+  assert.match(opened, /\+5 XP for each newly played fixture of your club/);
+  assert.match(opened, /\+15 XP per delivered scouting report/);
+  assert.match(opened, /\+5 XP per Academy growth week/);
+  assert.match(opened, /\+5 XP per successful loan development roll/);
+  assert.match(opened, /Data Analysts earn no XP/);
+  assert.match(opened, /100 XP at Tier I, 150 at Tier II, 200 at Tier III/);
+  assert.match(opened, /[$]25,000 [(]Tier II[)] or [$]100,000 [(]Tier III[)]/);
+
+  // A second click closes the panel again.
+  click();
+  const closed = rendered.sandbox.tabInnerHtml();
+  assert.doesNotMatch(closed, /class="srw-xp-help"/);
+  assert.match(closed, /aria-expanded="false"/);
 });

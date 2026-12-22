@@ -5,9 +5,13 @@
   "version": "3.0.0",
   "description": "An eleven-role staff system with facility-specific HQ unlocks, training automation, playstyle development, scouting upgrades, club support and optional Data Analyst reports. Engineer tiers are available immediately to help fund facility upgrades.",
   "game": "0.2.0-beta.38",
-  "careers": ["manager"],
+  "careers": [
+    "manager"
+  ],
   "main": "main.js",
-  "ui": ["ui.js"],
+  "ui": [
+    "ui.js"
+  ],
   "default": false,
   "order": 100,
   "requires": [],
@@ -20,7 +24,9 @@
     "modifier-club-engine"
   ],
   "menu": false,
-  "legacyKeys": ["cpStaff"],
+  "legacyKeys": [
+    "cpStaff"
+  ],
   "license": "MIT",
   "lang": {
     "fr": {
@@ -149,7 +155,6 @@
       "Goals scored per fixture fell from {previous} to {current}.": "Les buts marqués par rencontre sont passés de {previous} à {current}.",
       "Goals conceded per fixture rose from {previous} to {current}.": "Les buts encaissés par rencontre sont passés de {previous} à {current}.",
       "Win rate fell from {previous}% to {current}%.": "Le taux de victoire est passé de {previous} % à {current} %.",
-      "Recorded lines": "Lignes enregistrées",
       "Change vs previous month": "Évolution par rapport au mois précédent",
       "Recent team comparison": "Comparaison récente des équipes",
       "Recent form": "Forme récente",
@@ -227,7 +232,6 @@
       "Key insight": "Constat principal",
       "Recent increase": "Hausse récente",
       "Recent decrease": "Baisse récente",
-      "No change": "Aucun changement",
       "Top ranked player": "Joueur le mieux classé",
       "Lowest ranked player": "Joueur le moins bien classé",
       "Player positions": "Position des joueurs",
@@ -769,7 +773,29 @@
       "{n}/{max} {role}": "{n}/{max} {role}",
       "Weekly wages: {money}": "Salaires hebdomadaires : {money}",
       "{n} upgrade available": "{n} amélioration disponible",
-      "{n} upgrades available": "{n} améliorations disponibles"
+      "{n} upgrades available": "{n} améliorations disponibles",
+      "Staff Contracts": "Contrats du staff",
+      "Contract length": "Durée du contrat",
+      "1 season": "1 saison",
+      "+1 season": "+1 saison",
+      "+{n} seasons": "+{n} saisons",
+      "Expires today": "Expire aujourd'hui",
+      "1 day left": "1 jour restant",
+      "{n} days left": "{n} jours restants",
+      "1 week left": "1 semaine restante",
+      "{n} weeks left": "{n} semaines restantes",
+      "1 month left": "1 mois restant",
+      "{n} months left": "{n} mois restants",
+      "1 year left": "1 an restant",
+      "{n} years left": "{n} ans restants",
+      "{y}y {m}m left": "{y}a {m}m restants",
+      "Contract ends {date}": "Fin de contrat : {date}",
+      "Severance if fired: {money}": "Indemnité de licenciement : {money}",
+      "Severance payout: {money}": "Indemnité de départ : {money}",
+      "Not enough club budget for {money} severance.": "Budget du club insuffisant pour {money} d'indemnité.",
+      "Renewal asking wage: {asking}/week (currently {old}/week)": "Salaire demandé pour renouvellement : {asking}/sem. (actuellement {old}/sem.)",
+      "Renewal wage: {asking}/week": "Salaire de renouvellement : {asking}/sem.",
+      "Renew": "Renouveler"
     }
   }
 }

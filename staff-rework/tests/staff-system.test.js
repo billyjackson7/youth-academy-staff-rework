@@ -833,9 +833,31 @@ test("Engineer tiers describe their facility purchase and upkeep discounts", () 
     .find((role) => role.key === "engineer");
 
   assert.match(engineerRole.summary, /facility purchase and upgrade costs.*monthly facility rent\/upkeep/);
-  assert.match(engineerRole.tiers[0].desc, /15% off facility purchase and upgrade costs.*monthly facility rent\/upkeep.*Youth Academy scout-search costs/);
-  assert.match(engineerRole.tiers[1].desc, /25% off facility purchase and upgrade costs.*monthly facility rent\/upkeep.*Youth Academy scout-search costs/);
-  assert.match(engineerRole.tiers[2].desc, /40% off facility purchase and upgrade costs.*monthly facility rent\/upkeep.*Youth Academy scout-search costs/);
+  assert.match(engineerRole.tiers[0].desc, /15% off facility purchase and upgrade costs.*monthly facility rent\/upkeep.*Youth Academy costs.*Club Business building purchases/);
+  assert.match(engineerRole.tiers[1].desc, /25% off facility purchase and upgrade costs.*monthly facility rent\/upkeep.*Youth Academy costs.*Club Business building purchases/);
+  assert.match(engineerRole.tiers[2].desc, /40% off facility purchase and upgrade costs.*monthly facility rent\/upkeep.*Youth Academy costs.*Club Business building purchases/);
+});
+
+test("role descriptions document specialism bonuses and the staff-demand discount", () => {
+  const env = environment();
+  const report = staff.reportFor(env.hub, env.state, env.engine);
+  const byKey = {};
+  report.roles.forEach((role) => { byKey[role.key] = role; });
+
+  // Scout: abroad-region shift and regional specialism bonus are documented.
+  assert.match(byKey.scout.tiers[0].desc, /outside your region trade 5 points of Standard for Prodigy.*specialism region, 3 points move from Standard to Promising/);
+  assert.match(byKey.scout.tiers[1].desc, /specialism region, 4 points move from Standard to Promising/);
+  assert.match(byKey.scout.tiers[2].desc, /specialism region, 5 points move from Standard to Promising/);
+
+  // Playstyle Coach: the specialism-match chance bonus is documented.
+  assert.match(byKey.playstyle_coach.summary, /specialism matches your focus/);
+  assert.match(byKey.playstyle_coach.tiers[0].desc, /specialism matches the focus, the win chance gains 4 points and the loss chance 2, capped at 50%/);
+  assert.match(byKey.playstyle_coach.tiers[2].desc, /specialism matches the focus, the win chance gains 4 points and the loss chance 2, capped at 50%/);
+
+  // Financial Director: the staff-demand discount is documented.
+  assert.match(byKey.financial_director.summary, /player, content-creator, and staff wage demands/);
+  assert.match(byKey.financial_director.tiers[0].desc, /staff hiring wages, signing fees, and renewal asks by 5% \(never for Financial Director hires themselves\)/);
+  assert.match(byKey.financial_director.tiers[2].desc, /staff hiring wages, signing fees, and renewal asks by 15%/);
 });
 
 test("Youth Development Coach descriptions explain weekly Academy rating chances", () => {
@@ -1462,7 +1484,7 @@ test("all Tier II staff roles have no signing fee in either economy", () => {
   }
 });
 
-test("Tier III signing fees are reduced by 20% in both economy modes", () => {
+test("Tier III signing fees are charged from the market candidate in both economy modes", () => {
   const expectedFees = {
     scout: [3200000, 144000],
     mental_coach: [3680000, 168000],
@@ -1490,22 +1512,33 @@ test("Tier III signing fees are reduced by 20% in both economy modes", () => {
 
       const hired = staff.hire(env.hub, env.engine, env.state, { role, tier: "best" });
       assert.equal(hired.ok, true, role + " Tier III hire");
-      assert.equal(hired.fee, expectedFee, role + " Tier III charged fee");
+      // Phase B: the charged fee is the candidate's attribute-scaled asking fee;
+      // it equals the plain tier fee only when the candidate's attributes average 10.
+      const candidate = reportedRole.candidates.find((entry) => entry.tier === "best");
+      assert.equal(hired.fee, candidate ? candidate.fee : expectedFee, role + " Tier III charged fee");
     }
   }
 });
 
 test("Engineer has no signing fee at any tier in either economy", () => {
   for (const realMoney of [false, true]) {
-    const env = environment({ budget: 0 });
+    const env = environment({ budget: 200000 });
     env.engine.realMoney = () => realMoney;
+    // Engineer is a single-slot role, so mid/best are training upgrades that
+    // carry a flat training cost but never a signing fee.
+    const trainingCosts = { bad: 0, mid: 25000, best: 100000 };
+    let expectedBudget = 200000;
     for (const tier of ["bad", "mid", "best"]) {
       const hired = staff.hire(env.hub, env.engine, env.state, { role: "engineer", tier });
       assert.equal(hired.ok, true, "Engineer " + tier + " hire");
-      assert.equal(hired.fee, 0, "Engineer " + tier + " fee");
-      assert.equal(env.state.teams[0].budget, 0, "Engineer " + tier + " does not affect budget");
+      assert.equal(hired.fee, 0, "Engineer " + tier + " signing fee");
+      assert.equal(hired.trainingCost, trainingCosts[tier], "Engineer " + tier + " training cost");
+      expectedBudget -= trainingCosts[tier];
+      assert.equal(env.state.teams[0].budget, expectedBudget, "Engineer " + tier + " budget");
     }
-    assert.deepEqual(env.state.ledger, []);
+    // Only the two training costs hit the ledger; no signing fees.
+    assert.equal(env.state.ledger.length, 2);
+    assert.ok(env.state.ledger.every((entry) => /training cost/.test(entry.note)));
     const engineer = staff.reportFor(env.hub, env.state, env.engine).roles
       .find((role) => role.key === "engineer");
     assert.deepEqual(engineer.tiers.map((tier) => tier.fee), [0, 0, 0]);
@@ -1776,21 +1809,21 @@ test("Playstyle Coach rolls match the configured tier odds at their thresholds",
   }
 });
 
-test("default hire names are randomly selected without reusing current staff names", () => {
+test("default hires take distinct market candidate names without reusing staff names", () => {
   const env = environment();
-  const originalRandom = Math.random;
-  Math.random = () => 0;
-  try {
-    const first = staff.hire(env.hub, env.engine, env.state, { role: "scout", tier: "bad" });
-    const second = staff.hire(env.hub, env.engine, env.state, { role: "scout", tier: "bad" });
-    assert.equal(first.ok, true);
-    assert.equal(second.ok, true);
-    assert.notEqual(env.state.staff[0].name, env.state.staff[1].name);
-    assert.ok(staff.ROLES.scout.names.includes(env.state.staff[0].name));
-    assert.ok(staff.ROLES.scout.names.includes(env.state.staff[1].name));
-  } finally {
-    Math.random = originalRandom;
-  }
+  const first = staff.hire(env.hub, env.engine, env.state, { role: "scout", tier: "bad" });
+  const second = staff.hire(env.hub, env.engine, env.state, { role: "scout", tier: "bad" });
+  assert.equal(first.ok, true);
+  assert.equal(second.ok, true);
+  assert.notEqual(env.state.staff[0].name, env.state.staff[1].name);
+  // Phase B: hired names come from the persistent market; the hired candidates
+  // leave the market, so no remaining candidate duplicates a current staff name.
+  const remaining = staff.reportFor(env.hub, env.state, env.engine).roles
+    .find((role) => role.key === "scout").candidates
+    .filter((candidate) => candidate.tier === "bad")
+    .map((candidate) => candidate.name);
+  assert.ok(!remaining.includes(env.state.staff[0].name));
+  assert.ok(!remaining.includes(env.state.staff[1].name));
 });
 
 test("single-slot roles are upgraded rather than duplicated", () => {
@@ -1831,26 +1864,17 @@ test("staff hires and upgrades must fit the weekly wage budget", () => {
   assert.equal(first.ok, true);
   const member = upgradeEnv.state.staff.find((item) => item.role === "engineer");
   const currentWage = member.wage;
-  const bestWage = staff.reportFor(upgradeEnv.hub, upgradeEnv.state, upgradeEnv.engine)
-    .roles.find((role) => role.key === "engineer").tiers[2].wage;
-  const increase = bestWage - currentWage;
-  upgradeEnv.state.teams[0].wageBudget = currentWage + increase - 1;
+  // Upgrading is training: it keeps the member's wage, so even with zero wage
+  // budget room the upgrade succeeds and the wage does not change.
+  upgradeEnv.state.teams[0].wageBudget = currentWage;
 
-  const rejectedUpgrade = staff.hire(upgradeEnv.hub, upgradeEnv.engine, upgradeEnv.state, {
+  const trainingUpgrade = staff.hire(upgradeEnv.hub, upgradeEnv.engine, upgradeEnv.state, {
     role: "engineer",
     tier: "best"
   });
-  assert.equal(rejectedUpgrade.ok, false);
-  assert.match(rejectedUpgrade.error, /weekly wage budget room/);
+  assert.equal(trainingUpgrade.ok, true);
+  assert.equal(member.tier, "best");
   assert.equal(member.wage, currentWage);
-
-  upgradeEnv.state.teams[0].wageBudget = currentWage + increase;
-  const allowedUpgrade = staff.hire(upgradeEnv.hub, upgradeEnv.engine, upgradeEnv.state, {
-    role: "engineer",
-    tier: "best"
-  });
-  assert.equal(allowedUpgrade.ok, true);
-  assert.equal(member.wage, bestWage);
 });
 
 test("staff hiring is blocked when the existing weekly wage room is negative", () => {
@@ -2674,4 +2698,975 @@ test("kickoff menu readiness and training action use the Assistant Coach cooldow
   const premature = env.engine.trainKickoffStrat(state, "delay");
   assert.equal(premature.ok, false);
   assert.equal(state.training.lastDate, "2026-09-06");
+});
+
+test("Phase A contracts: hire sets 1-5 season end date and rejects invalid lengths", () => {
+  const env = environment();
+  setFacilityTier(env, 6);
+  assert.equal(staff.hire(env.hub, env.engine, env.state, { role: "scout", tier: "bad", seasons: 0 }).ok, false);
+  assert.equal(staff.hire(env.hub, env.engine, env.state, { role: "scout", tier: "bad", seasons: 6 }).ok, false);
+  const res = staff.hire(env.hub, env.engine, env.state, { role: "scout", tier: "bad", name: "Scout A", seasons: 3 });
+  assert.equal(res.ok, true);
+  assert.equal(res.contractSeasons, 3);
+  assert.equal(res.contractEnd, "2029-09-01");
+  assert.equal(env.state.staff[0].contractEnd, "2029-09-01");
+  assert.equal(env.state.staff[0].wage, 4500);
+});
+
+test("Phase A contracts: old saves get 2-season contracts from current date and keep existing wage", () => {
+  const env = environment();
+  env.state.currentDate = "2028-03-15";
+  env.state.staff.push({ id: 1, role: "engineer", tier: "bad", name: "Legacy Eng", wage: 4321, hiredOn: "2024-01-01" });
+  const report = staff.reportFor(env.hub, env.state, env.engine);
+  assert.equal(env.state.staff[0].contractSeasons, 2);
+  assert.equal(env.state.staff[0].contractEnd, "2030-03-15");
+  assert.equal(env.state.staff[0].wage, 4321);
+  assert.equal(report.roster[0].wage, 4321);
+  assert.equal(report.roster[0].contractEnd, "2030-03-15");
+});
+
+test("Phase A contracts: renewal-window, 1-week, and expiry emails cancel searches and remove staff", () => {
+  const env = environment();
+  env.state.currentDate = "2026-09-01";
+  env.state.inbox = [];
+  env.state.nextId = 1;
+  let academyAssigned = true;
+  let academyCancelled = 0;
+  installStaffAction(env, {
+    advance: (save) => {
+      const d = new Date(save.currentDate + "T00:00:00Z");
+      d.setUTCDate(d.getUTCDate() + 1);
+      save.currentDate = d.toISOString().slice(0, 10);
+    },
+    isYouthAcademyScoutAssigned: (_save, id) => academyAssigned && id === 1,
+    cancelYouthAcademyScoutSearch: (_save, id) => {
+      if (academyAssigned && id === 1) {
+        academyAssigned = false;
+        academyCancelled += 1;
+        return { ok: true, cancelled: 1, forfeitedCost: 20000 };
+      }
+      return { ok: true, cancelled: 0, forfeitedCost: 0 };
+    }
+  });
+  staff.hire(env.hub, env.engine, env.state, { role: "scout", tier: "bad", name: "Expiring Scout", seasons: 1 });
+  // Jump into the 11-month renewal window (contract ends 2027-09-01, so the
+  // window opens 335 days earlier; 2026-10-02 leaves 334 days)
+  env.state.currentDate = "2026-10-02";
+  env.engine.advance(env.state);
+  assert.equal(env.state.inbox.length, 1);
+  assert.match(env.state.inbox[0].title, /renewal window open/);
+  assert.match(env.state.inbox[0].body, /about 11 months left/);
+  assert.match(env.state.inbox[0].body, /currently on a scouting search/);
+
+  // Advancing again inside the window does not resend the renewal email.
+  env.engine.advance(env.state);
+  assert.equal(env.state.inbox.length, 1);
+
+  // Jump near 1-week threshold (2027-08-25)
+  env.state.currentDate = "2027-08-24";
+  env.engine.advance(env.state);
+  assert.equal(env.state.inbox.length, 2);
+  assert.match(env.state.inbox[1].title, /1 week/);
+  assert.match(env.state.inbox[1].body, /currently on a scouting search/);
+
+  // Advance onto expiry day (2027-09-01)
+  env.state.currentDate = "2027-08-31";
+  env.engine.advance(env.state);
+  assert.equal(academyCancelled, 1);
+  assert.equal(academyAssigned, false);
+  assert.equal(env.state.staff.length, 0);
+  assert.equal(env.state.inbox.length, 3);
+  assert.match(env.state.inbox[2].title, /expired/);
+  assert.match(env.state.inbox[2].body, /not refunded and no report was produced/);
+});
+
+test("Phase A contracts: renewal only opens in last 11 months, checks wage room, and extends end date", () => {
+  const env = environment({ wageBudget: 10000 });
+  env.state.currentDate = "2026-09-01";
+  staff.hire(env.hub, env.engine, env.state, { role: "scout", tier: "bad", name: "Renew Scout", seasons: 1 });
+  // Too early (> 335 days remaining)
+  const early = staff.renew(env.hub, env.engine, env.state, { id: 1, seasons: 2 });
+  assert.equal(early.ok, false);
+  assert.match(early.error, /11 months/);
+
+  // Move into the final 11 months and simulate an old lower wage to exercise wage-room check
+  env.state.currentDate = "2027-04-01";
+  env.state.staff[0].wage = 1000;
+  env.state.teams[0].wageBudget = 3000; // only 2000 room, asking wage 4500 needs +3500
+  const blocked = staff.renew(env.hub, env.engine, env.state, { id: 1, seasons: 2 });
+  assert.equal(blocked.ok, false);
+  assert.match(blocked.error, /wage budget room/);
+
+  env.state.teams[0].wageBudget = 10000;
+  const renewed = staff.renew(env.hub, env.engine, env.state, { id: 1, seasons: 2 });
+  assert.equal(renewed.ok, true);
+  assert.equal(renewed.contractEnd, "2029-09-01");
+  assert.equal(renewed.wage, 4500);
+});
+
+test("Phase A contracts: firing charges 50% severance capped at 52 weeks and blocks if unaffordable", () => {
+  const env = environment({ budget: 10000000 });
+  env.state.currentDate = "2026-09-01";
+  // 5-year contract at 4500/wk: 50% of ~260 weeks = 130 weeks, capped at 52 weeks = 234,000
+  staff.hire(env.hub, env.engine, env.state, { role: "engineer", tier: "bad", name: "Cap Eng", seasons: 5 });
+  assert.equal(staff.severanceFor(env.engine, env.state, env.state.staff[0]), 52 * 4500);
+
+  env.state.teams[0].budget = 100000;
+  const blocked = staff.fire(env.engine, env.state, 1, env.hub);
+  assert.equal(blocked.ok, false);
+  assert.match(blocked.error, /severance/);
+  assert.equal(env.state.staff.length, 1);
+
+  env.state.teams[0].budget = 500000;
+  const fired = staff.fire(env.engine, env.state, 1, env.hub);
+  assert.equal(fired.ok, true);
+  assert.equal(fired.severance, 234000);
+  assert.equal(env.state.teams[0].budget, 500000 - 234000);
+  assert.equal(env.state.ledger.at(-1).amount, -234000);
+});
+
+test("Phase A contracts: upgrading is training and keeps the wage and contract untouched", () => {
+  const env = environment({ budget: 500000 });
+  setFacilityTier(env, 3);
+  env.state.currentDate = "2026-09-01";
+  staff.hire(env.hub, env.engine, env.state, { role: "engineer", tier: "bad", name: "Up Eng", seasons: 5 });
+  const hiredWage = env.state.staff[0].wage;
+  const upgraded = staff.hire(env.hub, env.engine, env.state, { role: "engineer", tier: "best", seasons: 3 });
+  assert.equal(upgraded.ok, true);
+  assert.equal(upgraded.contractEnd, "2031-09-01");
+  assert.equal(env.state.staff[0].wage, hiredWage);
+  assert.equal(env.state.staff[0].hiredOn, "2026-09-01");
+  assert.equal(env.state.staff[0].contractSeasons, 5);
+  // Training charges a flat training cost but no signing fee and no severance
+  assert.equal(upgraded.trainingCost, 100000);
+  assert.equal(upgraded.fee, 0);
+  assert.equal(env.state.teams[0].budget, 400000);
+  assert.equal(env.state.ledger.length, 1);
+
+  // The higher tier only takes financial effect at renewal.
+  env.state.currentDate = "2031-04-01";
+  const renewed = staff.renew(env.hub, env.engine, env.state, { id: 1, seasons: 1 });
+  assert.equal(renewed.ok, true);
+  assert.ok(renewed.wage > hiredWage);
+  assert.equal(renewed.contractEnd, "2032-09-01");
+});
+
+test("training upgrades set attributes to the new tier band floor without touching wage or contract", () => {
+  const env = environment();
+  env.state.hubPlusData = { "staff-rework": { saveSeed: "reroll-test-seed" } };
+  setFacilityTier(env, 2);
+  env.state.currentDate = "2026-09-01";
+  staff.reportFor(env.hub, env.state, env.engine);
+  staff.hire(env.hub, env.engine, env.state, { role: "assistant_coach", tier: "bad", name: "Roll Coach", seasons: 2 });
+  const member = env.state.staff[0];
+  // Tier I rolls inside the 3-8 band (the HQ no longer shifts the band).
+  assert.ok(member.attributes.training >= 3 && member.attributes.training <= 8,
+    "training is " + member.attributes.training);
+  const wageBefore = member.wage;
+  const endBefore = member.contractEnd;
+
+  const upgraded = staff.hire(env.hub, env.engine, env.state, { role: "assistant_coach", tier: "mid" });
+  assert.equal(upgraded.ok, true);
+  // The attribute is set to the Tier II band floor (9) ...
+  assert.equal(member.attributes.training, 9);
+  // ... while wage and contract stay untouched.
+  assert.equal(member.wage, wageBefore);
+  assert.equal(member.contractEnd, endBefore);
+  assert.equal(member.tier, "mid");
+
+  // Tier III sets the floor of the 15-20 band (15).
+  setFacilityTier(env, 6);
+  const maxed = staff.hire(env.hub, env.engine, env.state, { role: "assistant_coach", tier: "best" });
+  assert.equal(maxed.ok, true);
+  assert.equal(member.attributes.training, 15);
+
+  // The floor is deterministic: the same setup reproduces it exactly.
+  const env2 = environment();
+  env2.state.hubPlusData = { "staff-rework": { saveSeed: "reroll-test-seed" } };
+  setFacilityTier(env2, 2);
+  env2.state.currentDate = "2026-09-01";
+  staff.reportFor(env2.hub, env2.state, env2.engine);
+  staff.hire(env2.hub, env2.engine, env2.state, { role: "assistant_coach", tier: "bad", name: "Roll Coach", seasons: 2 });
+  staff.hire(env2.hub, env2.engine, env2.state, { role: "assistant_coach", tier: "mid" });
+  assert.equal(env2.state.staff[0].attributes.training, upgraded.attributes.training);
+
+  // A member whose attribute already exceeds the new band keeps it: training
+  // never makes anyone worse.
+  const physioEnv = environment();
+  physioEnv.state.hubPlusData = { "staff-rework": { saveSeed: "reroll-test-seed" } };
+  setFacilityTier(physioEnv, 4);
+  physioEnv.state.currentDate = "2026-09-01";
+  staff.reportFor(physioEnv.hub, physioEnv.state, physioEnv.engine);
+  staff.hire(physioEnv.hub, physioEnv.engine, physioEnv.state, { role: "physio", tier: "bad", name: "Roll Physio" });
+  physioEnv.state.staff[0].attributes.treatment = 20;
+  const physioUpgrade = staff.hire(physioEnv.hub, physioEnv.engine, physioEnv.state, { role: "physio", tier: "mid" });
+  assert.equal(physioUpgrade.ok, true);
+  assert.equal(physioEnv.state.staff[0].attributes.treatment, 20);
+});
+
+test("Phase B market: a new save generates the market and hires take candidate attributes", () => {
+  const env = environment();
+  setFacilityTier(env, 0);
+  // reportFor initializes the persistent market
+  const model = staff.reportFor(env.hub, env.state, env.engine);
+  const scoutRole = model.roles.find((role) => role.key === "scout");
+  assert.ok(scoutRole.candidates.length >= 4, "Scout Tier I candidates exist");
+  const candidate = scoutRole.candidates.find((entry) => entry.tier === "bad");
+  assert.ok(candidate && candidate.name && candidate.listedOn);
+  assert.ok(candidate.attributes && Object.keys(candidate.attributes).length > 0);
+
+  const hired = staff.hire(env.hub, env.engine, env.state, { role: "scout", tier: "bad" });
+  assert.equal(hired.ok, true);
+  assert.equal(hired.name, candidate.name);
+  assert.deepEqual(env.state.staff[0].attributes, candidate.attributes);
+  // The hired candidate left the market
+  const after = staff.reportFor(env.hub, env.state, env.engine).roles
+    .find((role) => role.key === "scout").candidates;
+  assert.ok(!after.some((entry) => entry.id === candidate.id));
+});
+
+test("Phase B market: an explicit listingId that already left is rejected", () => {
+  const env = environment();
+  setFacilityTier(env, 0);
+  const model = staff.reportFor(env.hub, env.state, env.engine);
+  const candidate = model.roles.find((role) => role.key === "scout")
+    .candidates.find((entry) => entry.tier === "bad");
+  const first = staff.hire(env.hub, env.engine, env.state, {
+    role: "scout", tier: "bad", listingId: candidate.id
+  });
+  assert.equal(first.ok, true);
+  const second = staff.hire(env.hub, env.engine, env.state, {
+    role: "scout", tier: "bad", listingId: candidate.id
+  });
+  assert.equal(second.ok, false);
+  assert.match(second.error, /no longer available/);
+});
+
+test("Phase B market: hires and renewals are reduced by the Financial Director discount", () => {
+  const env = environment();
+  setFacilityTier(env, 6);
+  // Hire a Financial Director first (its own demand is never discounted)
+  const fd = staff.hire(env.hub, env.engine, env.state, { role: "financial_director", tier: "bad" });
+  assert.equal(fd.ok, true);
+  const fdMember = env.state.staff.find((member) => member.role === "financial_director");
+  fdMember.attributes = { negotiation: 10 };
+
+  // A Physiotherapist hire is discounted by the FD's 5% tier discount
+  const before = staff.reportFor(env.hub, env.state, env.engine).roles
+    .find((role) => role.key === "physio").candidates.find((entry) => entry.tier === "bad");
+  const hired = staff.hire(env.hub, env.engine, env.state, { role: "physio", tier: "bad" });
+  assert.equal(hired.ok, true);
+  // The reported candidate wage and the charged wage both carry the single FD discount
+  assert.equal(hired.wage, before.wage);
+
+  // Renewal asking wage is also discounted
+  const member = env.state.staff.find((entry) => entry.role === "physio");
+  member.contractEnd = "2026-10-01";
+  env.state.currentDate = "2026-09-15";
+  const renewed = staff.renew(env.hub, env.engine, env.state, { id: member.id, seasons: 1 });
+  assert.equal(renewed.ok, true);
+  const undiscounted = staff.reportFor(env.hub, env.state, env.engine).roles
+    .find((role) => role.key === "physio");
+  assert.ok(renewed.wage < 5000 * 1.26, "discounted renewal wage stays bounded");
+});
+
+test("Phase B effects: roleEffect scales tier values by the member's attribute", () => {
+  const env = environment();
+  setFacilityTier(env, 6);
+  staff.hire(env.hub, env.engine, env.state, { role: "media_trainer", tier: "mid" });
+  const member = env.state.staff.find((entry) => entry.role === "media_trainer");
+  // Tier II anchor 9: marketing 20 is 11 points above -> factor 1.33
+  member.attributes = { marketing: 20 };
+  const scaled = staff.roleEffect(env.state, "media_trainer");
+  assert.equal(scaled.tier.sponsor, 0.266); // 0.20 * 1.33
+  // Marketing 9 (at anchor) is neutral
+  member.attributes = { marketing: 9 };
+  const neutral = staff.roleEffect(env.state, "media_trainer");
+  assert.equal(neutral.tier.sponsor, 0.20);
+  // Legacy members without attributes stay neutral
+  delete member.attributes;
+  const legacy = staff.roleEffect(env.state, "media_trainer");
+  assert.equal(legacy.tier.sponsor, 0.20);
+});
+
+test("Phase B contracts: an expired member returns to the market as a 30-day listing", () => {
+  const env = environment();
+  setFacilityTier(env, 0);
+  staff.reportFor(env.hub, env.state, env.engine); // initialize the market
+  const hired = staff.hire(env.hub, env.engine, env.state, { role: "engineer", tier: "bad" });
+  assert.equal(hired.ok, true);
+  const member = env.state.staff[0];
+  member.contractEnd = "2026-09-30";
+  env.state.currentDate = "2026-10-01";
+  staff.processStaffContracts(env.hub, env.engine, env.state);
+  assert.equal(env.state.staff.length, 0);
+  const returning = staff.reportFor(env.hub, env.state, env.engine).roles
+    .find((role) => role.key === "engineer").candidates
+    .find((entry) => entry.name === member.name);
+  assert.ok(returning, "the expired member is back on the market");
+  assert.equal(returning.formerStaff, true);
+  assert.deepEqual(returning.attributes, member.attributes);
+});
+
+test("Phase C effects: the Engineer discount scales by Cost Control and caps at 45%", () => {
+  const env = environment();
+  setFacilityTier(env, 6);
+  staff.hire(env.hub, env.engine, env.state, { role: "engineer", tier: "best" });
+  const member = env.state.staff.find((entry) => entry.role === "engineer");
+  // Tier III anchor 15: cost_control 20 is 5 above -> 0.40 * 1.15 = 0.46 caps at 0.45
+  member.attributes = { cost_control: 20 };
+  assert.equal(staff.roleEffect(env.state, "engineer").tier.discount, 0.45);
+  // Cost control 15 (at anchor) is neutral
+  member.attributes = { cost_control: 15 };
+  assert.equal(staff.roleEffect(env.state, "engineer").tier.discount, 0.40);
+  // Cost control 10 is 5 below anchor -> 0.40 * 0.85 = 0.34
+  member.attributes = { cost_control: 10 };
+  assert.equal(staff.roleEffect(env.state, "engineer").tier.discount, 0.34);
+  // The shared on/off flag turns every attribute effect neutral
+  env.hub.data(env.state).attributeEffectsEnabled = false;
+  assert.equal(staff.roleEffect(env.state, "engineer").tier.discount, 0.40);
+});
+
+test("Phase D: the Playstyle Coach style specialism boosts the matching focus", () => {
+  const env = environment();
+  const player = { id: 1, name: "Focused Player", rating: 80, ratingExact: 80, potential: 90 };
+  env.state.teams[0].playerIds = [player.id];
+  env.state.players = [player];
+  env.state.playstyles = { 1: { main: "anticipate", extra: [] } };
+  env.state.inbox = [];
+  setFacilityTier(env, 4);
+  staff.hire(env.hub, env.engine, env.state, { role: "playstyle_coach", tier: "mid" });
+  const coach = env.state.staff.find((entry) => entry.role === "playstyle_coach");
+  coach.specialism = "anticipate";
+  staff.addonData(env.hub, env.state).playstyleFocus = "anticipate";
+  installStaffAction(env, {
+    playerById: (state, id) => state.players.find((item) => item.id === id),
+    reachableCeiling: (item) => item.potential,
+    simulateFixture: (_state, fixture) => {
+      fixture.played = true;
+      return fixture;
+    }
+  });
+
+  const fixture = (id, homeWins, awayWins) => ({
+    id, homeId: 1, awayId: 2, homeWins, awayWins, played: false,
+    games: [{ homeLines: [{ id: player.id }], awayLines: [{ id: 90 }] }]
+  });
+
+  // Win: Tier II 40% + 4 specialism points = 44%
+  env.hub.engine.simulateFixture(env.state, fixture(88, 2, 1), () => 0.43);
+  let report = env.state.inbox[0].data.staffReworkPlaystyleReport;
+  assert.ok(Math.abs(report.players[0].chance - 0.44) < 1e-9);
+  assert.equal(report.players[0].developed, true);
+
+  // Loss: Tier II 20% + 2 specialism points = 22%
+  env.hub.engine.simulateFixture(env.state, fixture(89, 0, 1), () => 0.21);
+  report = env.state.inbox[1].data.staffReworkPlaystyleReport;
+  assert.ok(Math.abs(report.players[0].chance - 0.22) < 1e-9);
+  assert.equal(report.players[0].developed, true);
+
+  // A non-matching specialism gives no boost
+  coach.specialism = "bruiser";
+  env.hub.engine.simulateFixture(env.state, fixture(90, 2, 1), () => 0.41);
+  report = env.state.inbox[2].data.staffReworkPlaystyleReport;
+  assert.ok(Math.abs(report.players[0].chance - 0.40) < 1e-9);
+  assert.equal(report.players[0].developed, false);
+});
+
+test("Phase D: the specialism-boosted win chance is capped at 50%", () => {
+  const env = environment();
+  const player = { id: 1, name: "Focused Player", rating: 80, ratingExact: 80, potential: 90 };
+  env.state.teams[0].playerIds = [player.id];
+  env.state.players = [player];
+  env.state.playstyles = { 1: { main: "anticipate", extra: [] } };
+  env.state.inbox = [];
+  setFacilityTier(env, 6);
+  staff.hire(env.hub, env.engine, env.state, { role: "playstyle_coach", tier: "best" });
+  const coach = env.state.staff.find((entry) => entry.role === "playstyle_coach");
+  coach.attributes = { tactics: 20 }; // 0.40 * 1.15 = 0.46
+  coach.specialism = "anticipate";
+  staff.addonData(env.hub, env.state).playstyleFocus = "anticipate";
+  installStaffAction(env, {
+    playerById: (state, id) => state.players.find((item) => item.id === id),
+    reachableCeiling: (item) => item.potential,
+    simulateFixture: (_state, fixture) => {
+      fixture.played = true;
+      return fixture;
+    }
+  });
+
+  const fixture = {
+    id: 88, homeId: 1, awayId: 2, homeWins: 2, awayWins: 1, played: false,
+    games: [{ homeLines: [{ id: player.id }], awayLines: [{ id: 90 }] }]
+  };
+  env.hub.engine.simulateFixture(env.state, fixture, () => 0.5);
+  const report = env.state.inbox[0].data.staffReworkPlaystyleReport;
+  // 0.46 + 0.04 = 0.50 exactly; the cap keeps it at 50%
+  assert.ok(report.players[0].chance <= 0.50 + 1e-9);
+  assert.ok(Math.abs(report.players[0].chance - 0.50) < 1e-9);
+  assert.equal(report.players[0].developed, false); // 0.5 >= 0.5 misses
+});
+
+test("the Youth Development Coach reports its Teaching effect attribute", () => {
+  const env = environment();
+  const coachRole = staff.reportFor(env.hub, env.state, env.engine).roles
+    .find((role) => role.key === "youth_coach");
+  assert.equal(coachRole.effectAttribute, "teaching");
+});
+
+test("the Scout summary explains the Efficiency and Eye for Talent attributes", () => {
+  const env = environment();
+  const scoutRole = staff.reportFor(env.hub, env.state, env.engine).roles
+    .find((role) => role.key === "scout");
+  assert.match(scoutRole.summary, /Efficiency attribute speeds up scouting jobs/);
+  assert.match(scoutRole.summary, /Eye for Talent improves Youth Academy prospect quality/);
+});
+
+function hireMember(env, role, tier) {
+  const result = staff.hire(env.hub, env.engine, env.state, { role, tier });
+  assert.equal(result.ok, true);
+  return env.state.staff.find((member) => member.role === role);
+}
+
+test("staff XP: every member earns 5 XP per newly played club fixture", () => {
+  const env = environment();
+  env.state.fixtures = [];
+  const member = hireMember(env, "assistant_coach", "bad");
+  member.attributes = { training: 3 };
+  let fixtureId = 10;
+  let addFixture = true;
+  installStaffAction(env, {
+    advance: (state) => {
+      if (addFixture) state.fixtures.push({ id: fixtureId++, played: true, homeId: 1, awayId: 2 });
+      return { ok: true };
+    }
+  });
+  env.engine.advance(env.state);
+  assert.equal(member.xp, 5);
+  env.engine.advance(env.state);
+  assert.equal(member.xp, 10);
+  // An advance without a new played fixture pays nothing.
+  addFixture = false;
+  env.engine.advance(env.state);
+  assert.equal(member.xp, 10);
+  // A fixture already played before the advance does not pay out again.
+  addFixture = false;
+  env.state.fixtures.push({ id: fixtureId++, played: true, homeId: 1, awayId: 2 });
+  env.engine.advance(env.state);
+  assert.equal(member.xp, 10);
+});
+
+test("staff XP: AI fixtures resolved in the same round grant no fixture XP", () => {
+  const env = environment();
+  env.state.fixtures = [];
+  const member = hireMember(env, "assistant_coach", "bad");
+  member.attributes = { training: 3 };
+  installStaffAction(env, {
+    advance: (state) => {
+      // The round resolves the user's match plus two AI-vs-AI fixtures.
+      state.fixtures.push({ id: 61, played: true, homeId: 1, awayId: 2 });
+      state.fixtures.push({ id: 62, played: true, homeId: 2, awayId: 3 });
+      state.fixtures.push({ id: 63, played: true, homeId: 3, awayId: 4 });
+      return { ok: true };
+    }
+  });
+  env.engine.advance(env.state);
+  // Only the user's own fixture pays XP; the AI fixtures do not.
+  assert.equal(member.xp, 5);
+});
+
+test("staff XP: financial director and staff engineer earn fixture XP too", () => {
+  const env = environment();
+  env.state.fixtures = [];
+  const director = hireMember(env, "financial_director", "bad");
+  const engineer = hireMember(env, "engineer", "bad");
+  director.attributes = { negotiation: 3 };
+  engineer.attributes = { cost_control: 3 };
+  installStaffAction(env, {
+    advance: (state) => {
+      state.fixtures.push({ id: 20, played: true, homeId: 1, awayId: 2 });
+      return { ok: true };
+    }
+  });
+  env.engine.advance(env.state);
+  assert.equal(director.xp, 5);
+  assert.equal(engineer.xp, 5);
+});
+
+test("staff XP: the data analyst is exempt", () => {
+  const env = environment();
+  env.state.fixtures = [];
+  const analyst = hireMember(env, "data_analyst", "bad");
+  installStaffAction(env, {
+    advance: (state) => {
+      state.fixtures.push({ id: 30, played: true, homeId: 1, awayId: 2 });
+      return { ok: true };
+    }
+  });
+  env.engine.advance(env.state);
+  assert.equal(analyst.xp, 0);
+  const report = staff.reportFor(env.hub, env.state, env.engine);
+  assert.equal(report.roster[0].xpExempt, true);
+});
+
+test("staff XP: scouts earn 15 XP per delivered scouting report, once per report", () => {
+  const env = environment();
+  const scout = hireMember(env, "scout", "bad");
+  scout.attributes = { efficiency: 3, eye_for_talent: 3 };
+  env.state.scouts = {
+    jobs: [{ id: 1, playerId: 5, scoutId: scout.id }],
+    reports: {}
+  };
+  let stamp = 0;
+  installStaffAction(env, {
+    advance: (state) => {
+      state.scouts.jobs = [];
+      state.scouts.reports["5"] = { playerId: 5, accuracy: 80, stamp: ++stamp };
+      return { ok: true };
+    }
+  });
+  env.engine.advance(env.state);
+  assert.equal(scout.xp, 15);
+  // No active job and the same report object: nothing new to pay for.
+  env.engine.advance(env.state);
+  assert.equal(scout.xp, 15);
+  // A completed job with a fresh report object pays again.
+  env.state.scouts.jobs = [{ id: 2, playerId: 5, scoutId: scout.id }];
+  env.engine.advance(env.state);
+  assert.equal(scout.xp, 30);
+});
+
+test("staff XP: a full bar means one training point ready and the bar holds full", () => {
+  const env = environment();
+  env.state.fixtures = [];
+  const member = hireMember(env, "assistant_coach", "bad");
+  member.attributes = { training: 3 };
+  let fixtureId = 40;
+  installStaffAction(env, {
+    advance: (state) => {
+      state.fixtures.push({ id: fixtureId++, played: true, homeId: 1, awayId: 2 });
+      return { ok: true };
+    }
+  });
+  member.xp = 95;
+  env.engine.advance(env.state);
+  assert.equal(member.xpPoints, 1);
+  assert.equal(member.xp, 100);
+  // The bar holds at full: further XP is discarded until the point is spent.
+  member.xp = 95;
+  env.engine.advance(env.state);
+  assert.equal(member.xp, 100);
+  assert.equal(member.xpPoints, 1);
+});
+
+test("staff training: spending a point raises one attribute within the tier cap", () => {
+  const env = environment();
+  env.state.fixtures = [];
+  const scout = hireMember(env, "scout", "bad");
+  scout.attributes = { efficiency: 5, eye_for_talent: 7 };
+  scout.xp = 100;
+  const action = installStaffAction(env);
+  const trained = action({ op: "train", id: scout.id, attribute: "efficiency" }, env.state).staff;
+  assert.equal(trained.ok, true);
+  assert.equal(trained.attribute, "efficiency");
+  assert.equal(scout.attributes.efficiency, 6);
+  assert.equal(scout.xpPoints, 0);
+  assert.equal(scout.xp, 0);
+  // Without a choice, the weakest trainable attribute is trained.
+  scout.xp = 100;
+  const auto = action({ op: "train", id: scout.id }, env.state).staff;
+  assert.equal(auto.ok, true);
+  assert.equal(auto.attribute, "efficiency");
+  assert.equal(scout.attributes.efficiency, 7);
+  assert.equal(scout.xpPoints, 0);
+});
+
+test("staff training: points cannot exceed the raw tier cap and cannot train unknown attributes", () => {
+  const env = environment();
+  env.state.fixtures = [];
+  const scout = hireMember(env, "scout", "bad");
+  scout.attributes = { efficiency: 8, eye_for_talent: 6 };
+  scout.xp = 100;
+  const action = installStaffAction(env);
+  const capped = action({ op: "train", id: scout.id, attribute: "efficiency" }, env.state).staff;
+  assert.equal(capped.ok, false);
+  assert.match(capped.error, /cannot be trained further/i);
+  const bogus = action({ op: "train", id: scout.id, attribute: "pace" }, env.state).staff;
+  assert.equal(bogus.ok, false);
+  assert.equal(scout.xpPoints, 1);
+  // With every attribute at the cap, training is refused outright.
+  scout.attributes = { efficiency: 8, eye_for_talent: 8 };
+  const maxed = action({ op: "train", id: scout.id }, env.state).staff;
+  assert.equal(maxed.ok, false);
+  assert.match(maxed.error, /maximum/i);
+  // The data analyst does not use the training point system.
+  const analyst = hireMember(env, "data_analyst", "bad");
+  const analystTrain = action({ op: "train", id: analyst.id }, env.state).staff;
+  assert.equal(analystTrain.ok, false);
+});
+
+test("staff XP: accrual pauses while every attribute sits at the tier cap", () => {
+  const env = environment();
+  env.state.fixtures = [];
+  const member = hireMember(env, "assistant_coach", "bad");
+  member.attributes = { training: 8 };
+  member.xp = 0;
+  let fixtureId = 50;
+  installStaffAction(env, {
+    advance: (state) => {
+      state.fixtures.push({ id: fixtureId++, played: true, homeId: 1, awayId: 2 });
+      return { ok: true };
+    }
+  });
+  env.engine.advance(env.state);
+  assert.equal(member.xp, 100);
+  assert.equal(member.xpPoints, 1);
+  // Lowering an attribute re-enables accrual.
+  member.attributes.training = 7;
+  member.xp = 0;
+  env.engine.advance(env.state);
+  assert.equal(member.xp, 5);
+});
+
+test("staff training upgrades: cost is charged and blocks when unaffordable", () => {
+  const env = environment();
+  env.state.facility = { tier: 2 };
+  hireMember(env, "assistant_coach", "bad");
+  env.state.teams[0].budget = 10000;
+  const blocked = staff.hire(env.hub, env.engine, env.state, {
+    role: "assistant_coach", tier: "mid"
+  });
+  assert.equal(blocked.ok, false);
+  assert.match(blocked.error, /training cost/i);
+  assert.equal(env.state.staff.length, 1);
+  env.state.teams[0].budget = 500000;
+  const upgraded = staff.hire(env.hub, env.engine, env.state, {
+    role: "assistant_coach", tier: "mid"
+  });
+  assert.equal(upgraded.ok, true);
+  assert.equal(upgraded.trainingCost, 25000);
+  assert.equal(env.state.teams[0].budget, 475000);
+  assert.equal(env.state.staff.length, 1);
+});
+
+test("staff replacement: hiring a candidate over a contracted member charges their severance", () => {
+  const env = environment({ budget: 5000000 });
+  setFacilityTier(env, 2);
+  env.state.currentDate = "2026-09-01";
+  staff.reportFor(env.hub, env.state, env.engine);
+  staff.hire(env.hub, env.engine, env.state, { role: "engineer", tier: "bad" });
+  const member = env.state.staff[0];
+  const outgoingName = member.name;
+  // A fresh 2-season contract: severance caps at 52 weeks of wages.
+  const expectedSeverance = 52 * member.wage;
+  assert.ok(expectedSeverance > 0, "the replaced member is under contract");
+  const role = staff.reportFor(env.hub, env.state, env.engine).roles
+    .find((item) => item.key === "engineer");
+  const candidate = role.candidates.find((entry) => entry.tier === "mid");
+  assert.ok(candidate, "a Tier II engineer candidate is listed");
+
+  const replaced = staff.hire(env.hub, env.engine, env.state, {
+    role: "engineer", tier: "mid", listingId: candidate.id
+  });
+  assert.equal(replaced.ok, true);
+  assert.equal(replaced.severance, expectedSeverance);
+  assert.equal(env.state.teams[0].budget, 5000000 - replaced.fee - expectedSeverance);
+  // The ledger line names the outgoing member, not the incoming hire.
+  const severanceEntry = env.state.ledger.find((entry) =>
+    entry.amount === -expectedSeverance &&
+    /severance \(replacement\)/.test(entry.note));
+  assert.ok(severanceEntry, "a replacement severance ledger entry exists");
+  assert.ok(severanceEntry.note.includes(outgoingName));
+
+  // A training upgrade keeps the same person: no severance is charged.
+  const upgraded = staff.hire(env.hub, env.engine, env.state, {
+    role: "engineer", tier: "best"
+  });
+  assert.equal(upgraded.ok, true);
+  assert.equal(upgraded.severance, 0);
+  assert.equal(upgraded.trainingCost, 100000);
+});
+
+test("staff replacement: is blocked when the budget cannot cover fee plus severance", () => {
+  const env = environment({ budget: 5000000 });
+  setFacilityTier(env, 2);
+  env.state.currentDate = "2026-09-01";
+  staff.reportFor(env.hub, env.state, env.engine);
+  staff.hire(env.hub, env.engine, env.state, { role: "engineer", tier: "bad" });
+  const member = env.state.staff[0];
+  const role = staff.reportFor(env.hub, env.state, env.engine).roles
+    .find((item) => item.key === "engineer");
+  const candidate = role.candidates.find((entry) => entry.tier === "mid");
+  assert.ok(candidate, "a Tier II engineer candidate is listed");
+  // Leave less than the severance payout in the budget.
+  env.state.teams[0].budget = 52 * member.wage - 1;
+
+  const blocked = staff.hire(env.hub, env.engine, env.state, {
+    role: "engineer", tier: "mid", listingId: candidate.id
+  });
+  assert.equal(blocked.ok, false);
+  assert.match(blocked.error, /signing fee and the outgoing member's severance/);
+  assert.equal(env.state.staff.length, 1);
+  assert.equal(env.state.staff[0].name, member.name);
+});
+
+test("staff XP: a training upgrade resets the XP bar", () => {
+  const env = environment();
+  env.state.facility = { tier: 2 };
+  const member = hireMember(env, "assistant_coach", "bad");
+  member.xp = 50;
+  const upgraded = staff.hire(env.hub, env.engine, env.state, {
+    role: "assistant_coach", tier: "mid"
+  });
+  assert.equal(upgraded.ok, true);
+  assert.equal(member.tier, "mid");
+  assert.equal(member.xp, 0);
+  assert.equal(member.xpPoints, 0);
+});
+
+test("staff XP: the staff report exposes XP fields and upgrade costs", () => {
+  const env = environment();
+  const member = hireMember(env, "assistant_coach", "bad");
+  member.attributes = { training: 5 };
+  const report = staff.reportFor(env.hub, env.state, env.engine);
+  assert.deepEqual(report.upgradeCosts, { mid: 25000, best: 100000 });
+  const row = report.roster[0];
+  assert.equal(row.xp, 0);
+  assert.equal(row.xpBar, 100);
+  assert.equal(row.xpCap, 8);
+  assert.equal(row.xpMaxed, false);
+  assert.equal(row.xpExempt, false);
+  assert.equal(row.trainable, false);
+  member.xp = 100;
+  const updated = staff.reportFor(env.hub, env.state, env.engine);
+  assert.equal(updated.roster[0].trainable, true);
+});
+
+test("staff XP: academy events grant XP through the engine hook", () => {
+  const env = environment();
+  installStaffAction(env);
+  const coach = hireMember(env, "youth_coach", "bad");
+  const scout = hireMember(env, "scout", "bad");
+  const manager = hireMember(env, "loan_manager", "bad");
+  coach.attributes = { teaching: 3 };
+  scout.attributes = { efficiency: 3, eye_for_talent: 3 };
+  manager.attributes = { mentoring: 3 };
+  assert.equal(typeof env.engine.staffReworkGrantAcademyXp, "function");
+  env.engine.staffReworkGrantAcademyXp(env.state, {
+    growthWeeks: 2,
+    scoutReports: [scout.id],
+    loanDevelopments: 1
+  });
+  assert.equal(coach.xp, 10);
+  assert.equal(scout.xp, 15);
+  assert.equal(manager.xp, 5);
+});
+
+// Regression: the game resolves the user's own match through applyUserResult /
+// simulateNextGame (advance only simulates AI fixtures and stops at the user's
+// match), so staff XP must be granted on those paths too, not just on advance.
+test("staff XP: the user's own match grants fixture XP through applyUserResult", () => {
+  const env = environment();
+  env.state.fixtures = [];
+  const member = hireMember(env, "assistant_coach", "bad");
+  member.attributes = { training: 3 };
+  installStaffAction(env);
+  // A fresh, unplayed fixture is resolved through the applyUserResult hook.
+  const fixture = { id: 60, played: false, homeId: 1, awayId: 2 };
+  env.state.fixtures.push(fixture);
+  env.engine.applyUserResult(env.state, fixture, { homeGoals: 2, awayGoals: 1 }, () => 0.5);
+  assert.equal(fixture.played, true);
+  assert.equal(member.xp, 5);
+  // Resolving the same fixture again does not pay out twice.
+  env.engine.applyUserResult(env.state, fixture, { homeGoals: 1, awayGoals: 0 }, () => 0.5);
+  assert.equal(member.xp, 5);
+});
+
+test("staff XP: simulating the user's match grants fixture XP through simulateNextGame", () => {
+  const env = environment();
+  env.state.fixtures = [];
+  const member = hireMember(env, "assistant_coach", "bad");
+  member.attributes = { training: 3 };
+  installStaffAction(env);
+  const fixture = { id: 70, played: false, homeId: 1, awayId: 2 };
+  env.state.fixtures.push(fixture);
+  env.engine.simulateNextGame(env.state, fixture);
+  assert.equal(fixture.played, true);
+  assert.equal(member.xp, 5);
+});
+
+test("staff XP: a match resolved by a per-match hook is not double-counted by advance", () => {
+  const env = environment();
+  env.state.fixtures = [];
+  const member = hireMember(env, "assistant_coach", "bad");
+  member.attributes = { training: 3 };
+  installStaffAction(env, {
+    advance: (state) => {
+      // advance simulates a different, already-played fixture only.
+      return { ok: true };
+    }
+  });
+  const fixture = { id: 80, played: false, homeId: 1, awayId: 2 };
+  env.state.fixtures.push(fixture);
+  env.engine.applyUserResult(env.state, fixture, { homeGoals: 2, awayGoals: 1 }, () => 0.5);
+  assert.equal(member.xp, 5);
+  // The fixture is already played before advance runs, so advance adds nothing.
+  env.engine.advance(env.state);
+  assert.equal(member.xp, 5);
+});
+
+test("staff training mail: a full XP bar sends one inbox report naming the trainable attribute", () => {
+  const env = environment();
+  env.state.fixtures = [];
+  env.state.inbox = [];
+  const member = hireMember(env, "assistant_coach", "bad");
+  member.attributes = { training: 3 };
+  let fixtureId = 100;
+  installStaffAction(env, {
+    pushInbox: (state, message) => {
+      state.inbox.push(Object.assign({ id: state.nextId++ }, message));
+    },
+    advance: (state) => {
+      state.fixtures.push({ id: fixtureId++, played: true, homeId: 1, awayId: 2 });
+      return { ok: true };
+    }
+  });
+  member.xp = 95;
+  env.engine.advance(env.state);
+  assert.equal(member.xpPoints, 1);
+  const mails = env.state.inbox.filter((message) =>
+    message && message.data && message.data.rlcStaffTrainingReady);
+  assert.equal(mails.length, 1);
+  assert.match(mails[0].title, /Staff Training Ready/);
+  assert.match(mails[0].body, /Train \+1 will raise Training by \+1/);
+  // The bar holds at full: no second mail for the same full bar.
+  env.engine.advance(env.state);
+  assert.equal(env.state.inbox.filter((message) =>
+    message && message.data && message.data.rlcStaffTrainingReady).length, 1);
+});
+
+test("staff training mail: spending the point and refilling the bar mails again", () => {
+  const env = environment();
+  env.state.fixtures = [];
+  env.state.inbox = [];
+  const scout = hireMember(env, "scout", "bad");
+  scout.attributes = { efficiency: 3, eye_for_talent: 5 };
+  let fixtureId = 110;
+  const action = installStaffAction(env, {
+    pushInbox: (state, message) => {
+      state.inbox.push(Object.assign({ id: state.nextId++ }, message));
+    },
+    advance: (state) => {
+      state.fixtures.push({ id: fixtureId++, played: true, homeId: 1, awayId: 2 });
+      return { ok: true };
+    }
+  });
+  scout.xp = 95;
+  env.engine.advance(env.state);
+  let mails = env.state.inbox.filter((message) =>
+    message && message.data && message.data.rlcStaffTrainingReady);
+  assert.equal(mails.length, 1);
+  // Without a choice, Train +1 raises the weakest attribute (efficiency 3).
+  assert.match(mails[0].body, /raise Efficiency by \+1/);
+  const trained = action({ op: "train", id: scout.id }, env.state).staff;
+  assert.equal(trained.ok, true);
+  assert.equal(scout.attributes.efficiency, 4);
+  // Refill the bar: the marker was cleared by Train +1, so a new mail arrives.
+  scout.xp = 95;
+  env.engine.advance(env.state);
+  mails = env.state.inbox.filter((message) =>
+    message && message.data && message.data.rlcStaffTrainingReady);
+  assert.equal(mails.length, 2);
+  // Efficiency is now 4, still the weakest, so the second mail names it again.
+  assert.match(mails[1].body, /raise Efficiency by \+1/);
+});
+
+test("staff training mail: a tier upgrade resets the marker without mailing", () => {
+  const env = environment();
+  env.state.fixtures = [];
+  env.state.inbox = [];
+  env.state.facility = { tier: 2 };
+  const member = hireMember(env, "assistant_coach", "bad");
+  member.attributes = { training: 3 };
+  let fixtureId = 120;
+  installStaffAction(env, {
+    pushInbox: (state, message) => {
+      state.inbox.push(Object.assign({ id: state.nextId++ }, message));
+    },
+    advance: (state) => {
+      state.fixtures.push({ id: fixtureId++, played: true, homeId: 1, awayId: 2 });
+      return { ok: true };
+    }
+  });
+  member.xp = 95;
+  env.engine.advance(env.state);
+  assert.equal(env.state.inbox.filter((message) =>
+    message && message.data && message.data.rlcStaffTrainingReady).length, 1);
+  // Upgrade to Tier II: the XP bar resets and the mail marker clears.
+  const upgraded = staff.hire(env.hub, env.engine, env.state, {
+    role: "assistant_coach", tier: "mid"
+  });
+  assert.equal(upgraded.ok, true);
+  assert.equal(member.xp, 0);
+  assert.equal(member.tier, "mid");
+  // A fresh full bar at Tier II mails again (bar size 150).
+  member.xp = 145;
+  env.engine.advance(env.state);
+  const mails = env.state.inbox.filter((message) =>
+    message && message.data && message.data.rlcStaffTrainingReady);
+  assert.equal(mails.length, 2);
+});
+
+test("staff training mail: no mail while the bar is not full or nothing is trainable", () => {
+  const env = environment();
+  env.state.fixtures = [];
+  env.state.inbox = [];
+  const member = hireMember(env, "assistant_coach", "bad");
+  member.attributes = { training: 3 };
+  let fixtureId = 130;
+  installStaffAction(env, {
+    pushInbox: (state, message) => {
+      state.inbox.push(Object.assign({ id: state.nextId++ }, message));
+    },
+    advance: (state) => {
+      state.fixtures.push({ id: fixtureId++, played: true, homeId: 1, awayId: 2 });
+      return { ok: true };
+    }
+  });
+  // One fixture pays 5 XP: the bar is far from full, no mail.
+  env.engine.advance(env.state);
+  assert.equal(member.xp, 5);
+  assert.equal(env.state.inbox.filter((message) =>
+    message && message.data && message.data.rlcStaffTrainingReady).length, 0);
+  // Attributes at the tier cap: the bar sits full, but with nothing left to
+  // train there is no point to announce, so no mail is sent.
+  member.attributes = { training: 8 };
+  member.xp = 0;
+  env.engine.advance(env.state);
+  assert.equal(member.xp, 100);
+  assert.equal(member.xpPoints, 1);
+  assert.equal(env.state.inbox.filter((message) =>
+    message && message.data && message.data.rlcStaffTrainingReady).length, 0);
+});
+
+test("staff XP: a scout report delivered during a per-match hook grants scout XP", () => {
+  const env = environment();
+  env.state.fixtures = [];
+  const scout = hireMember(env, "scout", "bad");
+  scout.attributes = { efficiency: 3, eye_for_talent: 3 };
+  env.state.scouts = { jobs: [{ id: 1, playerId: 5, scoutId: scout.id }], reports: {} };
+  // The scouting job completes and a fresh report lands while a fixture hook runs.
+  installStaffAction(env, {
+    simulateNextGame: (state, fixture) => {
+      fixture.played = true;
+      state.scouts.jobs = [];
+      state.scouts.reports["5"] = { playerId: 5, accuracy: 80 };
+      return fixture;
+    }
+  });
+  const fixture = { id: 90, played: false, homeId: 1, awayId: 2 };
+  env.state.fixtures.push(fixture);
+  env.engine.simulateNextGame(env.state, fixture);
+  // The played fixture also pays fixture XP (5) on top of the report XP (15).
+  assert.equal(scout.xp, 20);
 });

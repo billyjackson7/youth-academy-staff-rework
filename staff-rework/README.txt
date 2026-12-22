@@ -76,6 +76,54 @@ Financial Director.
 notification setting is available only while automatic acceptance or manual
 recommendation mode is enabled.
 
+Staff attributes
+----------------
+
+Hired staff carry role attributes that add quality on top of their tier's
+documented effects. Each attribute anchors at its tier's starting value
+(Tier I 3, Tier II 9, Tier III 15), which delivers exactly the tier effects
+listed below. A fresh market hire rolls each attribute inside its tier's
+band (Tier I 3-8, Tier II 9-14, Tier III 15-20), so a new signing usually
+lands slightly above the anchor.
+Every attribute point above the anchor adds +3% to the role's effect values
+(x1.15 at five points above the anchor); hire rolls and training points only
+ever add quality on top of the documented tier baseline. Asking wages and
+signing fees follow the same rule: the listed wage is the tier base at the
+anchor, rising by up to +15% for a candidate five points above it. A Scout's
+Efficiency scales scouting job speed the same way, and Eye for Talent shifts
+Youth Academy prospect quality odds by 0.5 points per point above the anchor.
+Upgrading a member to a higher tier sets their attributes to the new tier's
+anchor (keeping any attribute already above it) and resets the XP bar. Staff
+from older saves without attribute data act at their tier's anchor, so they
+keep delivering exactly the documented tier effects.
+
+Staff XP and training
+---------------------
+
+Every club operations staff member earns XP from work: +5 per newly played
+club fixture, +15 per delivered scouting report (player searches and Academy
+searches alike), +5 per Academy growth week while at least one prospect is
+enrolled (Youth Development Coaches), and +5 per successful loan development
+roll (Loan Managers). Data Analysts earn no XP: they have no attributes to
+develop. Each tier has its own bar size: 100 XP at Tier I, 150 at Tier II,
+200 at Tier III.
+
+A full XP bar means one training point is ready. Spending it with Train +1
+raises one role attribute by +1, up to 8 at Tier I, 14 at Tier II, or 20 at
+Tier III. The bar holds at full and any further XP is discarded until the
+point is spent, so staff whose XP is left unattended lose the overflow.
+Experience gain pauses while every attribute sits at its tier maximum.
+Upgrading to a higher tier costs $25,000 (Tier II) or $100,000 (Tier III) and
+resets the XP bar.
+
+When a staff member's XP bar fills, the club inbox receives one report per
+member: "Staff Training Ready". It names the member, their role and tier,
+confirms the training point is ready, and states which attribute Train +1
+will raise (the weakest trainable one, or the one you pick in the Staff tab).
+The report is sent once per full bar; spending the point or upgrading the
+member clears it, so the next full bar mails again. No report is sent while
+the bar is not full or when every attribute already sits at the tier maximum.
+
 Role effects by tier
 --------------------
 

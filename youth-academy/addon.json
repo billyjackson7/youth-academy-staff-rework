@@ -5,12 +5,20 @@
   "version": "3.0.0",
   "description": "Build a Youth Academy from the Squad tab, scout and develop prospects, and loan signed youth players through a Staff Rework Loan Manager. Club Business is optional.",
   "game": "0.2.0-beta.38",
-  "careers": ["manager"],
+  "careers": [
+    "manager"
+  ],
   "main": "main.js",
-  "ui": ["ui.js"],
+  "ui": [
+    "ui.js"
+  ],
   "default": false,
-  "requires": ["staff-rework"],
-  "conflicts": ["modifier-academy"],
+  "requires": [
+    "staff-rework"
+  ],
+  "conflicts": [
+    "modifier-academy"
+  ],
   "order": 120,
   "license": "MIT",
   "lang": {
@@ -268,7 +276,14 @@
       "Level {n} unlocks one specialisation.": "Le niveau {n} débloque une spécialisation.",
       "Specialisation switched to {name}.": "Spécialisation changée pour {name}.",
       "coach": "coach",
-      "Bonuses from your Tier {n} Youth Development Coach are shown in orange, at ages 15-17. The coach's chance falls by 5 points and its gain by 0.05 every three years, to {chance}% and +{gain}.": "Les bonus de ton coach de développement des jeunes de niveau {n} sont affichés en orange, pour les 15-17 ans. La chance du coach baisse de 5 points et son gain de 0,05 tous les trois ans, jusqu'à {chance} % et +{gain}."
+      "Bonuses from your Tier {n} Youth Development Coach are shown in orange, at ages 15-17. The coach's chance falls by 5 points and its gain by 0.05 every three years, to {chance}% and +{gain}.": "Les bonus de ton coach de développement des jeunes de niveau {n} sont affichés en orange, pour les 15-17 ans. La chance du coach baisse de 5 points et son gain de 0,05 tous les trois ans, jusqu'à {chance} % et +{gain}.",
+      "Warning: {name}'s contract ends on {endDate}, before this report is due ({dueDate}). If it expires first, the search will be cancelled with no refund and no report.": "Attention : le contrat de {name} se termine le {endDate}, avant l'arrivée prévue du rapport ({dueDate}). S'il expire avant, la recherche sera annulée sans remboursement ni rapport.",
+      "Scout contract ends before report": "Contrat du recruteur expirant avant le rapport",
+      "{name}'s contract ends on {endDate}, before this {months}-month search finishes ({dueDate}).": "Le contrat de {name} se termine le {endDate}, avant la fin de cette recherche de {months} mois ({dueDate}).",
+      "Contract ends": "Fin de contrat",
+      "Report due": "Rapport prévu",
+      "If you do not renew their contract in time, the search will be cancelled with no refund and no report.": "Si vous ne renouvelez pas son contrat à temps, la recherche sera annulée sans remboursement ni rapport.",
+      "Confirm assignment": "Confirmer l'affectation"
     }
   }
 }

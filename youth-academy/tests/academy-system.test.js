@@ -1068,6 +1068,34 @@ test("weekly academy-coach growth follows each tier's chance and increase", () =
   }
 });
 
+test("youth coach growth weeks require at least one enrolled prospect", () => {
+  function weeksFor(roster, untilDate) {
+    const env = environment();
+    const academy = academySystem.academyData(env.hub, env.state);
+    academy.randomSeed = "00000000000000000000000000000001";
+    academy.academyProspects = roster;
+    env.state.staff = [{ role: "youth_coach", tier: "bad" }];
+    academySystem.buyOrUpgrade(env.hub, env.engine, env.state, "buy");
+    academy.developmentMonth = "2026-09";
+    academy.developmentLastDate = "2026-09-01";
+    env.state.currentDate = untilDate;
+    return academySystem.tickYouthDevelopment(env.hub, env.state);
+  }
+  const prospect = (id, status) => ({
+    id, name: "Prospect " + id, age: 15, status,
+    rating: 50, ratingExact: 50, potential: 99
+  });
+
+  // An empty academy roster pays no growth weeks: nobody to develop.
+  assert.equal(weeksFor([], "2026-09-08"), 0);
+  // A roster whose prospects are all signed pays nothing either.
+  assert.equal(weeksFor([prospect(1, "signed")], "2026-09-08"), 0);
+  // One enrolled prospect: the week counts.
+  assert.equal(weeksFor([prospect(1, "academy")], "2026-09-08"), 1);
+  // Catch-up weeks still count while a prospect is enrolled.
+  assert.equal(weeksFor([prospect(1, "academy")], "2026-09-22"), 3);
+});
+
 test("Academy growth works without a Coach, stops at potential, and handles old records", () => {
   const env = environment();
   const academy = academySystem.academyData(env.hub, env.state);
@@ -2302,4 +2330,324 @@ test("full club roster does not block academy entry but blocks the later first-t
   });
   assert.equal(contract.ok, false);
   assert.equal(data.academyProspects.length, 1);
+});
+
+test("Phase A integration: cancelYouthAcademyScoutSearch forfeits fee and produces no report", () => {
+  const env = environment();
+  addScouts(env, 1);
+  academySystem.buyOrUpgrade(env.hub, env.engine, env.state, "buy");
+  const assign = academySystem.assignScout(env.hub, env.engine, env.state, {
+    country: "France",
+    playstyle: "any",
+    durationMonths: 2,
+    scoutId: 1
+  });
+  assert.equal(assign.ok, true);
+  const budgetAfterAssign = env.state.teams[0].budget;
+  const cancelled = env.engine.cancelYouthAcademyScoutSearch(env.state, 1);
+  assert.equal(cancelled.ok, true);
+  assert.equal(cancelled.cancelled, 1);
+  assert.equal(env.state.teams[0].budget, budgetAfterAssign);
+  const academy = academySystem.academyData(env.hub, env.state);
+  assert.equal(academy.assignments.length, 0);
+  assert.equal(academy.reports.length, 0);
+});
+
+test("Phase C: Eye for Talent shifts prospect quality odds on top of the regional shift", () => {
+  // Tier II anchor 9: missing attribute counts as anchor (neutral)
+  const neutral = academySystem.scoutProspectQualityOdds("mid", false);
+  assert.deepEqual(neutral, { standard: 0.55, promising: 0.35, prodigy: 0.10 });
+  // Tier I anchor 3: attribute 10 is 7 points above anchor
+  const missing = academySystem.scoutProspectQualityOdds("bad", false, 10);
+  assert.ok(Math.abs(missing.standard - 0.665) < 1e-9);
+  assert.ok(Math.abs(missing.promising - 0.2745) < 1e-9);
+  assert.ok(Math.abs(missing.prodigy - 0.0605) < 1e-9);
+
+  // Attribute 20 at Tier I: 17 points above anchor, split 70% Promising / 30% Prodigy
+  const high = academySystem.scoutProspectQualityOdds("bad", false, 20);
+  assert.ok(Math.abs(high.standard - 0.615) < 1e-9);
+  assert.ok(Math.abs(high.promising - 0.3095) < 1e-9);
+  assert.ok(Math.abs(high.prodigy - 0.0755) < 1e-9);
+
+  // Attribute 1 at Tier I: 2 points below anchor, the move reverses back into Standard
+  const low = academySystem.scoutProspectQualityOdds("bad", false, 1);
+  assert.ok(Math.abs(low.standard - 0.71) < 1e-9);
+  assert.ok(Math.abs(low.promising - 0.243) < 1e-9);
+  assert.ok(Math.abs(low.prodigy - 0.047) < 1e-9);
+
+  // Stacks on top of the regional shift, with a floor of 0 on every category
+  // Tier III anchor 15: attribute 20 is 5 points above
+  const regionHigh = academySystem.scoutProspectQualityOdds("best", true, 20);
+  assert.ok(Math.abs(regionHigh.standard - 0.375) < 1e-9);
+  assert.ok(Math.abs(regionHigh.promising - 0.4175) < 1e-9);
+  assert.ok(Math.abs(regionHigh.prodigy - 0.2075) < 1e-9);
+  const floored = academySystem.scoutProspectQualityOdds("bad", true, 1);
+  assert.ok(floored.standard >= 0 && floored.promising >= 0 && floored.prodigy >= 0);
+});
+
+test("Phase C: Teaching scales the coach's weekly growth chance under the 95% cap", () => {
+  // Level 1 Academy (10%) + Tier III coach at age 15 (30%) = 40%
+  const base = academySystem.academyGrowthForLevel(1, 15, "best", null);
+  assert.ok(Math.abs(base.chance - 0.40) < 1e-9);
+
+  // Teaching 20 multiplies the coach's age-adjusted chance by 1.15
+  const scaled = academySystem.academyGrowthForLevel(1, 15, "best", null, 1.15);
+  assert.ok(Math.abs(scaled.chance - 0.445) < 1e-9);
+
+  // Teaching 1 scales it down by 0.865
+  const reduced = academySystem.academyGrowthForLevel(1, 15, "best", null, 0.865);
+  assert.ok(Math.abs(reduced.chance - (10 + 30 * 0.865) / 100) < 1e-9);
+
+  // The 95% total cap stays
+  const capped = academySystem.academyGrowthForLevel(10, 15, "best", null, 100);
+  assert.equal(capped.chance, 0.95);
+});
+
+test("Phase C: a Teaching-20 Youth Development Coach grows prospects faster", () => {
+  function growthCount(teaching) {
+    const env = environment();
+    const academy = academySystem.academyData(env.hub, env.state);
+    academy.randomSeed = "00000000000000000000000000000001";
+    academy.academyProspects = Array.from({ length: 400 }, (_unused, index) => ({
+      id: index + 1, name: "Prospect " + index, age: 15, status: "academy",
+      rating: 50, ratingExact: 50, potential: 99
+    }));
+    env.state.staff = [{ role: "youth_coach", tier: "best", attributes: { teaching } }];
+    academySystem.buyOrUpgrade(env.hub, env.engine, env.state, "buy");
+    academy.developmentMonth = "2026-09";
+    academy.developmentLastDate = "2026-09-01";
+    for (let day = 2; day <= 8; day++) {
+      env.state.currentDate = "2026-09-" + String(day).padStart(2, "0");
+      academySystem.tickYouthDevelopment(env.hub, env.state);
+    }
+    return academy.academyProspects.filter((prospect) => prospect.ratingExact > 50).length;
+  }
+  const neutral = growthCount(10);
+  const gifted = growthCount(20);
+  // Same seed and per-prospect PRNG: the higher chance must not produce fewer growers
+  assert.ok(gifted >= neutral, "Teaching 20 grows at least as many prospects as Teaching 10");
+  // 44.5% expected chance over 400 prospects (~178 expected)
+  assert.ok(gifted >= 150 && gifted <= 206, "Teaching 20 growth count sits near the scaled expectation");
+});
+
+test("Phase C: the Engineer's Cost Control discount reduces Academy search costs", () => {
+  const env = environment();
+  academySystem.buyOrUpgrade(env.hub, env.engine, env.state, "buy");
+  const base = academySystem.scoutSearchCost(env.hub, env.engine, env.state, 2, "eu");
+  env.state.staff = [{ id: 1, role: "engineer", tier: "best", attributes: { cost_control: 20 } }];
+  const discounted = academySystem.scoutSearchCost(env.hub, env.engine, env.state, 2, "eu");
+  assert.equal(discounted, Math.round(base * (1 - 0.45)));
+});
+
+test("Phase D: the Scout regional specialism adds Standard to Promising in its region", () => {
+  // Tier I anchor 3: attribute 10 is 7 points above anchor
+  const tierI = academySystem.scoutProspectQualityOdds("bad", false, 10, 0.03);
+  assert.ok(Math.abs(tierI.standard - 0.635) < 1e-9);
+  assert.ok(Math.abs(tierI.promising - 0.3045) < 1e-9);
+  assert.ok(Math.abs(tierI.prodigy - 0.0605) < 1e-9);
+
+  // Tier III anchor 15: attribute 10 is 5 points below anchor
+  const tierIII = academySystem.scoutProspectQualityOdds("best", false, 10, 0.05);
+  assert.ok(Math.abs(tierIII.standard - 0.425) < 1e-9);
+  assert.ok(Math.abs(tierIII.promising - 0.4325) < 1e-9);
+
+  // No specialism points: only Eye for Talent applies (attr 10 is 5 below the
+  // Tier III anchor 15, so odds shift toward Standard).
+  const none = academySystem.scoutProspectQualityOdds("best", false, 10, 0);
+  assert.ok(Math.abs(none.standard - 0.475) < 1e-9);
+  assert.ok(Math.abs(none.promising - 0.3825) < 1e-9);
+  assert.ok(Math.abs(none.prodigy - 0.1425) < 1e-9);
+
+  // Stacks on top of Eye for Talent and the regional shift
+  // Tier III anchor 15: attribute 20 is 5 points above
+  const stacked = academySystem.scoutProspectQualityOdds("best", true, 20, 0.05);
+  assert.ok(Math.abs(stacked.standard - 0.325) < 1e-9);
+  assert.ok(Math.abs(stacked.promising - 0.4675) < 1e-9);
+  assert.ok(Math.abs(stacked.prodigy - 0.2075) < 1e-9);
+
+  // Standard never falls below 20% when combined with Eye for Talent
+  const floored = academySystem.scoutProspectQualityOdds("best", true, 20, 1);
+  assert.ok(floored.standard >= 0.20 - 1e-9);
+  assert.ok(floored.promising >= 0);
+  assert.ok(Math.abs(floored.standard + floored.promising + floored.prodigy - 1) < 1e-9);
+});
+
+test("Phase D: a search in the assigned Scout's specialism region reports the shifted odds", () => {
+  const env = environment();
+  env.state.staff = [{ id: 1, role: "scout", tier: "mid", name: "Regional Scout", specialism: "eu" }];
+  academySystem.buyOrUpgrade(env.hub, env.engine, env.state, "buy");
+  const assigned = academySystem.assignScout(env.hub, env.engine, env.state, {
+    region: "eu", playstyle: "any", scoutId: 1, durationMonths: 2
+  });
+  assert.equal(assigned.ok, true);
+  env.state.currentDate = "2026-11-01";
+  env.engine.advance(env.state);
+  const report = env.hub.data(env.state).youthAcademy.reports[0];
+  assert.ok(report, "the report was generated");
+  // Tier II base 0.55/0.35/0.10, same region, specialism +4 points
+  assert.ok(Math.abs(report.potentialQualityOdds.standard - 0.51) < 1e-9);
+  assert.ok(Math.abs(report.potentialQualityOdds.promising - 0.39) < 1e-9);
+  assert.ok(Math.abs(report.potentialQualityOdds.prodigy - 0.10) < 1e-9);
+});
+
+test("scout odds previews expose the exact engine splits per region and specialty", () => {
+  const env = environment();
+  env.state.staff = [{
+    id: 1, role: "scout", tier: "mid", name: "Regional Scout",
+    specialism: "eu", attributes: { eye_for_talent: 14 }
+  }];
+  const scout = academySystem.view(env.hub, env.engine, env.state).scouts[0];
+  assert.equal(scout.eyeForTalent, 14);
+  // Tier II anchor 9: Eye for Talent 14 is 5 points above anchor, moves 2.5 points (70/30 split).
+  assert.deepEqual(scout.odds.base, { standard: 55, promising: 35, prodigy: 10 });
+  // Same club region (eu), no specialty match: 52.5/36.8/10.8.
+  assert.deepEqual(scout.odds.same, { standard: 52.5, promising: 36.8, prodigy: 10.8 });
+  // Same region and specialty match: +4 points from Standard to Promising.
+  assert.deepEqual(scout.odds.sameSpec, { standard: 48.5, promising: 40.8, prodigy: 10.8 });
+  // Different region: +5 points from Standard to Prodigy, then Eye for Talent.
+  assert.deepEqual(scout.odds.diff, { standard: 47.5, promising: 36.8, prodigy: 15.8 });
+  assert.deepEqual(scout.odds.diffSpec, { standard: 43.5, promising: 40.8, prodigy: 15.8 });
+  // The direct preview helper matches the variant for a real region search.
+  const preview = academySystem.scoutQualityPreview(env.hub, env.engine, env.state, 1, "eu");
+  assert.equal(preview.differentRegion, false);
+  assert.equal(preview.specialismMatches, true);
+  assert.equal(preview.standard, scout.odds.sameSpec.standard);
+  assert.equal(preview.promising, scout.odds.sameSpec.promising);
+  assert.equal(preview.prodigy, scout.odds.sameSpec.prodigy);
+});
+
+test("Phase D: a search outside the Scout's specialism region gets no bonus", () => {
+  const env = environment();
+  env.state.staff = [{ id: 1, role: "scout", tier: "mid", name: "Regional Scout", specialism: "na" }];
+  academySystem.buyOrUpgrade(env.hub, env.engine, env.state, "buy");
+  const assigned = academySystem.assignScout(env.hub, env.engine, env.state, {
+    region: "eu", playstyle: "any", scoutId: 1, durationMonths: 2
+  });
+  assert.equal(assigned.ok, true);
+  env.state.currentDate = "2026-11-01";
+  env.engine.advance(env.state);
+  const report = env.hub.data(env.state).youthAcademy.reports[0];
+  assert.ok(report, "the report was generated");
+  assert.deepEqual(report.potentialQualityOdds, { standard: 0.55, promising: 0.35, prodigy: 0.10 });
+});
+
+test("the level benefits view shows the Teaching-scaled coach chances", () => {
+  const env = environment();
+  env.state.staff = [{ role: "youth_coach", tier: "bad", attributes: { teaching: 20 } }];
+  const data = academySystem.view(env.hub, env.engine, env.state);
+  // Tier I anchor 3: Teaching 20 is 17 points above -> multiplier 1.51; Tier I peak 10% -> 15.1%, floor 5% -> 7.55%.
+  assert.equal(data.youthCoachGrowth.chancePercent, 15.1);
+  assert.equal(data.youthCoachGrowth.minChancePercent, 7.55);
+  // The rating gain per success is not scaled by Teaching.
+  assert.equal(data.youthCoachGrowth.amount, 0.25);
+  assert.equal(data.youthCoachGrowth.teachingMultiplier, 1.51);
+
+  // A neutral Teaching-3 coach (at anchor) shows the unscaled tier values.
+  env.state.staff = [{ role: "youth_coach", tier: "bad", attributes: { teaching: 3 } }];
+  const neutral = academySystem.view(env.hub, env.engine, env.state);
+  assert.equal(neutral.youthCoachGrowth.chancePercent, 10);
+  assert.equal(neutral.youthCoachGrowth.minChancePercent, 5);
+  assert.equal(neutral.youthCoachGrowth.teachingMultiplier, 1);
+});
+
+test("academy players can be renamed before signing to the first team", () => {
+  const env = environment();
+  const academy = academySystem.academyData(env.hub, env.state);
+  academy.reports.push({
+    id: 7,
+    scoutName: "Hired Scout 1",
+    region: "eu",
+    prospects: [{ id: 42, name: "zq7 bruiser", status: "academy" }]
+  });
+  academy.academyProspects.push({
+    id: 42,
+    reportId: 7,
+    name: "zq7 bruiser",
+    age: 16,
+    rating: 60,
+    ratingExact: 60,
+    potentialBase: 85,
+    potential: 85,
+    nation: "France",
+    style: "bruiser",
+    signedDate: env.state.currentDate,
+    status: "academy"
+  });
+
+  const renamed = academySystem.renameAcademyProspect(env.hub, env.engine, env.state, {
+    academyProspectId: 42,
+    name: "  Marvin   Park  "
+  });
+  assert.equal(renamed.ok, true);
+  assert.equal(renamed.name, "Marvin Park");
+  assert.equal(academy.academyProspects[0].name, "Marvin Park");
+  assert.equal(academy.reports[0].prospects[0].name, "Marvin Park");
+
+  const signed = academySystem.signYouthContract(env.hub, env.engine, env.state, {
+    academyProspectId: 42,
+    role: "sub"
+  });
+  assert.equal(signed.ok, true);
+  assert.equal(signed.player.name, "Marvin Park");
+  assert.equal(env.state.players[env.state.players.length - 1].name, "Marvin Park");
+});
+
+test("rename rejects blank, short, long, or control-character names", () => {
+  const env = environment();
+  const academy = academySystem.academyData(env.hub, env.state);
+  academy.academyProspects.push({
+    id: 43,
+    reportId: 99,
+    name: "Original Name",
+    age: 16,
+    rating: 60,
+    ratingExact: 60,
+    potentialBase: 85,
+    potential: 85,
+    nation: "France",
+    style: "bruiser",
+    signedDate: env.state.currentDate,
+    status: "academy"
+  });
+  for (const name of ["", "   ", "A", "x".repeat(25), "bad\u0000name"]) {
+    const result = academySystem.renameAcademyProspect(env.hub, env.engine, env.state, {
+      academyProspectId: 43,
+      name
+    });
+    assert.equal(result.ok, false, "expected rejection for " + JSON.stringify(name));
+    assert.ok(result.error);
+  }
+  assert.equal(academy.academyProspects[0].name, "Original Name");
+  const missing = academySystem.renameAcademyProspect(env.hub, env.engine, env.state, {
+    academyProspectId: 1234,
+    name: "Someone New"
+  });
+  assert.equal(missing.ok, false);
+});
+
+test("rename is reachable through the academy action dispatcher", () => {
+  const env = environment();
+  const academy = academySystem.academyData(env.hub, env.state);
+  academy.academyProspects.push({
+    id: 44,
+    reportId: 98,
+    name: "Old Handle",
+    age: 16,
+    rating: 60,
+    ratingExact: 60,
+    potentialBase: 85,
+    potential: 85,
+    nation: "France",
+    style: "bruiser",
+    signedDate: env.state.currentDate,
+    status: "academy"
+  });
+  const response = env.handlers["academy"]({
+    op: "rename",
+    academyProspectId: 44,
+    name: "Dispatcher Name"
+  }, env.state);
+  assert.equal(response.rlc.ok, true);
+  assert.equal(response.rlc.name, "Dispatcher Name");
+  assert.equal(academy.academyProspects[0].name, "Dispatcher Name");
 });

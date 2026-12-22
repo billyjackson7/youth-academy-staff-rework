@@ -145,7 +145,18 @@ test("Club Business, Squad Academy, and scout mail display Youth Academy content
     scouts: [
       { id: 1, name: "Scout A", tier: "best", assigned: true, busy: false },
       { id: 2, name: "Scout B", tier: "mid", assigned: true, busy: false },
-      { id: 3, name: "Scout C", tier: "bad", assigned: false, busy: false }
+      {
+        id: 3, name: "Scout C", tier: "bad", assigned: false, busy: false,
+        specialism: "apac", eyeForTalent: 10,
+        odds: {
+          eyeForTalent: 10,
+          base: { standard: 70, promising: 25, prodigy: 5 },
+          same: { standard: 70, promising: 25, prodigy: 5 },
+          diff: { standard: 65, promising: 25, prodigy: 10 },
+          sameSpec: { standard: 67, promising: 28, prodigy: 5 },
+          diffSpec: { standard: 62, promising: 28, prodigy: 10 }
+        }
+      }
     ],
     assignments: [{
       id: 1,
@@ -347,7 +358,7 @@ test("Club Business, Squad Academy, and scout mail display Youth Academy content
   assert.match(squadHtml, /Monthly academy rent: \$15000/);
   assert.match(squadHtml, /Search countries/);
   assert.match(squadHtml, /data-ya-scout/);
-  assert.match(squadHtml, /Scout C · Scout tier: I/);
+  assert.match(squadHtml, /Scout C · Scout tier: I - Specialty: APAC/);
   assert.match(squadHtml, /data-ya-country-option="France"/);
   assert.match(squadHtml, /data-assignment="1"/);
   assert.match(squadHtml, /data-assignment="2"/);
@@ -392,9 +403,10 @@ test("Club Business, Squad Academy, and scout mail display Youth Academy content
   assert.match(squadHtml, /2 months \(0-1 prospects\)/);
   assert.match(squadHtml, /4 months \(1-2 prospects\)/);
   assert.match(squadHtml, /6 months \(1-3 prospects\)/);
-  assert.match(squadHtml, /Tier I 70\/25\/5%.*Other regions shift 5 percentage points/);
+  assert.match(squadHtml, /Select a scout to see the quality odds for this search\./);
   assert.match(squadHtml, /not refunded if canceled/);
   assert.match(squadHtml, /Assigned for 6 months; report due 2027-02-15/);
+  assert.match(squadHtml, /Specialty APAC: this search is outside the Scout's specialty region, so no Academy quality bonus applies\./);
   assert.match(squadHtml, /Cancel search/);
   assert.match(squadHtml, /Filter reports by scout/);
   assert.match(squadHtml, /Second Prospect/);
@@ -456,6 +468,12 @@ test("Club Business, Squad Academy, and scout mail display Youth Academy content
   context.scoutSelect.closest = (selector) => selector === "[data-ya-scout]" ? context.scoutSelect : null;
   context.listeners.change[0]({ target: context.scoutSelect });
   assert.equal(context.assignButton.disabled, false);
+  // Scout C's APAC specialty is described, and France (Europe) is outside it.
+  assert.match(context.squadHtml(), /Specialty APAC: Academy searches in APAC move 3 points from Standard to Promising \(Tier I\)\./);
+  assert.match(context.squadHtml(), /This search is outside that region, so the bonus does not apply\./);
+  // The live odds preview shows the exact same-region split with no bonus.
+  assert.match(context.squadHtml(), /Odds for this search: 70\/25\/5%/);
+  assert.match(context.squadHtml(), /Tier I base 70\/25\/5%/);
   assert.equal(context.costLabel.textContent, "Search cost for 2 months: $20000 · Same-region search");
   squadHtml = context.squadHtml();
   assert.match(squadHtml, /Search cost for 2 months:/);
@@ -468,6 +486,8 @@ test("Club Business, Squad Academy, and scout mail display Youth Academy content
   assert.equal(context.costLabel.textContent, "Choose a country and duration to see the exact search cost.");
   assert.match(context.countryList.innerHTML, /data-ya-country-option="Japan"/);
   assert.doesNotMatch(context.countryList.innerHTML, /France/);
+  // With only a partial country typed, the preview shows the scout's regional overview.
+  assert.match(context.squadHtml(), /70\/25\/5% in your club region · 65\/25\/10% in other regions/);
   const japanChoice = {
     getAttribute: () => "Japan",
     closest: (selector) => selector === "[data-ya-country-option]" ? japanChoice : null
@@ -481,6 +501,10 @@ test("Club Business, Squad Academy, and scout mail display Youth Academy content
   assert.equal(context.regionLabel.textContent, "Scout region: Asia-Pacific");
   assert.equal(context.costLabel.textContent, "Search cost for 2 months: $40000 · Different-region search");
   assert.equal(context.assignButton.disabled, false);
+  // Japan is APAC: different-region search applies and Scout C's specialty matches.
+  assert.match(context.squadHtml(), /Odds for this search: 62\/28\/10%/);
+  assert.match(context.squadHtml(), /different-region search \+5% Prodigy/);
+  assert.match(context.squadHtml(), /This search is in that region, so the bonus applies\./);
 
   context.durationSelect.value = "4";
   context.durationSelect.closest = (selector) =>
@@ -648,4 +672,64 @@ test("loaned Youth Academy players stay visible but disabled with fixtures remai
   assert.match(context.styles.map((style) => style.textContent).join(""), /pointer-events:none/);
   assert.match(context.styles.map((style) => style.textContent).join(""),
     /ya-squad-page\{height:100%;min-height:0;overflow-y:auto/);
+});
+
+test("Phase A UI warns and prompts when assigning a Scout whose contract ends before report due date", () => {
+  const inserted = [];
+  const context = renderWithAcademy({
+    currentDate: "2026-09-01",
+    tier: 1,
+    capacity: 2,
+    placesUsed: 0,
+    monthlyRent: 3000,
+    staffReworkEnabled: true,
+    scouts: [{ id: 1, name: "Short Scout", tier: "bad", contractEnd: "2026-10-15", assigned: false, busy: false }],
+    regions: [{ id: "eu", name: "Europe" }],
+    countries: [{ name: "France", region: "eu", regionName: "Europe" }],
+    styles: [{ id: "any", name: "Any playstyle" }],
+    scoutSearchCosts: [{ durationMonths: 2, sameRegionCost: 20000, differentRegionCost: 40000 }],
+    assignments: [],
+    reports: [],
+    academyProspects: [],
+    developmentReports: [],
+    players: [],
+    loanOffers: [],
+    loans: []
+  });
+  context.document.body = { insertAdjacentHTML: (_pos, html) => inserted.push(html) };
+  // Open academy panel via click
+  const openBtn = {
+    disabled: false,
+    closest: (sel) => sel === "[data-ya-squad-open]" ? openBtn : null
+  };
+  context.listeners.click[0]({ target: openBtn, preventDefault: () => {}, stopPropagation: () => {} });
+  // Select scout via change event
+  const scoutEl = { value: "1", closest: (sel) => sel === "[data-ya-scout]" ? scoutEl : null };
+  context.listeners.change[0]({ target: scoutEl });
+  const html = context.squadHtml();
+  assert.match(html, /Warning: Short Scout&#39;s contract ends on 2026-10-15, before this report is due \(2026-11-01\)/);
+
+  // Trigger assign click -> opens modal instead of immediate call
+  context.countryInput.value = "France";
+  context.scoutSelect.value = "1";
+  context.durationSelect.value = "2";
+  const assignBtn = {
+    disabled: false,
+    getAttribute: (n) => n === "data-ya-action" ? "assign" : null,
+    closest: (sel) => sel === "[data-ya-action]" ? assignBtn : null
+  };
+  context.listeners.click[0]({ target: assignBtn, preventDefault: () => {}, stopPropagation: () => {} });
+  assert.equal(context.actionCalls.length, 0);
+  assert.equal(inserted.length, 1);
+  assert.match(inserted[0], /Scout contract ends before report/);
+
+  // Confirm modal -> sends assign action
+  const confirmBtn = {
+    disabled: false,
+    closest: (sel) => sel === "[data-ya-modal-confirm]" ? confirmBtn : null
+  };
+  context.listeners.click[0]({ target: confirmBtn, preventDefault: () => {}, stopPropagation: () => {} });
+  assert.equal(context.actionCalls.length, 1);
+  assert.equal(context.actionCalls[0].op, "assign");
+  assert.equal(context.actionCalls[0].scoutId, 1);
 });

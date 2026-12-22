@@ -78,8 +78,15 @@ const SCOUT_POTENTIAL_QUALITY_ODDS = {
   mid: { standard: 0.55, promising: 0.35, prodigy: 0.10 },
   best: { standard: 0.45, promising: 0.40, prodigy: 0.15 }
 };
+// Phase D: Scout regional specialism. Academy searches in the scout's
+// specialism region add points from Standard to Promising by scout tier.
+const SCOUT_SPECIALISM_POINTS = { bad: 0.03, mid: 0.04, best: 0.05 };
+const SCOUT_SPECIALISM_REGION_LABELS = {
+  eu: "EU", na: "NA", sam: "SAM", oce: "OCE", mena: "MENA", apac: "APAC", ssa: "SSA"
+};
 const loanSchedule = require("../staff-rework/loan-schedule");
 const loanSystem = require("../staff-rework/loan-system");
+const staffMarket = require("../staff-rework/staff-market");
 const LOAN_DEVELOPMENT_ODDS = {
   bad: { win: 0.30, loss: 0.15 },
   mid: { win: 0.40, loss: 0.20 },
@@ -262,6 +269,13 @@ function bestStaffTier(hub, state, role) {
 }
 
 function engineerDiscount(hub, state) {
+  if (!staffReworkEnabled(hub, state)) return 0;
+  // Phase C: both addons compute the same Engineer discount through the shared
+  // function in staff-market.js; a half-updated install falls back to the plain
+  // tier table, which stays neutral.
+  if (staffMarket && typeof staffMarket.engineerDiscountFor === "function") {
+    return staffMarket.engineerDiscountFor(state);
+  }
   const tier = bestStaffTier(hub, state, "engineer");
   return tier ? ENGINEER_DISCOUNTS[tier] : 0;
 }
@@ -302,15 +316,132 @@ function scoutSearchCost(hub, engine, state, durationMonths, destinationRegion) 
   return academyPrice(hub, state, differentRegion ? durationCosts.different : durationCosts.same);
 }
 
-function scoutProspectQualityOdds(scoutTier, differentRegion) {
-  const base = SCOUT_POTENTIAL_QUALITY_ODDS[scoutTier] || SCOUT_POTENTIAL_QUALITY_ODDS.bad;
-  return differentRegion
-    ? { standard: base.standard - 0.05, promising: base.promising, prodigy: base.prodigy + 0.05 }
-    : Object.assign({}, base);
+// Phase C: the assigned scout's Eye for Talent attribute. A missing attribute
+// counts as the scout tier's anchor (neutral) and the shared on/off flag can
+// disable attribute effects entirely. Values are clamped to the 1-20 range.
+function scoutEyeForTalent(state, scout) {
+  const anchor = staffMarket.attributeAnchorFor(scout && scout.tier);
+  if (typeof staffMarket.attributeEffectsEnabled === "function" &&
+      !staffMarket.attributeEffectsEnabled(state)) return anchor;
+  const value = scout && scout.attributes &&
+    Number.isFinite(Number(scout.attributes.eye_for_talent))
+    ? Number(scout.attributes.eye_for_talent) : anchor;
+  return Math.max(1, Math.min(20, value));
 }
 
-function generateProspectPotentialBase(random, rating, scoutTier, differentRegion) {
-  const odds = scoutProspectQualityOdds(scoutTier, differentRegion);
+function scoutProspectQualityOdds(scoutTier, differentRegion, eyeForTalent, specialismPoints) {
+  const base = SCOUT_POTENTIAL_QUALITY_ODDS[scoutTier] || SCOUT_POTENTIAL_QUALITY_ODDS.bad;
+  const odds = differentRegion
+    ? { standard: base.standard - 0.05, promising: base.promising, prodigy: base.prodigy + 0.05 }
+    : Object.assign({}, base);
+  // Phase C: Eye for Talent. Each attribute point above or below the tier's
+  // anchor moves 0.5 points of probability; the moved amount splits 70%
+  // Standard to Promising and 30% Standard to Prodigy (reversed below the
+  // anchor), with a floor of 0 on every category. It applies on top of the
+  // regional shift.
+  const anchor = staffMarket.attributeAnchorFor(scoutTier);
+  const attribute = Number.isFinite(Number(eyeForTalent)) ? Number(eyeForTalent) : anchor;
+  const shift = (attribute - anchor) * 0.005;
+  if (shift > 0) {
+    odds.standard = Math.max(0, odds.standard - shift);
+    odds.promising += shift * 0.7;
+    odds.prodigy += shift * 0.3;
+  } else if (shift < 0) {
+    const moved = -shift;
+    const fromPromising = Math.min(moved * 0.7, odds.promising);
+    const fromProdigy = Math.min(moved * 0.3, odds.prodigy);
+    odds.promising -= fromPromising;
+    odds.prodigy -= fromProdigy;
+    odds.standard += fromPromising + fromProdigy;
+  }
+  // Phase D: the Scout's regional specialism. Academy searches in the
+  // specialism region add +3/+4/+5 points from Standard to Promising by tier;
+  // there is no penalty elsewhere. Standard may never fall below 20% when
+  // combined with Eye for Talent.
+  const specialism = Number.isFinite(Number(specialismPoints))
+    ? Math.max(0, Number(specialismPoints)) : 0;
+  if (specialism > 0) {
+    const moved = Math.min(specialism, odds.standard);
+    odds.standard -= moved;
+    odds.promising += moved;
+  }
+  if (odds.standard < 0.20) {
+    const deficit = 0.20 - odds.standard;
+    odds.standard = 0.20;
+    odds.promising = Math.max(0, odds.promising - deficit);
+  }
+  return odds;
+}
+
+// Live preview of the Standard/Promising/Prodigy split a search would use.
+// Mirrors generateReport exactly: same tier base, same regional shift, same
+// Eye for Talent and specialism handling, so the numbers shown while assigning
+// are the numbers the report rolls with.
+function scoutQualityPreview(hub, engine, state, scoutId, destinationRegion) {
+  const scout = staffScoutById(hub, state, scoutId);
+  if (!scout) return null;
+  const scoutTier = SCOUT_RANGE_WIDTHS[scout.tier] ? scout.tier : "bad";
+  const differentRegion = regionIsDifferentFromClub(engine, state, destinationRegion);
+  const eyeForTalent = scoutEyeForTalent(state, scout);
+  const specialismMatches = !!(scout.specialism && destinationRegion &&
+    regionKey(scout.specialism) === regionKey(destinationRegion));
+  const specialismPoints = specialismMatches
+    ? SCOUT_SPECIALISM_POINTS[scoutTier] || 0 : 0;
+  const odds = scoutProspectQualityOdds(
+    scoutTier, differentRegion, eyeForTalent, specialismPoints
+  );
+  const percent = (value) => Math.round(Math.max(0, value) * 1000) / 10;
+  return {
+    scoutId: scout.id,
+    scoutTier,
+    differentRegion,
+    eyeForTalent,
+    specialism: scout.specialism || null,
+    specialismMatches,
+    specialismPoints: Math.round(specialismPoints * 100),
+    standard: percent(odds.standard),
+    promising: percent(odds.promising),
+    prodigy: percent(odds.prodigy)
+  };
+}
+
+// The four Standard/Promising/Prodigy splits a scout can produce, keyed by
+// whether the search leaves the club region and whether it hits the scout's
+// specialism region. Lets the assign form preview exact odds live.
+function scoutOddsVariants(state, scout) {
+  const scoutTier = SCOUT_RANGE_WIDTHS[scout.tier] ? scout.tier : "bad";
+  const eyeForTalent = scoutEyeForTalent(state, scout);
+  const specialismPoints = SCOUT_SPECIALISM_POINTS[scoutTier] || 0;
+  const percent = (value) => Math.round(Math.max(0, value) * 1000) / 10;
+  function variant(differentRegion, specialismMatch) {
+    const odds = scoutProspectQualityOdds(
+      scoutTier, differentRegion, eyeForTalent,
+      specialismMatch ? specialismPoints : 0
+    );
+    return {
+      standard: percent(odds.standard),
+      promising: percent(odds.promising),
+      prodigy: percent(odds.prodigy)
+    };
+  }
+  const base = SCOUT_POTENTIAL_QUALITY_ODDS[scoutTier] ||
+    SCOUT_POTENTIAL_QUALITY_ODDS.bad;
+  return {
+    eyeForTalent,
+    base: {
+      standard: percent(base.standard),
+      promising: percent(base.promising),
+      prodigy: percent(base.prodigy)
+    },
+    same: variant(false, false),
+    diff: variant(true, false),
+    sameSpec: variant(false, true),
+    diffSpec: variant(true, true)
+  };
+}
+
+function generateProspectPotentialBase(random, rating, scoutTier, differentRegion, eyeForTalent, specialismPoints) {
+  const odds = scoutProspectQualityOdds(scoutTier, differentRegion, eyeForTalent, specialismPoints);
   const qualityRoll = random();
   if (qualityRoll >= odds.standard + odds.promising) {
     return randomInt(random, Math.max(90, rating), 99);
@@ -354,17 +485,32 @@ function youthCoachGrowthForAge(tier, age) {
   };
 }
 
+// Phase C: the best Youth Development Coach's Teaching attribute scales the
+// coach's weekly growth chance; a missing attribute counts as 10 (neutral)
+// and the shared on/off flag can disable attribute effects entirely.
+function youthCoachTeachingMultiplier(hub, state) {
+  const coachMember = staffMarket.bestMemberOfRole(state, "youth_coach");
+  if (!coachMember) return 1;
+  if (typeof staffMarket.attributeEffectsEnabled === "function" &&
+      !staffMarket.attributeEffectsEnabled(state)) return 1;
+  return staffMarket.memberAttributeMultiplier(coachMember, "teaching");
+}
+
 // Peak (ages 15-17) and floor values of the Youth Development Coach's Academy bonus, for the
-// level benefits table. Returns null when no coach is hired.
-function youthCoachBenefitSummary(tier) {
+// level benefits table, scaled by the coach's Teaching attribute so the table
+// shows the exact chances in effect. Returns null when no coach is hired.
+function youthCoachBenefitSummary(tier, teachingMultiplier) {
   const growth = YOUTH_COACH_WEEKLY_GROWTH[tier];
   if (!growth) return null;
+  const multiplier = Number.isFinite(Number(teachingMultiplier)) ? Number(teachingMultiplier) : 1;
+  const scale = (value) => Math.round(value * multiplier * 100) / 100;
   return {
     tier,
-    chancePercent: growth.chancePercent,
+    chancePercent: scale(growth.chancePercent),
     amount: growth.amountHundredths / 100,
-    minChancePercent: growth.minimumChancePercent,
-    minAmount: YOUTH_COACH_MINIMUM_AMOUNT_HUNDREDTHS / 100
+    minChancePercent: scale(growth.minimumChancePercent),
+    minAmount: YOUTH_COACH_MINIMUM_AMOUNT_HUNDREDTHS / 100,
+    teachingMultiplier: multiplier
   };
 }
 
@@ -399,13 +545,18 @@ function specCost(hub, state, id, rank) {
   return academyPrice(hub, state, ACADEMY_SPECS[id].prices[rank - 1]);
 }
 
-function academyGrowthForLevel(level, age, coachTier, spec) {
+function academyGrowthForLevel(level, age, coachTier, spec, teachingMultiplier) {
   const numericLevel = Math.max(0, Math.min(MAX_ACADEMY_TIER, Math.floor(Number(level) || 0)));
   const coachGrowth = youthCoachGrowthForAge(coachTier, age);
   const academyChancePercent = academyLevelChancePercent(numericLevel) +
     specBonus(spec, "chancePercentPoints");
+  // Phase C: the Youth Development Coach's Teaching attribute multiplies the
+  // coach's age-adjusted weekly growth chance; the 95% total cap stays.
+  const coachChancePercent = coachGrowth
+    ? coachGrowth.chance * 100 * (Number.isFinite(teachingMultiplier) ? teachingMultiplier : 1)
+    : 0;
   return {
-    chance: Math.min(0.95, (academyChancePercent + (coachGrowth ? coachGrowth.chance * 100 : 0)) / 100),
+    chance: Math.min(0.95, (academyChancePercent + coachChancePercent) / 100),
     amount: (numericLevel * ACADEMY_AMOUNT_HUNDREDTHS_PER_TIER +
       (coachGrowth ? Math.round(coachGrowth.amount * 100) : 0) +
       specBonus(spec, "amountHundredths")) / 100,
@@ -747,7 +898,14 @@ function generateReport(hub, academy, state, assignment, month, options) {
   const differentRegion = assignment.differentRegionSearch == null
     ? regionIsDifferentFromClub(hub.engine, state, assignment.region)
     : assignment.differentRegionSearch;
-  const potentialQualityOdds = scoutProspectQualityOdds(scoutTier, differentRegion);
+  const eyeForTalent = scoutEyeForTalent(state, staffScout);
+  // Phase D: the assigned scout's regional specialism applies when the search
+  // targets that region.
+  const specialismPoints = staffScout.specialism === assignment.region
+    ? SCOUT_SPECIALISM_POINTS[scoutTier] || 0 : 0;
+  const potentialQualityOdds = scoutProspectQualityOdds(
+    scoutTier, differentRegion, eyeForTalent, specialismPoints
+  );
   const youthCoachTier = bestStaffTier(hub, state, "youth_coach");
   const coachBonus = youthCoachTier ? YOUTH_COACH_BONUSES[youthCoachTier] : 0;
   const usedNames = new Set((state.players || []).map((player) => player && player.name)
@@ -762,7 +920,7 @@ function generateReport(hub, academy, state, assignment, month, options) {
   for (let i = 0; i < count; i++) {
     const rating = randomInt(random, 40, 69);
     const potentialBase = generateProspectPotentialBase(
-      random, rating, scoutTier, differentRegion
+      random, rating, scoutTier, differentRegion, eyeForTalent, specialismPoints
     );
     const potential = Math.min(99, potentialBase + coachBonus);
     const style = assignment.playstyle === "any"
@@ -829,8 +987,9 @@ function tickReports(hub, state) {
   const academy = academyData(hub, state);
   const currentDate = String(state.currentDate || "").slice(0, 10);
   const currentMonth = monthOf(state.currentDate);
-  if (!currentMonth || !/^\d{4}-\d{2}-\d{2}$/.test(currentDate) || academy.tier === 0) return;
+  if (!currentMonth || !/^\d{4}-\d{2}-\d{2}$/.test(currentDate) || academy.tier === 0) return [];
   const completedAssignments = new Set();
+  const deliveredScouts = [];
   for (const assignment of academy.assignments.slice()) {
     if (!assignment || !assignment.nextReportMonth) continue;
     const completionDate = /^\d{4}-\d{2}-\d{2}$/.test(String(assignment.completionDate || ""))
@@ -845,6 +1004,8 @@ function tickReports(hub, state) {
       if (report) {
         academy.reports.push(report);
         reportMail(state, report);
+        // Staff Rework XP: report the delivering scout so the scout earns XP.
+        if (report.scoutId != null) deliveredScouts.push(report.scoutId);
       }
       completedAssignments.add(assignment);
     }
@@ -865,6 +1026,7 @@ function tickReports(hub, state) {
     }
   }
   academy.reports = retained.reverse();
+  return deliveredScouts;
 }
 
 function developmentEntry(academy, prospect) {
@@ -946,24 +1108,35 @@ function tickYouthDevelopment(hub, state) {
   const academy = academyData(hub, state);
   const currentDate = String(state.currentDate || "").slice(0, 10);
   const currentMonth = monthOf(currentDate);
-  if (academy.tier === 0 || !currentMonth || !/^\d{4}-\d{2}-\d{2}$/.test(currentDate)) return;
+  if (academy.tier === 0 || !currentMonth || !/^\d{4}-\d{2}-\d{2}$/.test(currentDate)) return 0;
   if (!academy.developmentMonth) academy.developmentMonth = currentMonth;
   if (!academy.developmentLastDate) {
     academy.developmentLastDate = currentDate;
-    return;
+    return 0;
   }
   if (daysBetween(academy.developmentLastDate, currentDate) < 0) {
     academy.developmentLastDate = currentDate;
-    return;
+    return 0;
   }
 
   const coachTier = bestStaffTier(hub, state, "youth_coach");
+  // Phase C: the best Youth Development Coach's Teaching attribute scales the
+  // weekly growth chance; a missing attribute counts as 10 (neutral).
+  const teachingMultiplier = youthCoachTeachingMultiplier(hub, state);
   // While rent is unpaid past the limit, weeks still pass (so a resumed Academy does not
   // replay them) but no prospect rolls for development.
   const suspended = rentSuspended(academy);
   let weekDate = addDays(academy.developmentLastDate, 7);
   let weeksProcessed = 0;
+  // Staff Rework XP: growth weeks (weeks where development could roll) are
+  // reported after the advance so the Youth Development Coach earns XP. A
+  // week only counts while the academy roster has at least one enrolled
+  // prospect: no prospects means no development work, so no coach XP.
+  const hasDevelopmentProspects = academy.academyProspects.some((prospect) =>
+    prospect && prospect.status === "academy");
+  let growthWeeks = 0;
   while (weekDate && weekDate <= currentDate && weeksProcessed++ < 520) {
+    if (!suspended && hasDevelopmentProspects) growthWeeks += 1;
     const weekMonth = monthOf(weekDate);
     while (academy.developmentMonth && academy.developmentMonth < weekMonth) {
       closeDevelopmentMonth(hub, state, academy);
@@ -972,7 +1145,7 @@ function tickYouthDevelopment(hub, state) {
       if (!prospect || prospect.status !== "academy") continue;
       const entry = developmentEntry(academy, prospect);
       const growth = academyGrowthForLevel(
-        academy.tier, prospect.age, coachTier, academySpec(academy)
+        academy.tier, prospect.age, coachTier, academySpec(academy), teachingMultiplier
       );
       entry.age = Number.isFinite(Number(prospect.age)) ? Number(prospect.age) : entry.age;
       const random = randomFor(
@@ -1006,6 +1179,7 @@ function tickYouthDevelopment(hub, state) {
   while (academy.developmentMonth && academy.developmentMonth < currentMonth) {
     closeDevelopmentMonth(hub, state, academy);
   }
+  return growthWeeks;
 }
 
 function ageAcademyProspects(hub, state) {
@@ -2030,8 +2204,11 @@ function processLoanFixture(hub, engine, state, fixture, index, options) {
       ? Number(fixture.homeWins) > Number(fixture.awayWins)
       : Number(fixture.awayWins) > Number(fixture.homeWins);
     const managerTier = loanManagerTier(state);
-    const odds = LOAN_DEVELOPMENT_ODDS[managerTier];
-    const chance = hostWon ? odds.win : odds.loss;
+    const baseOdds = LOAN_DEVELOPMENT_ODDS[managerTier] || LOAN_DEVELOPMENT_ODDS.bad;
+    // Mentoring scales the youth loan development chance (neutral at 10; a missing
+    // attribute or a half-updated install stays neutral via the shared helper).
+    const mentoringMultiplier = staffMarket.attributeMultiplierFor(state, "loan_manager", "mentoring");
+    const chance = Math.min(1, (hostWon ? baseOdds.win : baseOdds.loss) * mentoringMultiplier);
     const amount = 0.05;
     const current = player
       ? Number(player.ratingExact == null ? player.rating : player.ratingExact)
@@ -2054,6 +2231,9 @@ function processLoanFixture(hub, engine, state, fixture, index, options) {
         if (developed) {
           player.ratingExact = ratingAfter;
           player.rating = Math.floor(ratingAfter + 1e-9);
+          // Loan Manager XP: Staff Rework diffs this counter around the loan
+          // processing block to grant XP for successful development rolls.
+          academy.loanDevelopmentSuccesses = (Number(academy.loanDevelopmentSuccesses) || 0) + 1;
         }
       }
     }
@@ -2510,6 +2690,32 @@ function passProspect(hub, engine, state, payload) {
   return { ok: true };
 }
 
+function cleanProspectName(value) {
+  const name = String(value == null ? "" : value).replace(/\s+/g, " ").trim();
+  if (name.length < 2) return { error: "Enter a name with at least 2 characters." };
+  if (name.length > 24) return { error: "Names can be at most 24 characters long." };
+  if (/[\u0000-\u001f\u007f]/.test(name)) return { error: "Names cannot contain control characters." };
+  return { name };
+}
+
+// Rename an Academy roster player before they are signed into the first team.
+// The source scout report is updated too so report history stays consistent.
+function renameAcademyProspect(hub, engine, state, payload) {
+  if (!isManager(engine, state)) return { ok: false, error: "Youth Academy is only available in Manager Career." };
+  const academy = academyData(hub, state);
+  const academyProspect = academy.academyProspects.find((item) =>
+    item && item.id === Number(payload.academyProspectId));
+  if (!academyProspect) return { ok: false, error: "This academy player is no longer available." };
+  const cleaned = cleanProspectName(payload.name);
+  if (cleaned.error) return { ok: false, error: cleaned.error };
+  academyProspect.name = cleaned.name;
+  const report = academy.reports.find((item) => item && item.id === academyProspect.reportId);
+  const reportProspect = report && (report.prospects || []).find((item) =>
+    item && item.id === academyProspect.id);
+  if (reportProspect) reportProspect.name = cleaned.name;
+  return { ok: true, name: cleaned.name };
+}
+
 function view(hub, engine, state) {
   const academy = academyData(hub, state);
   const team = currentTeam(engine, state);
@@ -2551,6 +2757,7 @@ function view(hub, engine, state) {
     ? (regionKey(team.region) === "eu" ? "na" : "eu")
     : "eu";
   return {
+    currentDate: state.currentDate || null,
     tier: academy.tier,
     capacity,
     placesUsed,
@@ -2574,12 +2781,18 @@ function view(hub, engine, state) {
       id: scout.id,
       name: scout.name,
       tier: scout.tier,
+      specialism: scout.specialism || null,
+      eyeForTalent: scoutEyeForTalent(state, scout),
+      odds: scoutOddsVariants(state, scout),
+      contractEnd: scout.contractEnd || null,
       assigned: academy.assignments.some((item) => item && Number(item.scoutId) === Number(scout.id)),
       busy: hasActiveScoutingJob(state, scout.id)
     })),
     scoutTier: bestStaffTier(hub, state, "scout"),
     youthCoachTier: bestStaffTier(hub, state, "youth_coach"),
-    youthCoachGrowth: youthCoachBenefitSummary(bestStaffTier(hub, state, "youth_coach")),
+    youthCoachGrowth: youthCoachBenefitSummary(
+      bestStaffTier(hub, state, "youth_coach"), youthCoachTeachingMultiplier(hub, state)
+    ),
     initialCost: academyPrice(hub, state, INITIAL_COST),
     initialMonthlyRent: rentForPaid(hub, state, academyPrice(hub, state, INITIAL_COST)),
     nextMonthlyRent: academy.tier > 0 && academy.tier < MAX_ACADEMY_TIER
@@ -2664,6 +2877,8 @@ function view(hub, engine, state) {
       return Object.assign({}, item, {
         scoutName: scout ? scout.name : item.scoutName,
         scoutTier: scout ? scout.tier : null,
+        scoutSpecialism: scout ? scout.specialism || null : null,
+        scoutSpecialismApplies: !!(scout && scout.specialism && scout.specialism === item.region),
         scoutUnavailable: !scout,
         regionName: regionName(state, item.region),
         playstyleName: styleName(item.playstyle)
@@ -2775,6 +2990,27 @@ function install(hub) {
     return academyData(hub, state).assignments.some((assignment) =>
       assignment && Number(assignment.scoutId) === Number(scoutId));
   };
+  engine.cancelYouthAcademyScoutSearch = function (state, scoutId) {
+    if (!isManager(engine, state) ||
+        (typeof hub.has === "function" && !hub.has(state, "youth-academy"))) {
+      return { ok: false, cancelled: 0, forfeitedCost: 0 };
+    }
+    const academy = academyData(hub, state);
+    const numericScoutId = Number(scoutId);
+    const matchingIds = academy.assignments
+      .filter((assignment) => assignment && Number(assignment.scoutId) === numericScoutId)
+      .map((assignment) => assignment.id);
+    let cancelled = 0;
+    let forfeitedCost = 0;
+    for (const assignmentId of matchingIds) {
+      const result = unassignScout(hub, engine, state, assignmentId);
+      if (result && result.ok) {
+        cancelled++;
+        forfeitedCost += Math.max(0, Number(result.forfeitedCost) || 0);
+      }
+    }
+    return { ok: true, cancelled, forfeitedCost };
+  };
   const originalAdvance = engine.advance;
   engine.advance = function () {
     const state = arguments[0];
@@ -2794,6 +3030,8 @@ function install(hub) {
       } catch (error) {
         hub.log("Youth Academy contract renewal tracking failed: " + error.stack);
       }
+      const academyXp = { growthWeeks: 0, scoutReports: [], loanDevelopments: 0 };
+      const loanXpBefore = Number((academyData(hub, state) || {}).loanDevelopmentSuccesses) || 0;
       try {
         processNewLoanFixtures(hub, engine, state, previouslyPlayed);
         processNewSwissLoanResults(hub, engine, state, previousSwissRecords);
@@ -2803,18 +3041,22 @@ function install(hub) {
       } catch (error) {
         hub.log("Youth Academy loan processing failed: " + error.stack);
       }
+      academyXp.loanDevelopments = Math.max(0,
+        (Number((academyData(hub, state) || {}).loanDevelopmentSuccesses) || 0) - loanXpBefore);
       try {
         tickLoanMonthlyReports(hub, state);
       } catch (error) {
         hub.log("Youth Academy monthly loan reporting failed: " + error.stack);
       }
       try {
-        tickReports(hub, state);
+        const deliveredScouts = tickReports(hub, state);
+        if (Array.isArray(deliveredScouts)) academyXp.scoutReports = deliveredScouts;
       } catch (error) {
         hub.log("Youth Academy monthly report failed: " + error.stack);
       }
       try {
-        tickYouthDevelopment(hub, state);
+        const growthWeeks = tickYouthDevelopment(hub, state);
+        academyXp.growthWeeks = Math.max(0, Math.floor(Number(growthWeeks) || 0));
       } catch (error) {
         hub.log("Youth Academy development failed: " + error.stack);
       }
@@ -2823,6 +3065,15 @@ function install(hub) {
         notifyStaffReworkFinanceChanged(hub, state);
       } catch (error) {
         hub.log("Youth Academy rent processing failed: " + error.stack);
+      }
+      if (academyXp.growthWeeks > 0 || academyXp.scoutReports.length || academyXp.loanDevelopments > 0) {
+        if (typeof engine.staffReworkGrantAcademyXp === "function") {
+          try {
+            engine.staffReworkGrantAcademyXp(state, academyXp);
+          } catch (error) {
+            hub.log("Youth Academy staff XP grant failed: " + error.stack);
+          }
+        }
       }
     }
     return result;
@@ -2994,6 +3245,7 @@ function install(hub) {
     }
     if (payload.op === "loan-recall") return { rlc: recallYouthLoan(hub, engine, state, payload) };
     if (payload.op === "remove") return { rlc: removeAcademyProspect(hub, engine, state, payload) };
+    if (payload.op === "rename") return { rlc: renameAcademyProspect(hub, engine, state, payload) };
     if (payload.op === "pass") return { rlc: passProspect(hub, engine, state, payload) };
     return { rlc: { ok: false, error: "Unknown Youth Academy action." } };
   });
@@ -3019,10 +3271,17 @@ module.exports = {
   runOpenTrials,
   ACADEMY_SPECS,
   scoutSearchCost,
+  scoutProspectQualityOdds,
+  scoutQualityPreview,
+  scoutOddsVariants,
+  SCOUT_SPECIALISM_POINTS,
+  SCOUT_POTENTIAL_QUALITY_ODDS,
+  engineerDiscount,
   unassignScout,
   signProspect,
   signYouthContract,
   removeAcademyProspect,
+  renameAcademyProspect,
   passProspect,
   view,
   STYLE_IDS,

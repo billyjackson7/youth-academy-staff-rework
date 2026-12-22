@@ -2,6 +2,7 @@
 
 const clubBusinessCompat = require("./club-business-compat");
 const loanSystem = require("./loan-system");
+const staffMarket = require("./staff-market");
 
 const TIER_ORDER = ["bad", "mid", "best"];
 const TIER_LABELS = { bad: "Tier I", mid: "Tier II", best: "Tier III" };
@@ -30,6 +31,29 @@ const TIER_FACILITY_REQUIREMENTS = {
 const RENT_RATE = 0.015;
 const MAX_WAGE_WEEKS = 60;
 const MAX_RENT_MONTHS = 60;
+const MIN_CONTRACT_SEASONS = 1;
+const MAX_CONTRACT_SEASONS = 5;
+const DEFAULT_CONTRACT_SEASONS = 2;
+// Renewals open in the final ~11 months of a contract (11 x 30.5 days).
+const CONTRACT_RENEWAL_WINDOW_DAYS = 335;
+const CONTRACT_WARN_1W_DAYS = 7;
+// Staff XP: experience earned from work events. Each tier has its own bar
+// size; a full bar means one training point is ready to spend on +1 attribute
+// within the tier cap (Tier I 8, Tier II 14, Tier III 20). The bar holds at
+// full and further XP is discarded until the point is spent. Accrual pauses
+// while every role attribute sits at the tier cap.
+const XP_BAR_SIZES = { bad: 100, mid: 150, best: 200 };
+const XP_TIER_CAPS = { bad: 8, mid: 14, best: 20 };
+const XP_FIXTURE = 5;
+const XP_SCOUT_REPORT = 15;
+const XP_ACADEMY_GROWTH_WEEK = 5;
+const XP_LOAN_DEVELOPMENT = 5;
+// Roles outside the XP system (no role attributes to train).
+const XP_EXEMPT_ROLES = ["data_analyst"];
+// Flat training costs charged from the club budget when training a member up
+// to a higher tier (not a signing fee; wages and contracts stay untouched).
+const UPGRADE_TRAINING_COSTS = { mid: 25000, best: 100000 };
+const SEVERANCE_CAP_WEEKS = 52;
 const TRAINING_STRATEGIES = ["random", "focus-repeat", "focus-varied"];
 const KICKOFF_TRAINING_STRATEGIES = [
   { id: "delay", name: "Delay", sessions: 1 },
@@ -60,12 +84,12 @@ const ROLES = {
   scout: {
     name: "Scout",
     max: 3,
-    summary: "Hire up to three Scouts. Higher tiers shorten player-scouting jobs and narrow potential estimates; Scouts assigned to Youth Academy improve prospect estimates but cannot take regular scouting jobs.",
+    summary: "Hire up to three Scouts. Higher tiers shorten player-scouting jobs and narrow potential estimates; Scouts assigned to Youth Academy improve prospect estimates but cannot take regular scouting jobs. A Scout's Efficiency attribute speeds up scouting jobs, while Eye for Talent improves Youth Academy prospect quality.",
     names: ["Rin Sato", "Milo Vega", "Asha Mwangi", "Luca Petrov", "Noor Haddad", "Tariq Vale", "Sora Kim", "Dara Mensah", "Inez Costa", "Arjun Bose", "Theo Novak", "Mika Tan"],
     tiers: {
-      bad: { wage: 4500, realWage: 150, fee: 0, realFee: 0, speed: 1, spread: 3, desc: "Standard player-scouting job duration and potential estimates (±3 points). In Youth Academy searches (2, 4 or 6 months; the fee is the same for every Scout tier), prospects are Standard, Promising or Prodigy at 70%/25%/5% in your region, with potential ranges up to 30 points wide and rating ranges up to 15." },
-      mid: { wage: 9500, realWage: 300, fee: 0, realFee: 0, speed: 1.3, spread: 2, desc: "Player-scouting jobs run at 1.3x speed (about 23% shorter); regular reports narrow potential estimates to ±2 points. In Youth Academy searches (2, 4 or 6 months; the fee is the same for every Scout tier), prospects are Standard, Promising or Prodigy at 55%/35%/10% in your region, with potential ranges up to 20 points wide and rating ranges up to 10." },
-      best: { wage: 16500, realWage: 550, fee: 3200000, realFee: 144000, speed: 1.8, spread: 1, desc: "Player-scouting jobs run at 1.8x speed (about 44% shorter); regular reports narrow potential estimates to ±1 point. In Youth Academy searches (2, 4 or 6 months; the fee is the same for every Scout tier), prospects are Standard, Promising or Prodigy at 45%/40%/15% in your region, with potential ranges up to 15 points wide and rating ranges up to 5." }
+      bad: { wage: 4500, realWage: 150, fee: 0, realFee: 0, speed: 1, spread: 3, desc: "Standard player-scouting job duration and potential estimates (±3 points). In Youth Academy searches (2, 4 or 6 months; the fee is the same for every Scout tier), prospects are Standard, Promising or Prodigy at 70%/25%/5% in your region, with potential ranges up to 30 points wide and rating ranges up to 15. Searches outside your region trade 5 points of Standard for Prodigy; in the Scout's specialism region, 3 points move from Standard to Promising." },
+      mid: { wage: 9500, realWage: 300, fee: 0, realFee: 0, speed: 1.3, spread: 2, desc: "Player-scouting jobs run at 1.3x speed (about 23% shorter); regular reports narrow potential estimates to ±2 points. In Youth Academy searches (2, 4 or 6 months; the fee is the same for every Scout tier), prospects are Standard, Promising or Prodigy at 55%/35%/10% in your region, with potential ranges up to 20 points wide and rating ranges up to 10. Searches outside your region trade 5 points of Standard for Prodigy; in the Scout's specialism region, 4 points move from Standard to Promising." },
+      best: { wage: 16500, realWage: 550, fee: 3200000, realFee: 144000, speed: 1.8, spread: 1, desc: "Player-scouting jobs run at 1.8x speed (about 44% shorter); regular reports narrow potential estimates to ±1 point. In Youth Academy searches (2, 4 or 6 months; the fee is the same for every Scout tier), prospects are Standard, Promising or Prodigy at 45%/40%/15% in your region, with potential ranges up to 15 points wide and rating ranges up to 5. Searches outside your region trade 5 points of Standard for Prodigy; in the Scout's specialism region, 5 points move from Standard to Promising." }
     }
   },
   mental_coach: {
@@ -104,12 +128,12 @@ const ROLES = {
   engineer: {
     name: "Engineer",
     max: 1,
-    summary: "Discounts your club's facility purchase and upgrade costs, plus monthly facility rent/upkeep. Engineer tiers can be hired without an HQ unlock.",
+    summary: "Discounts your club's facility purchase and upgrade costs, monthly facility rent/upkeep, Youth Academy costs, and Club Business building purchases. Engineer tiers can be hired without an HQ unlock.",
     names: ["Pavel Rios", "Mira Stone", "Kenji Hale", "Amara Blake", "Dimitri Lane", "Nori Patel", "Sasha Quinn", "Felix Tan", "Ravi Mercer", "Yuna Park"],
     tiers: {
-      bad: { wage: 4500, realWage: 160, fee: 0, realFee: 0, discount: 0.15, desc: "15% off facility purchase and upgrade costs, monthly facility rent/upkeep, and Youth Academy scout-search costs." },
-      mid: { wage: 10000, realWage: 320, fee: 0, realFee: 0, discount: 0.25, desc: "25% off facility purchase and upgrade costs, monthly facility rent/upkeep, and Youth Academy scout-search costs." },
-      best: { wage: 18500, realWage: 600, fee: 0, realFee: 0, discount: 0.40, desc: "40% off facility purchase and upgrade costs, monthly facility rent/upkeep, and Youth Academy scout-search costs." }
+      bad: { wage: 4500, realWage: 160, fee: 0, realFee: 0, discount: 0.15, desc: "15% off facility purchase and upgrade costs, monthly facility rent/upkeep, all Youth Academy costs (purchase, upgrades, rent, and scout searches), and Club Business building purchases." },
+      mid: { wage: 10000, realWage: 320, fee: 0, realFee: 0, discount: 0.25, desc: "25% off facility purchase and upgrade costs, monthly facility rent/upkeep, all Youth Academy costs (purchase, upgrades, rent, and scout searches), and Club Business building purchases." },
+      best: { wage: 18500, realWage: 600, fee: 0, realFee: 0, discount: 0.40, desc: "40% off facility purchase and upgrade costs, monthly facility rent/upkeep, all Youth Academy costs (purchase, upgrades, rent, and scout searches), and Club Business building purchases." }
     }
   },
   physio: {
@@ -137,12 +161,12 @@ const ROLES = {
   playstyle_coach: {
     name: "Playstyle Coach",
     max: 1,
-    summary: "Choose one of six playstyle focuses. Matching players who appear in a completed series get one development roll; draws and unused substitutes do not.",
+    summary: "Choose one of six playstyle focuses. Matching players who appear in a completed series get one development roll; draws and unused substitutes do not. A coach whose style specialism matches your focus makes those rolls more likely.",
     names: ["Rae Sullivan", "Mikael Torres", "Sana Kim", "Drew Okafor", "Inez Park", "Luca Bennett", "Noor Castillo", "Ari Laurent", "Tariq Brooks", "Mina Vale"],
     tiers: {
-      bad: { wage: 5500, realWage: 180, fee: 0, realFee: 0, winChance: 0.25, lossChance: 0.125, ratingGain: 0.05, desc: "A player whose main, secondary, or tertiary style matches the focus and who appears gets a 25% chance of +0.05 after a win, or 12.5% after a loss. No roll on a draw; growth stops at reachable potential and 99." },
-      mid: { wage: 11500, realWage: 370, fee: 0, realFee: 0, winChance: 0.40, lossChance: 0.20, ratingGain: 0.05, desc: "Each player whose main, secondary, or tertiary style matches the focus and who appears gets a 40% chance of +0.05 after a win, or 20% after a loss. No roll on a draw; growth stops at reachable potential and 99." },
-      best: { wage: 21500, realWage: 700, fee: 4400000, realFee: 200000, winChance: 0.40, lossChance: 0.20, ratingGain: 0.1, desc: "Each player whose main, secondary, or tertiary style matches the focus and who appears gets a 40% chance of +0.1 after a win, or 20% after a loss. No roll on a draw; growth stops at reachable potential and 99." }
+      bad: { wage: 5500, realWage: 180, fee: 0, realFee: 0, winChance: 0.25, lossChance: 0.125, ratingGain: 0.05, desc: "A player whose main, secondary, or tertiary style matches the focus and who appears gets a 25% chance of +0.05 after a win, or 12.5% after a loss. No roll on a draw; growth stops at reachable potential and 99. If the coach's style specialism matches the focus, the win chance gains 4 points and the loss chance 2, capped at 50%." },
+      mid: { wage: 11500, realWage: 370, fee: 0, realFee: 0, winChance: 0.40, lossChance: 0.20, ratingGain: 0.05, desc: "Each player whose main, secondary, or tertiary style matches the focus and who appears gets a 40% chance of +0.05 after a win, or 20% after a loss. No roll on a draw; growth stops at reachable potential and 99. If the coach's style specialism matches the focus, the win chance gains 4 points and the loss chance 2, capped at 50%." },
+      best: { wage: 21500, realWage: 700, fee: 4400000, realFee: 200000, winChance: 0.40, lossChance: 0.20, ratingGain: 0.1, desc: "Each player whose main, secondary, or tertiary style matches the focus and who appears gets a 40% chance of +0.1 after a win, or 20% after a loss. No roll on a draw; growth stops at reachable potential and 99. If the coach's style specialism matches the focus, the win chance gains 4 points and the loss chance 2, capped at 50%." }
     }
   },
   loan_manager: {
@@ -159,12 +183,12 @@ const ROLES = {
   financial_director: {
     name: "Financial Director",
     max: 1,
-    summary: "Reduces player and content-creator wage demands during new negotiations. Financial Preferences can automatically manage the budget split, pay outstanding facility rent, and send monthly expense reports.",
+    summary: "Reduces player, content-creator, and staff wage demands during new negotiations. Financial Preferences can automatically manage the budget split, pay outstanding facility rent, and send monthly expense reports.",
     names: ["Elena Cross", "Marcus Vale", "Nadia Laurent", "Theo Mercer", "Amara Wells", "Julian Park", "Mira Bennett", "Rafael Quinn", "Sana Reed", "Dorian Chen"],
     tiers: {
-      bad: { wage: 5000, realWage: 175, fee: 0, realFee: 0, negotiationDiscount: 0.05, desc: "Reduces player demands on new contracts and renewals by 5%, and content-creator demands by 5% when a new DM is opened. Existing DMs and your entered offers are unchanged." },
-      mid: { wage: 11000, realWage: 350, fee: 0, realFee: 0, negotiationDiscount: 0.10, desc: "Reduces player demands on new contracts and renewals by 10%, and content-creator demands by 10% when a new DM is opened. Existing DMs and your entered offers are unchanged." },
-      best: { wage: 21000, realWage: 680, fee: 4000000, realFee: 184000, negotiationDiscount: 0.15, desc: "Reduces player demands on new contracts and renewals by 15%, and content-creator demands by 15% when a new DM is opened. Existing DMs and your entered offers are unchanged." }
+      bad: { wage: 5000, realWage: 175, fee: 0, realFee: 0, negotiationDiscount: 0.05, desc: "Reduces player demands on new contracts and renewals by 5%, content-creator demands by 5% when a new DM is opened, and staff hiring wages, signing fees, and renewal asks by 5% (never for Financial Director hires themselves). Existing DMs and your entered offers are unchanged." },
+      mid: { wage: 11000, realWage: 350, fee: 0, realFee: 0, negotiationDiscount: 0.10, desc: "Reduces player demands on new contracts and renewals by 10%, content-creator demands by 10% when a new DM is opened, and staff hiring wages, signing fees, and renewal asks by 10% (never for Financial Director hires themselves). Existing DMs and your entered offers are unchanged." },
+      best: { wage: 21000, realWage: 680, fee: 4000000, realFee: 184000, negotiationDiscount: 0.15, desc: "Reduces player demands on new contracts and renewals by 15%, content-creator demands by 15% when a new DM is opened, and staff hiring wages, signing fees, and renewal asks by 15% (never for Financial Director hires themselves). Existing DMs and your entered offers are unchanged." }
     }
   },
   data_analyst: {
@@ -205,6 +229,222 @@ function dateAdd(engine, date, days) {
 function validDate(value) {
   return /^\d{4}-\d{2}-\d{2}$/.test(String(value || "")) &&
     Number.isFinite(new Date(String(value) + "T00:00:00Z").getTime());
+}
+
+function addYearsToDate(dateStr, years) {
+  if (!validDate(dateStr) || !Number.isInteger(years) || years < 0) return null;
+  const date = new Date(String(dateStr) + "T00:00:00Z");
+  const month = date.getUTCMonth();
+  const day = date.getUTCDate();
+  date.setUTCDate(1);
+  date.setUTCFullYear(date.getUTCFullYear() + years);
+  date.setUTCMonth(month);
+  const daysInMonth = new Date(Date.UTC(date.getUTCFullYear(), month + 1, 0)).getUTCDate();
+  date.setUTCDate(Math.min(day, daysInMonth));
+  return date.toISOString().slice(0, 10);
+}
+
+function parseContractSeasons(value, fallback) {
+  if ((value === undefined || value === null || value === "") && fallback !== undefined) {
+    return fallback;
+  }
+  const seasons = Number(value);
+  return Number.isInteger(seasons) && seasons >= MIN_CONTRACT_SEASONS && seasons <= MAX_CONTRACT_SEASONS
+    ? seasons
+    : null;
+}
+
+function cloneStaffMember(member) {
+  const copy = Object.assign({}, member);
+  if (member && member.contractWarnings && typeof member.contractWarnings === "object") {
+    copy.contractWarnings = Object.assign({}, member.contractWarnings);
+  }
+  return copy;
+}
+
+function ensureMemberContracts(state) {
+  if (!state || !Array.isArray(state.staff)) return;
+  const currentDate = validDate(state.currentDate) ? state.currentDate : null;
+  for (const member of state.staff) {
+    if (!member || !ROLES[member.role]) continue;
+    const seasons = parseContractSeasons(member.contractSeasons, null);
+    if (!seasons) member.contractSeasons = DEFAULT_CONTRACT_SEASONS;
+    const anchor = currentDate || (validDate(member.hiredOn) ? member.hiredOn : null);
+    if (!validDate(member.hiredOn) && anchor) member.hiredOn = anchor;
+    if (!validDate(member.contractEnd) && anchor) {
+      member.contractEnd = addYearsToDate(anchor, Number(member.contractSeasons) || DEFAULT_CONTRACT_SEASONS);
+    }
+    if (member.contractEnd && (!member.contractWarnings || typeof member.contractWarnings !== "object" ||
+        member.contractWarnings.endDate !== member.contractEnd)) {
+      member.contractWarnings = { endDate: member.contractEnd, w11m: false, w1: false };
+    }
+  }
+}
+
+// Old saves and legacy members: attributes default to the tier's anchor (the
+// band floor), so they deliver exactly the documented tier effects, and
+// personal factor defaults to 1.
+function ensureMemberAttributes(state) {
+  if (!state || !Array.isArray(state.staff)) return;
+  for (const member of state.staff) {
+    if (!member || !ROLES[member.role]) continue;
+    if (!member.attributes || typeof member.attributes !== "object") {
+      const attributes = {};
+      for (const attribute of staffMarket.ROLE_ATTRIBUTES[member.role] || []) {
+        attributes[attribute] = staffMarket.attributeAnchorFor(member.tier);
+      }
+      member.attributes = attributes;
+    }
+    if (!Number.isFinite(Number(member.personalFactor))) member.personalFactor = 1;
+  }
+}
+
+// Old saves: XP progress starts at zero.
+function ensureMemberXp(state) {
+  if (!state || !Array.isArray(state.staff)) return;
+  for (const member of state.staff) {
+    if (!member || !ROLES[member.role]) continue;
+    if (!Number.isFinite(Number(member.xp)) || Number(member.xp) < 0) member.xp = 0;
+    const bar = XP_BAR_SIZES[TIER_ORDER[tierRank(member.tier)]] || 100;
+    member.xp = Math.min(Number(member.xp), bar);
+    // The bank is gone: a full bar means exactly one training point is ready.
+    member.xpPoints = Number(member.xp) >= bar ? 1 : 0;
+  }
+}
+
+function staffXpTier(member) {
+  return TIER_ORDER[tierRank(member.tier)] || "bad";
+}
+
+// True when every role attribute already sits at the tier cap: XP accrual
+// pauses until the member is trained up to a higher tier.
+function staffAttributesMaxed(member, tierKey) {
+  const roleAttrs = staffMarket.ROLE_ATTRIBUTES[member.role] || [];
+  if (!roleAttrs.length) return false;
+  const cap = XP_TIER_CAPS[tierKey];
+  const attrs = member.attributes && typeof member.attributes === "object" ? member.attributes : {};
+  return roleAttrs.every((key) => Number(attrs[key]) >= cap);
+}
+
+function grantStaffXp(state, member, amount) {
+  if (!member || !ROLES[member.role] || !(Number(amount) > 0)) return;
+  if (XP_EXEMPT_ROLES.includes(member.role)) return;
+  const tierKey = staffXpTier(member);
+  const bar = XP_BAR_SIZES[tierKey] || 100;
+  if (staffAttributesMaxed(member, tierKey)) {
+    member.xp = bar;
+    member.xpPoints = 1;
+    return;
+  }
+  if (!Number.isFinite(Number(member.xp))) member.xp = 0;
+  if (!Number.isFinite(Number(member.xpPoints))) member.xpPoints = 0;
+  const xp = Number(member.xp) + Number(amount);
+  // A full bar means one training point is ready (xpPoints 1). The bar holds
+  // at full and any further XP is discarded until the point is spent.
+  member.xp = Math.min(xp, bar);
+  member.xpPoints = xp >= bar ? 1 : 0;
+}
+
+function grantStaffXpForRole(state, roleKey, amount) {
+  for (const member of staffFor(state)) {
+    if (member && member.role === roleKey) grantStaffXp(state, member, amount);
+  }
+}
+
+// Display label for a role attribute key ("eye_for_talent" -> "Eye for Talent").
+function attributeTitle(key) {
+  return String(key == null ? "" : key).split("_").map((word, index) => {
+    if (!word) return word;
+    if (index > 0) return word;
+    return word.charAt(0).toUpperCase() + word.slice(1);
+  }).join(" ");
+}
+
+// Which of a member's attributes can still be trained at their tier cap.
+function trainableAttributeKeys(member) {
+  const tierKey = staffXpTier(member);
+  const cap = XP_TIER_CAPS[tierKey];
+  const attrs = member.attributes && typeof member.attributes === "object"
+    ? member.attributes : {};
+  return (staffMarket.ROLE_ATTRIBUTES[member.role] || [])
+    .filter((key) => Number(attrs[key]) < cap);
+}
+
+// One inbox mail per staff member whose XP bar just filled: it names the
+// attribute Train +1 would raise (the weakest trainable one, mirroring train())
+// and reminds the player the bar holds at full while the point waits.
+function sendTrainingReadyMail(hub, engine, state, member) {
+  if (!member || !Array.isArray(state.inbox)) return;
+  const pushInbox = typeof engine.pushInbox === "function"
+    ? engine.pushInbox
+    : typeof hub.get === "function" ? hub.get("league", "pushInbox") : null;
+  if (typeof pushInbox !== "function") return;
+  const role = ROLES[member.role];
+  if (!role) return;
+  const trainable = trainableAttributeKeys(member);
+  if (!trainable.length) return;
+  const attrs = member.attributes && typeof member.attributes === "object"
+    ? member.attributes : {};
+  const target = trainable.reduce((best, key) =>
+    Number(attrs[key]) < Number(attrs[best]) ? key : best, trainable[0]);
+  const tierKey = staffXpTier(member);
+  const bar = XP_BAR_SIZES[tierKey] || 100;
+  const body = [
+    member.name + " (" + role.name + ", " + TIER_LABELS[tierKey] + ") has completed a full training cycle.",
+    "",
+    "Experience: " + bar + "/" + bar + " - one training point is ready.",
+    "Train +1 will raise " + attributeTitle(target) + " by +1.",
+    "",
+    "The bar holds at full until the point is spent; any further experience is discarded. Open the Staff tab to train " + member.name + "."
+  ].join("\n");
+  const key = "staff-rework-training-ready:" + member.id;
+  try {
+    pushInbox.call(engine, state, {
+      type: "board",
+      title: "Staff Training Ready - " + member.name,
+      body,
+      data: { rlcStaffTrainingReady: key }
+    });
+  } catch (error) {
+    if (typeof hub.log === "function") {
+      hub.log("Staff Rework could not send a training-ready report: " + error.message);
+    }
+  }
+}
+
+// Runs after each XP-granting pass: mails every non-exempt member whose bar is
+// full and who has not been mailed for this full bar yet. Spending a point
+// (Train +1) or a tier upgrade resets the marker, so the next full bar mails again.
+function processTrainingReadyMails(hub, engine, state) {
+  if (!state || !isManager(engine, state) || !Array.isArray(state.inbox)) return;
+  const data = addonData(hub, state);
+  if (!Array.isArray(data.trainingReadyMailed)) data.trainingReadyMailed = [];
+  const mailed = data.trainingReadyMailed;
+  for (const member of staffFor(state)) {
+    if (!member || !ROLES[member.role]) continue;
+    if (XP_EXEMPT_ROLES.includes(member.role)) continue;
+    const tierKey = staffXpTier(member);
+    const bar = XP_BAR_SIZES[tierKey] || 100;
+    if (!(Number(member.xp) >= bar)) continue;
+    if (mailed.includes(member.id)) continue;
+    sendTrainingReadyMail(hub, engine, state, member);
+    mailed.push(member.id);
+    if (mailed.length > 60) mailed.splice(0, mailed.length - 60);
+  }
+}
+
+function contractDaysRemaining(engine, state, member) {
+  if (!state || !member || !validDate(state.currentDate) || !validDate(member.contractEnd)) return null;
+  return dateDistance(engine, state.currentDate, member.contractEnd);
+}
+
+function severanceFor(engine, state, member) {
+  const wage = Number(member && member.wage) || 0;
+  if (wage <= 0) return 0;
+  const daysLeft = contractDaysRemaining(engine, state, member);
+  if (daysLeft == null || daysLeft <= 0) return 0;
+  const remainingWeeks = daysLeft / 7;
+  return Math.max(0, Math.round(Math.min(SEVERANCE_CAP_WEEKS, remainingWeeks * 0.5) * wage));
 }
 
 function isWeekendDate(value) {
@@ -428,14 +668,17 @@ function financialDirectorFor(state) {
 function financialDirectorDiscount(state) {
   const director = financialDirectorFor(state);
   const tier = director && ROLES[FINANCIAL_DIRECTOR_ROLE].tiers[director.tier];
-  return tier ? tier.negotiationDiscount : 0;
+  if (!tier) return 0;
+  const base = Number(tier.negotiationDiscount) || 0;
+  const multiplier = staffMarket.memberAttributeMultiplier(director, "negotiation");
+  return Math.max(0, Math.min(0.20, base * multiplier));
 }
 
 function addonData(hub, state) {
   const data = hub.data(state);
   const legacy = state.cpStaff && typeof state.cpStaff === "object" ? state.cpStaff : {};
   if (!data.schemaVersion) {
-    data.schemaVersion = 1;
+    data.schemaVersion = 2;
     data.autoTrainEnabled = typeof legacy.autoTrainEnabled === "boolean" ? legacy.autoTrainEnabled : true;
     data.autoFill = typeof legacy.autoFill === "boolean" ? legacy.autoFill : true;
     data.skipCapped = typeof legacy.skipCapped === "boolean" ? legacy.skipCapped : false;
@@ -475,7 +718,20 @@ function addonData(hub, state) {
   if (!Number.isFinite(data.rentArrears)) data.rentArrears = 0;
   if (!Number.isFinite(data.rentMissedMonths)) data.rentMissedMonths = 0;
   if (data.facilityBanUntil === undefined) data.facilityBanUntil = null;
+  if (typeof data.attributeEffectsEnabled !== "boolean") data.attributeEffectsEnabled = true;
+  if (Number(data.schemaVersion) < 2) data.schemaVersion = 2;
+  ensureMemberContracts(state);
+  ensureMemberAttributes(state);
+  ensureMarketState(hub, state, data);
   return data;
+}
+
+// Create the save seed and generate the persistent market on first load;
+// later calls only fill role/tier combos that a new HQ unlock made available.
+function ensureMarketState(hub, state, data) {
+  const market = staffMarket.ensureMarketData(hub, state);
+  if (!market) return;
+  staffMarket.generateUnlockedListings(hub, state);
 }
 
 function isOrglessManagerCareer(engine, state) {
@@ -488,7 +744,7 @@ function persistOrglessStaff(hub, engine, state) {
   const data = addonData(hub, state);
   data.orglessStaffRoster = staffFor(state)
     .filter((member) => member && ROLES[member.role])
-    .map((member) => Object.assign({}, member));
+    .map((member) => cloneStaffMember(member));
 }
 
 function restoreOrglessStaff(hub, engine, state) {
@@ -498,7 +754,8 @@ function restoreOrglessStaff(hub, engine, state) {
   if (!team.orgless) {
     if (Array.isArray(data.orglessStaffRoster)) {
       if (data.orglessStaffRoster.length) {
-        state.staff = data.orglessStaffRoster.map((member) => Object.assign({}, member));
+        state.staff = data.orglessStaffRoster.map((member) => cloneStaffMember(member));
+        ensureMemberContracts(state);
       }
       delete data.orglessStaffRoster;
     }
@@ -506,12 +763,13 @@ function restoreOrglessStaff(hub, engine, state) {
   }
   const currentRoster = staffFor(state).filter((member) => member && ROLES[member.role]);
   if (currentRoster.length) {
-    data.orglessStaffRoster = currentRoster.map((member) => Object.assign({}, member));
+    data.orglessStaffRoster = currentRoster.map((member) => cloneStaffMember(member));
     return;
   }
   if (!Array.isArray(data.orglessStaffRoster)) data.orglessStaffRoster = [];
   if (data.orglessStaffRoster.length) {
-    state.staff = data.orglessStaffRoster.map((member) => Object.assign({}, member));
+    state.staff = data.orglessStaffRoster.map((member) => cloneStaffMember(member));
+    ensureMemberContracts(state);
   }
 }
 
@@ -541,11 +799,65 @@ function bestMember(state, role) {
   return memberList(state, role).sort((a, b) => tierRank(b.tier) - tierRank(a.tier))[0] || null;
 }
 
+// Phase B attribute effects: one attribute per role scales its tier values by
+// 1 + (attribute - anchor) * 0.03, anchored at the tier's band floor (Tier I 3,
+// Tier II 9, Tier III 15). At the anchor the values equal the tier values exactly.
+const EFFECT_ATTRIBUTE_KEYS = {
+  scout: "efficiency",
+  mental_coach: "composure",
+  media_trainer: "marketing",
+  assistant_coach: "training",
+  physio: "treatment",
+  financial_director: "negotiation",
+  playstyle_coach: "tactics",
+  loan_manager: "mentoring",
+  engineer: "cost_control",
+  // The Youth Development Coach's Teaching scales its Academy weekly growth
+  // chance at the point of use (see youth-academy academy-system.js), the same
+  // way the Loan Manager's Mentoring scales loan development chances.
+  youth_coach: "teaching"
+};
+
+const SCALED_TIER_FIELDS = {
+  scout: ["speed"],
+  mental_coach: ["ego", "morale", "chat", "formLoss"],
+  media_trainer: ["sponsor", "followers"],
+  assistant_coach: ["gain"],
+  physio: ["recovery"],
+  financial_director: ["negotiationDiscount"],
+  playstyle_coach: ["winChance", "lossChance"],
+  engineer: ["discount"]
+};
+
+function scaleTierEffects(state, role, member, tier) {
+  const fields = SCALED_TIER_FIELDS[role];
+  if (!fields || !member) return tier;
+  // The shared on/off flag can turn every attribute effect neutral.
+  if (typeof staffMarket.attributeEffectsEnabled === "function" &&
+      !staffMarket.attributeEffectsEnabled(state)) return tier;
+  const attribute = EFFECT_ATTRIBUTE_KEYS[role];
+  const multiplier = staffMarket.memberAttributeMultiplier(member, attribute);
+  if (multiplier === 1) return tier;
+  const scaled = Object.assign({}, tier);
+  for (const field of fields) {
+    const value = Number(scaled[field]);
+    if (!Number.isFinite(value)) continue;
+    let scaledValue = value * multiplier;
+    if (role === "scout" && field === "speed") scaledValue = Math.max(1, scaledValue);
+    if (role === "financial_director") scaledValue = Math.min(0.20, scaledValue);
+    if (role === "playstyle_coach") scaledValue = Math.min(1, scaledValue);
+    if (role === "engineer") scaledValue = Math.min(0.45, scaledValue);
+    scaled[field] = Math.round(scaledValue * 10000) / 10000;
+  }
+  return scaled;
+}
+
 function roleEffect(state, role) {
   const member = bestMember(state, role);
   if (!member) return null;
   const tier = ROLES[role].tiers[TIER_ORDER[tierRank(member.tier)]];
-  return tier ? { member, tier } : null;
+  if (!tier) return null;
+  return { member, tier: scaleTierEffects(state, role, member, tier) };
 }
 
 function isRealMoney(engine, state) {
@@ -1828,9 +2140,173 @@ function chooseName(state, role) {
   return candidates[Math.floor(Math.random() * candidates.length)];
 }
 
+function cleanupDepartedMember(hub, engine, state, member) {
+  if (!member || !hub) return;
+  if (member.role === FINANCIAL_DIRECTOR_ROLE) {
+    disableFinancialPreferences(hub, state);
+  } else if (member.role === "media_trainer") {
+    const data = addonData(hub, state);
+    data.mediaRecommendedOfferIds = [];
+    data.mediaRecommendationSignature = "";
+  }
+}
+
+function scoutSearchContext(engine, state, member) {
+  if (!member || member.role !== "scout") return { academy: false, player: false };
+  const academy = typeof engine.isYouthAcademyScoutAssigned === "function" &&
+    !!engine.isYouthAcademyScoutAssigned(state, member.id);
+  const player = !!(state && state.scouts && Array.isArray(state.scouts.jobs) &&
+    state.scouts.jobs.some((job) => job && Number(job.scoutId) === Number(member.id)));
+  return { academy, player };
+}
+
+function appendContractMail(state, title, body, payload) {
+  if (!Array.isArray(state.inbox)) state.inbox = [];
+  const maxInboxId = state.inbox.reduce((max, message) =>
+    Math.max(max, Number(message && message.id) || 0), 0);
+  const id = Math.max(Number(state.nextId) || 1, maxInboxId + 1);
+  state.nextId = id + 1;
+  state.inbox.push({
+    id,
+    date: state.currentDate || null,
+    unread: true,
+    resolved: false,
+    type: "board",
+    link: "inbox",
+    title,
+    body,
+    data: { staffReworkContract: payload }
+  });
+}
+
+function processStaffContracts(hub, engine, state) {
+  if (!isManager(engine, state)) return;
+  ensureMemberContracts(state);
+  if (!validDate(state && state.currentDate)) return;
+  const list = staffFor(state);
+  const snapshot = list.slice();
+  const data = addonData(hub, state);
+  for (const member of snapshot) {
+    if (!member || !ROLES[member.role]) continue;
+    const daysLeft = contractDaysRemaining(engine, state, member);
+    if (daysLeft == null) continue;
+    if (!member.contractWarnings || typeof member.contractWarnings !== "object" ||
+        member.contractWarnings.endDate !== member.contractEnd) {
+      member.contractWarnings = { endDate: member.contractEnd, w11m: false, w1: false };
+    }
+    const def = ROLES[member.role];
+    const tierLabel = TIER_LABELS[TIER_ORDER[tierRank(member.tier)]] || "Tier I";
+    const search = scoutSearchContext(engine, state, member);
+    const onSearch = search.academy || search.player;
+    if (daysLeft <= 0) {
+      let cancelledAcademy = false;
+      let cancelledPlayer = false;
+      if (search.academy && typeof engine.cancelYouthAcademyScoutSearch === "function") {
+        const cancelResult = engine.cancelYouthAcademyScoutSearch(state, member.id);
+        cancelledAcademy = !!(cancelResult && cancelResult.cancelled > 0);
+      } else if (search.academy) {
+        cancelledAcademy = true;
+      }
+      if (search.player && state.scouts && Array.isArray(state.scouts.jobs)) {
+        const beforeCount = state.scouts.jobs.length;
+        state.scouts.jobs = state.scouts.jobs.filter((job) => !job || Number(job.scoutId) !== Number(member.id));
+        cancelledPlayer = state.scouts.jobs.length < beforeCount;
+      }
+      const idx = list.indexOf(member);
+      if (idx >= 0) list.splice(idx, 1);
+      cleanupDepartedMember(hub, engine, state, member);
+      // Former staff (not fired staff) return to the market as a 30-day listing
+      // with their current attributes and asking terms.
+      const expiryMonth = monthOfDate(state.currentDate);
+      if (expiryMonth) {
+        staffMarket.addFormerStaffToMarket(hub, state, {
+          role: member.role,
+          tier: member.tier,
+          name: member.name,
+          attributes: member.attributes && typeof member.attributes === "object"
+            ? member.attributes : {},
+          personalFactor: member.personalFactor,
+          specialism: member.specialism,
+          hq: member.hq,
+          bonus: member.bonus
+        }, expiryMonth);
+      }
+      let body = member.name + " (" + def.name + " - " + tierLabel + ") has left the club as their contract ended on " +
+        member.contractEnd + ".";
+      if (cancelledAcademy || cancelledPlayer) {
+        body += " Their active scouting search was cancelled; the search fee was not refunded and no report was produced.";
+      }
+      appendContractMail(state, "Staff contract expired: " + member.name, body, {
+        kind: "expired",
+        staffId: member.id,
+        role: member.role,
+        name: member.name,
+        contractEnd: member.contractEnd,
+        cancelledAcademySearch: cancelledAcademy,
+        cancelledPlayerSearch: cancelledPlayer
+      });
+    } else if (daysLeft <= CONTRACT_WARN_1W_DAYS && !member.contractWarnings.w1) {
+      member.contractWarnings.w11m = true;
+      member.contractWarnings.w1 = true;
+      let body = member.name + " (" + def.name + " - " + tierLabel + ") has " + daysLeft +
+        (daysLeft === 1 ? " day" : " days") + " left on their contract (ends " + member.contractEnd +
+        "). Renew their contract on the Staff tab if you want to keep them.";
+      if (onSearch) {
+        body += " Note: this Scout is currently on a scouting search; if the contract expires before completion, the search will be cancelled with no refund and no report.";
+      }
+      appendContractMail(state, "Staff contract expiring in 1 week: " + member.name, body, {
+        kind: "1w",
+        staffId: member.id,
+        role: member.role,
+        name: member.name,
+        contractEnd: member.contractEnd,
+        daysRemaining: daysLeft,
+        onSearch
+      });
+    } else if (daysLeft <= CONTRACT_RENEWAL_WINDOW_DAYS && !member.contractWarnings.w11m) {
+      member.contractWarnings.w11m = true;
+      let body = member.name + " (" + def.name + " - " + tierLabel + ") has about 11 months left on " +
+        "their contract (ends " + member.contractEnd +
+        "). Renewal is now open in the Staff tab.";
+      if (onSearch) {
+        body += " Note: this Scout is currently on a scouting search; if the contract expires before completion, the search will be cancelled with no refund and no report.";
+      }
+      appendContractMail(state, "Staff contract renewal window open: " + member.name, body, {
+        kind: "11m",
+        staffId: member.id,
+        role: member.role,
+        name: member.name,
+        contractEnd: member.contractEnd,
+        daysRemaining: daysLeft,
+        onSearch
+      });
+    }
+  }
+  if (!list.length && data) {
+    // Keep data intact; individual cleanups already handled above.
+  }
+}
+
+// Fallback attributes (all 10) for hires with no market candidate available.
+function legacyAttributesFor(role, tier) {
+  const attributes = {};
+  const anchor = staffMarket.attributeAnchorFor(tier);
+  for (const attribute of staffMarket.ROLE_ATTRIBUTES[role] || []) attributes[attribute] = anchor;
+  return attributes;
+}
+
+// Clears a member's training-ready mail marker (used when XP resets).
+function clearTrainingReadyMarker(hub, state, memberId) {
+  const data = addonData(hub, state);
+  if (!Array.isArray(data.trainingReadyMailed)) return;
+  const index = data.trainingReadyMailed.indexOf(memberId);
+  if (index >= 0) data.trainingReadyMailed.splice(index, 1);
+}
+
 function hire(hub, engine, state, command) {
   if (!isManager(engine, state)) return { ok: false, error: "Staff management is only available in Manager Career." };
   restoreOrglessStaff(hub, engine, state);
+  ensureMemberContracts(state);
   financialDirectorFor(state);
   command = command || {};
   const role = String(command.role || "");
@@ -1838,6 +2314,10 @@ function hire(hub, engine, state, command) {
   const def = ROLES[role];
   if (!def) return { ok: false, error: "Unknown staff role." };
   if (!def.tiers[tier]) return { ok: false, error: "Invalid staff tier." };
+  const seasons = parseContractSeasons(command.seasons, DEFAULT_CONTRACT_SEASONS);
+  if (seasons == null) {
+    return { ok: false, error: "Contract length must be between 1 and 5 seasons." };
+  }
   const requiredTier = requiredFacilityTier(role, tier);
   if (requiredTier > facilityTierFor(state)) {
     return {
@@ -1862,35 +2342,155 @@ function hire(hub, engine, state, command) {
     return { ok: false, error: "Maximum " + def.max + " " + def.name + " role(s) reached." };
   }
 
+  // Resolve the market candidate: an explicit listingId must still be available;
+  // without one, the first active candidate for the role and tier is hired.
+  // A training upgrade (an existing member being raised a tier, with no explicit
+  // listing) does not pull a market candidate: the member keeps their own
+  // profile and is simply trained to the higher tier.
+  const trainingUpgrade = !!target && command.listingId == null;
+  const marketMonth = monthOfDate(state.currentDate);
+  const tierCandidates = staffMarket.activeListingsForRole(hub, state, role, marketMonth)
+    .filter((listing) => listing && listing.tier === tier && !listing.expiresOn);
+  let listing = null;
+  if (command.listingId != null) {
+    listing = tierCandidates.find((entry) => entry.id === Number(command.listingId)) || null;
+    if (!listing) {
+      return { ok: false, error: "That candidate is no longer available in the staff market." };
+    }
+  } else if (!trainingUpgrade) {
+    listing = tierCandidates[0] || null;
+  }
+
   const team = teamFor(engine, state);
   if (!team) return { ok: false, error: "No club found." };
-  const room = weeklyWageRoom(engine, state, team);
-  if (room == null) {
-    return { ok: false, error: "Unable to verify the club's weekly wage budget." };
+  const real = isRealMoney(engine, state);
+  const tierDef = def.tiers[tier];
+  // An upgrade trains the current member: without a market listing, the
+  // member keeps their personal factor, and their attributes are set to the
+  // new tier's band floor (below).
+  const attributes = listing && listing.attributes && typeof listing.attributes === "object"
+    ? Object.assign({}, listing.attributes)
+    : (target && target.attributes && typeof target.attributes === "object"
+      ? Object.assign({}, target.attributes)
+      : legacyAttributesFor(role, tier));
+  if (trainingUpgrade) {
+    // Training to a higher tier sets each role attribute to the bottom of
+    // the new tier's band (Tier I 3-8, Tier II 9-14, Tier III 15-20): growth
+    // within the tier then comes from training points. A member whose
+    // attribute already sits above the new floor keeps it, so training never
+    // makes anyone worse.
+    const band = staffMarket.attributeBandFor(tier);
+    for (const attr of staffMarket.ROLE_ATTRIBUTES[role] || []) {
+      const current = Number(attributes[attr]);
+      attributes[attr] = Number.isFinite(current) && current > band.min ? current : band.min;
+    }
   }
-  const wage = wageFor(engine, state, role, tier);
+  const personalFactor = listing && Number.isFinite(Number(listing.personalFactor))
+    ? Number(listing.personalFactor)
+    : (target && Number.isFinite(Number(target.personalFactor))
+      ? Number(target.personalFactor) : 1);
+  let wage = staffMarket.calculateAskingWage(real ? tierDef.realWage : tierDef.wage,
+    attributes, personalFactor, real, tier);
+  // A training upgrade has no signing fee; only fresh hires and candidate
+  // replacements pay one.
+  let fee = trainingUpgrade ? 0 : staffMarket.calculateSigningFee(real ? tierDef.realFee : tierDef.fee,
+    attributes, personalFactor, real, tier);
+  // The Financial Director's discount applies to staff demands at snapshot time;
+  // it never applies to Financial Director listings themselves.
+  const staffDemandDiscount = role === FINANCIAL_DIRECTOR_ROLE ? 0 : financialDirectorDiscount(state);
+  if (staffDemandDiscount > 0) {
+    wage = Math.max(0, Math.round(wage * (1 - staffDemandDiscount)));
+    fee = Math.max(0, Math.round(fee * (1 - staffDemandDiscount)));
+  }
   const replacedWage = target ? Number(target.wage) || 0 : 0;
-  if (room < 0 || wage - replacedWage > room) {
-    return { ok: false, error: "Not enough weekly wage budget room for this staff change." };
+  if (trainingUpgrade) {
+    // A training upgrade keeps the member's current wage: the wage only
+    // changes when the contract is renewed.
+    wage = replacedWage;
+  } else {
+    const room = weeklyWageRoom(engine, state, team);
+    if (room == null) {
+      return { ok: false, error: "Unable to verify the club's weekly wage budget." };
+    }
+    if (room < 0 || wage - replacedWage > room) {
+      return { ok: false, error: "Not enough weekly wage budget room for this staff change." };
+    }
   }
-  const fee = feeFor(engine, state, role, tier);
-  if (fee > 0 && (team.budget || 0) < fee) {
-    return { ok: false, error: "Not enough club budget for the signing fee." };
+  // Replacing a contracted member with a market candidate ends their contract
+  // early: the outgoing member's severance is charged on top of the signing
+  // fee, exactly as if they had been fired first. A training upgrade keeps
+  // the same person, so no severance applies there.
+  const replacementSeverance = !trainingUpgrade && target
+    ? severanceFor(engine, state, target) : 0;
+  if (fee + replacementSeverance > 0 &&
+    (team.budget || 0) < fee + replacementSeverance) {
+    return {
+      ok: false,
+      error: "Not enough club budget for the signing fee" +
+        (replacementSeverance > 0 ? " and the outgoing member's severance." : ".")
+    };
+  }
+  // Training a member up to a higher tier costs a flat training fee from the
+  // club budget. It is not a signing fee and does not touch wages.
+  const trainingCost = trainingUpgrade ? (UPGRADE_TRAINING_COSTS[tier] || 0) : 0;
+  if (trainingCost > 0 && (team.budget || 0) < fee + trainingCost) {
+    return {
+      ok: false,
+      error: "Not enough club budget for the $" + trainingCost.toLocaleString("en-US") +
+        " training cost."
+    };
   }
 
   const customName = String(command.name || "").trim();
-  const name = customName.slice(0, 50) || (target && target.name) || chooseName(state, role);
+  // A training upgrade keeps the member's own name unless a custom name is
+  // typed; a fresh hire or candidate replacement takes the candidate's name.
+  const name = customName.slice(0, 50) || (trainingUpgrade ? target.name :
+    (listing && listing.name) || chooseName(state, role));
   if (fee > 0) {
     team.budget = Math.round((team.budget || 0) - fee);
     recordLedger(engine, state, "staff", -fee,
       "Staff Rework signing fee: " + def.name + " - " + TIER_LABELS[tier] + ": " + name);
   }
+  if (replacementSeverance > 0) {
+    team.budget = Math.round((team.budget || 0) - replacementSeverance);
+    recordLedger(engine, state, "staff", -replacementSeverance,
+      "Staff Rework severance (replacement): " + def.name + ": " + target.name);
+  }
+  if (trainingCost > 0) {
+    team.budget = Math.round((team.budget || 0) - trainingCost);
+    recordLedger(engine, state, "staff", -trainingCost,
+      "Staff Rework training cost: " + def.name + " - " + TIER_LABELS[tier] + ": " + name);
+  }
 
+  const hiredOn = validDate(state.currentDate) ? state.currentDate : null;
+  const contractEnd = hiredOn ? addYearsToDate(hiredOn, seasons) : null;
+  const contractWarnings = { endDate: contractEnd, w11m: false, w1: false };
   if (target) {
+    // A training upgrade only changes the tier and profile. The wage, hire
+    // date and contract length/end date stay untouched until the next
+    // renewal. Replacing the member with a market candidate instead applies
+    // the candidate's full contract terms.
     target.name = name;
     target.tier = tier;
-    target.wage = wage;
-    target.hiredOn = state.currentDate || null;
+    target.attributes = attributes;
+    target.personalFactor = personalFactor;
+    target.specialism = listing ? (listing.specialism || null) : (target.specialism || null);
+    if (!trainingUpgrade) {
+      target.wage = wage;
+      target.hiredOn = hiredOn;
+      target.contractSeasons = seasons;
+      target.contractEnd = contractEnd;
+      target.contractWarnings = contractWarnings;
+      // A replacement is a different person: XP starts over.
+      target.xp = 0;
+      target.xpPoints = 0;
+      clearTrainingReadyMarker(hub, state, target.id);
+    } else {
+      // Training resets the XP bar for the new tier.
+      target.xp = 0;
+      target.xpPoints = 0;
+      clearTrainingReadyMarker(hub, state, target.id);
+    }
   } else {
     const listAll = staffFor(state);
     const id = listAll.reduce((max, member) => Math.max(max, Number(member.id) || 0), 0) + 1;
@@ -1900,20 +2500,173 @@ function hire(hub, engine, state, command) {
       tier,
       name,
       wage,
-      hiredOn: state.currentDate || null
+      hiredOn,
+      contractSeasons: seasons,
+      contractEnd,
+      contractWarnings,
+      attributes,
+      personalFactor,
+      specialism: listing ? (listing.specialism || null) : null,
+      xp: 0,
+      xpPoints: 0
     });
   }
+
+  // A listing you hire leaves the market at once; its slot refills at the next refresh.
+  if (listing) staffMarket.removeListing(hub, state, listing.id);
 
   const data = addonData(hub, state);
   if (role === "assistant_coach") data.autoTrainEnabled = true;
   if (role === "data_analyst") syncDataAnalystPreferences(hub, state);
   persistOrglessStaff(hub, engine, state);
-  return { ok: true, fee, wage: wageFor(engine, state, role, tier), name };
+  return {
+    ok: true,
+    fee,
+    trainingCost,
+    severance: replacementSeverance,
+    wage,
+    name,
+    contractSeasons: trainingUpgrade
+      ? (Number(target.contractSeasons) || DEFAULT_CONTRACT_SEASONS)
+      : seasons,
+    contractEnd: trainingUpgrade ? (target.contractEnd || null) : contractEnd,
+    attributes
+  };
+}
+
+function renew(hub, engine, state, command) {
+  if (!isManager(engine, state)) return { ok: false, error: "Staff management is only available in Manager Career." };
+  restoreOrglessStaff(hub, engine, state);
+  ensureMemberContracts(state);
+  financialDirectorFor(state);
+  command = command || {};
+  const list = staffFor(state);
+  const member = list.find((item) => item && item.id === Number(command.id) && ROLES[item.role]);
+  if (!member) return { ok: false, error: "Staff member not found." };
+  const seasons = parseContractSeasons(command.seasons, null);
+  if (seasons == null) {
+    return { ok: false, error: "Renewal length must be between 1 and 5 seasons." };
+  }
+  const daysLeft = contractDaysRemaining(engine, state, member);
+  if (daysLeft == null || !validDate(member.contractEnd)) {
+    return { ok: false, error: "Contract end date is unavailable." };
+  }
+  if (daysLeft > CONTRACT_RENEWAL_WINDOW_DAYS) {
+    return { ok: false, error: "Contracts can only be renewed in the final 11 months." };
+  }
+  const team = teamFor(engine, state);
+  if (!team) return { ok: false, error: "No club found." };
+  const tier = TIER_ORDER[tierRank(member.tier)];
+  // Renewal asking wage is recalculated from the member's current attributes and
+  // personal factor, then reduced by the Financial Director's discount (never for
+  // Financial Director renewals themselves).
+  const real = isRealMoney(engine, state);
+  const tierDef = ROLES[member.role].tiers[tier];
+  const attributes = member.attributes && typeof member.attributes === "object"
+    ? member.attributes : legacyAttributesFor(member.role, member.tier);
+  const personalFactor = Number.isFinite(Number(member.personalFactor))
+    ? Number(member.personalFactor) : 1;
+  let askingWage = staffMarket.calculateAskingWage(real ? tierDef.realWage : tierDef.wage,
+    attributes, personalFactor, real, tier);
+  if (member.role !== FINANCIAL_DIRECTOR_ROLE) {
+    const staffDemandDiscount = financialDirectorDiscount(state);
+    if (staffDemandDiscount > 0) {
+      askingWage = Math.max(0, Math.round(askingWage * (1 - staffDemandDiscount)));
+    }
+  }
+  const previousWage = Number(member.wage) || 0;
+  const increase = Math.max(0, askingWage - previousWage);
+  if (increase > 0) {
+    const room = weeklyWageRoom(engine, state, team);
+    if (room == null) {
+      return { ok: false, error: "Unable to verify the club's weekly wage budget." };
+    }
+    if (room < 0 || increase > room) {
+      return { ok: false, error: "Not enough weekly wage budget room for this renewal." };
+    }
+  }
+  const nextEnd = addYearsToDate(member.contractEnd, seasons);
+  if (!nextEnd) return { ok: false, error: "Could not extend contract date." };
+  member.wage = askingWage;
+  member.contractEnd = nextEnd;
+  member.contractSeasons = (Number(member.contractSeasons) || DEFAULT_CONTRACT_SEASONS) + seasons;
+  member.contractWarnings = { endDate: nextEnd, w11m: false, w1: false };
+  persistOrglessStaff(hub, engine, state);
+  return {
+    ok: true,
+    id: member.id,
+    name: member.name,
+    wage: member.wage,
+    previousWage,
+    contractEnd: member.contractEnd,
+    addedSeasons: seasons
+  };
+}
+
+// Spend a ready training point: +1 to one role attribute, capped at the
+// member's current tier maximum. Free of wage and contract changes.
+function train(hub, engine, state, command) {
+  if (!isManager(engine, state)) return { ok: false, error: "Staff management is only available in Manager Career." };
+  restoreOrglessStaff(hub, engine, state);
+  ensureMemberXp(state);
+  command = command || {};
+  const member = staffFor(state).find((item) => item && item.id === Number(command.id));
+  if (!member) return { ok: false, error: "Staff member not found." };
+  if (XP_EXEMPT_ROLES.includes(member.role)) {
+    return { ok: false, error: ROLES[member.role].name + " staff do not use the training point system." };
+  }
+  const points = Math.floor(Number(member.xpPoints) || 0);
+  if (points < 1) return { ok: false, error: "This staff member's XP bar is not full yet." };
+  const tierKey = staffXpTier(member);
+  const cap = XP_TIER_CAPS[tierKey];
+  const attrs = member.attributes && typeof member.attributes === "object"
+    ? member.attributes : legacyAttributesFor(member.role, member.tier);
+  const trainable = (staffMarket.ROLE_ATTRIBUTES[member.role] || [])
+    .filter((key) => Number(attrs[key]) < cap);
+  if (!trainable.length) {
+    return {
+      ok: false,
+      error: "Every attribute is already at the " + TIER_LABELS[tierKey] +
+        " maximum. Upgrade to keep developing."
+    };
+  }
+  let target = null;
+  if (command.attribute != null) {
+    const chosen = String(command.attribute);
+    if (!trainable.includes(chosen)) {
+      return { ok: false, error: "That attribute cannot be trained further at this tier." };
+    }
+    target = chosen;
+  } else {
+    // Without a choice, train the weakest attribute (deterministic, no RNG).
+    target = trainable.reduce((best, key) =>
+      Number(attrs[key]) < Number(attrs[best]) ? key : best, trainable[0]);
+  }
+  attrs[target] = Number(attrs[target]) + 1;
+  member.attributes = attrs;
+  // Spending the point resets the XP bar to zero and clears the training-ready
+  // mail marker so the next full bar mails again.
+  member.xpPoints = 0;
+  member.xp = 0;
+  const trainData = addonData(hub, state);
+  if (Array.isArray(trainData.trainingReadyMailed)) {
+    const markerIndex = trainData.trainingReadyMailed.indexOf(member.id);
+    if (markerIndex >= 0) trainData.trainingReadyMailed.splice(markerIndex, 1);
+  }
+  persistOrglessStaff(hub, engine, state);
+  return {
+    ok: true,
+    id: member.id,
+    attribute: target,
+    value: attrs[target],
+    pointsLeft: member.xpPoints
+  };
 }
 
 function fire(engine, state, staffId, hub) {
   if (!isManager(engine, state)) return { ok: false, error: "Staff management is only available in Manager Career." };
   if (hub) restoreOrglessStaff(hub, engine, state);
+  ensureMemberContracts(state);
   financialDirectorFor(state);
   const list = staffFor(state);
   const index = list.findIndex((member) => member && member.id === Number(staffId) && ROLES[member.role]);
@@ -1928,12 +2681,22 @@ function fire(engine, state, staffId, hub) {
       state.scouts.jobs.some((job) => job && job.scoutId === member.id)) {
     return { ok: false, error: member.name + " is currently scouting. Recall them first." };
   }
-  list.splice(index, 1);
-  if (member.role === FINANCIAL_DIRECTOR_ROLE && hub) {
-    disableFinancialPreferences(hub, state);
+  const severance = severanceFor(engine, state, member);
+  if (severance > 0) {
+    const team = teamFor(engine, state);
+    if (!team || (Number(team.budget) || 0) < severance) {
+      return {
+        ok: false,
+        error: "Not enough club budget for the severance payout (" + moneyText(severance) + ")."
+      };
+    }
+    charge(engine, state, severance, "staff",
+      "Staff Rework severance: " + ROLES[member.role].name + ": " + member.name);
   }
+  list.splice(index, 1);
+  cleanupDepartedMember(hub, engine, state, member);
   if (hub) persistOrglessStaff(hub, engine, state);
-  return { ok: true };
+  return { ok: true, severance };
 }
 
 function effectiveCooldown(engine, state) {
@@ -1973,31 +2736,94 @@ function reportFor(hub, state, engine) {
     entry && entry.id === data.kickoffTrainingStrategy);
   const kickoffTrainingActive = assistantCoachTier >= 2 && !!data.kickoffTrainingEnabled &&
     !!selectedKickoffStrategy && !selectedKickoffStrategy.learned;
+  ensureMemberContracts(state);
+  ensureMemberXp(state);
   const members = staffFor(state).filter((member) => member && ROLES[member.role]).map((member) => {
     const def = ROLES[member.role];
-    const tier = def.tiers[TIER_ORDER[tierRank(member.tier)]];
+    const tierKey = TIER_ORDER[tierRank(member.tier)];
+    const tier = def.tiers[tierKey];
     const requiredTier = requiredFacilityTier(member.role, member.tier);
+    const daysRemaining = contractDaysRemaining(engine, state, member);
+    const currentWage = Number(member.wage) || (real ? tier.realWage : tier.wage);
+    const renewalAskingWage = wageFor(engine, state, member.role, tierKey);
     return {
       id: member.id,
       role: member.role,
       roleName: def.name,
       name: member.name,
-      tier: TIER_ORDER[tierRank(member.tier)],
-      tierLabel: TIER_LABELS[TIER_ORDER[tierRank(member.tier)]],
+      tier: tierKey,
+      tierLabel: TIER_LABELS[tierKey],
       requiredFacilityTier: requiredTier,
       requiredFacilityName: requiredFacilityName(requiredTier),
       grandfathered: requiredTier > currentFacilityTier,
-      wage: Number(member.wage) || (real ? tier.realWage : tier.wage)
+      wage: currentWage,
+      hiredOn: member.hiredOn || null,
+      contractSeasons: Number(member.contractSeasons) || DEFAULT_CONTRACT_SEASONS,
+      contractEnd: member.contractEnd || null,
+      daysRemaining,
+      renewalOpen: daysRemaining != null && daysRemaining <= CONTRACT_RENEWAL_WINDOW_DAYS,
+      renewalAskingWage,
+      attributes: member.attributes && typeof member.attributes === "object"
+        ? Object.assign({}, member.attributes) : {},
+      personalFactor: Number.isFinite(Number(member.personalFactor)) ? Number(member.personalFactor) : 1,
+      specialism: member.specialism || null,
+      severance: severanceFor(engine, state, member),
+      xp: Math.min(Number(member.xp) || 0, XP_BAR_SIZES[tierKey] || 100),
+      xpBar: XP_BAR_SIZES[tierKey] || 100,
+      xpCap: XP_TIER_CAPS[tierKey],
+      xpMaxed: staffAttributesMaxed(member, tierKey),
+      xpExempt: XP_EXEMPT_ROLES.includes(member.role),
+      trainable: !XP_EXEMPT_ROLES.includes(member.role) &&
+        (Number(member.xp) || 0) >= (XP_BAR_SIZES[tierKey] || 100) && !staffAttributesMaxed(member, tierKey)
     };
   });
+  const marketMonth = monthOfDate(state.currentDate);
+  const staffDemandDiscount = financialDirectorDiscount(state);
   const roles = Object.keys(ROLES).map((key) => {
     const def = ROLES[key];
+    const candidates = staffMarket.activeListingsForRole(hub, state, key, marketMonth)
+      .map((listing) => {
+        const listingAttributes = listing.attributes && typeof listing.attributes === "object"
+          ? listing.attributes : {};
+        const listingPersonalFactor = Number.isFinite(Number(listing.personalFactor))
+          ? Number(listing.personalFactor) : 1;
+        const listingTier = def.tiers[listing.tier];
+        if (!listingTier) return null;
+        let askWage = staffMarket.calculateAskingWage(real ? listingTier.realWage : listingTier.wage,
+          listingAttributes, listingPersonalFactor, real, listing.tier);
+        let askFee = staffMarket.calculateSigningFee(real ? listingTier.realFee : listingTier.fee,
+          listingAttributes, listingPersonalFactor, real, listing.tier);
+        if (key !== "financial_director" && staffDemandDiscount > 0) {
+          askWage = Math.max(0, Math.round(askWage * (1 - staffDemandDiscount)));
+          askFee = Math.max(0, Math.round(askFee * (1 - staffDemandDiscount)));
+        }
+        const requiredTier = requiredFacilityTier(key, listing.tier);
+        return {
+          id: listing.id,
+          name: listing.name,
+          tier: listing.tier,
+          tierLabel: TIER_LABELS[listing.tier],
+          attributes: Object.assign({}, listingAttributes),
+          personalFactor: listingPersonalFactor,
+          specialism: listing.specialism || null,
+          wage: askWage,
+          fee: askFee,
+          listedOn: listing.listedOn || null,
+          formerStaff: !!listing.expiresOn,
+          requiredFacilityTier: requiredTier,
+          requiredFacilityName: requiredFacilityName(requiredTier),
+          unlocked: requiredTier <= currentFacilityTier
+        };
+      })
+      .filter(Boolean);
     return {
       key,
       name: def.name,
       summary: def.summary,
       max: def.max,
+      effectAttribute: EFFECT_ATTRIBUTE_KEYS[key] || null,
       hired: members.filter((member) => member.role === key),
+      candidates,
       tiers: TIER_ORDER.map((tier) => ({
         key: tier,
         label: TIER_LABELS[tier],
@@ -2006,6 +2832,9 @@ function reportFor(hub, state, engine) {
         unlocked: requiredFacilityTier(key, tier) <= currentFacilityTier,
         wage: real ? def.tiers[tier].realWage : def.tiers[tier].wage,
         fee: real ? def.tiers[tier].realFee : def.tiers[tier].fee,
+        speed: def.tiers[tier].speed,
+        winChance: def.tiers[tier].winChance,
+        lossChance: def.tiers[tier].lossChance,
         desc: def.tiers[tier].desc
       }))
     };
@@ -2018,10 +2847,12 @@ function reportFor(hub, state, engine) {
   return {
     roles,
     roster: members,
+    upgradeCosts: UPGRADE_TRAINING_COSTS,
     budget: team ? Number(team.budget) || 0 : 0,
     totalWage: members.reduce((sum, member) => sum + member.wage, 0),
     weeklyWageRoom: room,
     realMoney: real,
+    attributeEffectsEnabled: data.attributeEffectsEnabled !== false,
     trainingCooldown: effectiveCooldown(engine, state),
     autoTrainUnlocked: !!assistantCoach,
     autoFillUnlocked: assistantCoachTier >= 1,
@@ -2402,8 +3233,15 @@ function processPlaystyleFixture(hub, engine, state, fixture, random) {
   const userWins = Number(userIsHome ? fixture.homeWins : fixture.awayWins) || 0;
   const opponentWins = Number(userIsHome ? fixture.awayWins : fixture.homeWins) || 0;
   const outcome = userWins > opponentWins ? "win" : userWins < opponentWins ? "loss" : "draw";
-  const chance = outcome === "win" ? coach.tier.winChance
-    : outcome === "loss" ? coach.tier.lossChance : 0;
+  // Phase D: when the player's focus matches the coach's style specialism,
+  // win chance gets +4 points and loss chance +2, capped at 50%. Rating gain
+  // and the main/secondary/tertiary matching rule are unchanged.
+  const specialismMatch = !!(coach.member && coach.member.specialism === focus);
+  const chance = outcome === "win"
+    ? Math.min(0.50, coach.tier.winChance + (specialismMatch ? 0.04 : 0))
+    : outcome === "loss"
+      ? Math.min(0.50, coach.tier.lossChance + (specialismMatch ? 0.02 : 0))
+      : 0;
   const opponentId = userIsHome ? fixture.awayId : fixture.homeId;
   const opponent = typeof engine.teamById === "function" ? engine.teamById(state, opponentId) : null;
   const opponentName = opponent && (opponent.name || opponent.tag) || "opponent";
@@ -2718,6 +3556,67 @@ function adjustReportAccuracy(engine, state, jobsBefore) {
   }
 }
 
+// Snapshot the scout reports before an advance so delivered reports can be
+// told apart from older ones for the same player.
+function captureScoutReports(state) {
+  const map = new Map();
+  const reports = state && state.scouts && state.scouts.reports;
+  if (reports && typeof reports === "object") {
+    for (const key of Object.keys(reports)) map.set(String(key), reports[key]);
+  }
+  return map;
+}
+
+// Every newly played fixture of the user's own club grants XP to all club
+// operations staff. AI-vs-AI fixtures resolved in the same round do not
+// count: simulating a match day pays +5 XP, not +5 per league fixture.
+function processStaffFixtureXp(state, previouslyPlayed) {
+  const userTeamKey = state && state.userTeamId != null ? String(state.userTeamId) : null;
+  if (!userTeamKey) return;
+  const fixtures = (state && Array.isArray(state.fixtures) ? state.fixtures : []).slice();
+  const seen = new Set();
+  let count = 0;
+  for (const fixture of fixtures) {
+    if (!fixture || !fixture.played) continue;
+    if (String(fixture.homeId) !== userTeamKey &&
+      String(fixture.awayId) !== userTeamKey) continue;
+    const identity = fixtureIdentity(fixture);
+    if (seen.has(identity)) continue;
+    seen.add(identity);
+    if (!previouslyPlayed.has(identity)) count += 1;
+  }
+  if (!count) return;
+  for (const member of staffFor(state)) {
+    if (member && ROLES[member.role]) grantStaffXp(state, member, XP_FIXTURE * count);
+  }
+}
+
+// A completed scouting job with a fresh report grants the scout XP.
+function processScoutReportXp(state, jobsBefore, reportsBefore) {
+  if (!state || !state.scouts || !Array.isArray(state.scouts.jobs) || !state.scouts.reports) return;
+  const active = new Set(state.scouts.jobs.map((job) => job && job.playerId));
+  for (const job of jobsBefore) {
+    if (!job || active.has(job.playerId)) continue;
+    const report = state.scouts.reports[job.playerId];
+    if (!report || reportsBefore.get(String(job.playerId)) === report) continue;
+    const member = staffFor(state).find((staff) => staff && staff.id === Number(job.scoutId));
+    if (member && member.role === "scout") grantStaffXp(state, member, XP_SCOUT_REPORT);
+  }
+}
+
+// Staff XP for a single match-resolution path. The game resolves fixtures in
+// several places (the user's own match via applyUserResult / simulateNextGame,
+// AI fixtures inside advance, and the series/progress drivers), so every path
+// must run this. Each caller snapshots the pre-state (played fixtures, scout
+// jobs and reports, loan-development counter) before the original hook runs,
+// so diffing here can neither miss nor double-count an event.
+function processStaffMatchXp(state, hub, snapshot) {
+  processStaffFixtureXp(state, snapshot.previouslyPlayed);
+  processScoutReportXp(state, snapshot.jobsBefore, snapshot.reportsBefore);
+  const loanGained = (Number(addonData(hub, state).loanDevelopmentSuccesses) || 0) - snapshot.loanXpBefore;
+  if (loanGained > 0) grantStaffXpForRole(state, "loan_manager", loanGained * XP_LOAN_DEVELOPMENT);
+}
+
 function captureMorale(engine, state) {
   return new Map(userSquad(engine, state).map((player) => [player.id, Number(player.morale == null ? 70 : player.morale)]));
 }
@@ -2786,6 +3685,26 @@ function install(hub) {
   const missing = required.filter((name) => typeof engine[name] !== "function");
   if (missing.length) throw new Error("Staff Rework requires beta.35 engine hooks: " + missing.join(", "));
   const loanController = loanSystem.install(hub, engine);
+
+  // Youth Academy pushes staff XP events (academy growth weeks, delivered
+  // scout reports, successful loan development rolls) through this hook after
+  // its own advance processing. Guarded: Staff Rework works without it.
+  engine.staffReworkGrantAcademyXp = function (state, payload) {
+    if (!isManager(engine, state) || !payload) return;
+    const weeks = Math.max(0, Math.floor(Number(payload.growthWeeks) || 0));
+    if (weeks > 0) grantStaffXpForRole(state, "youth_coach", weeks * XP_ACADEMY_GROWTH_WEEK);
+    const reports = Array.isArray(payload.scoutReports) ? payload.scoutReports : [];
+    for (const scoutId of reports) {
+      const member = staffFor(state).find((item) =>
+        item && item.id === Number(scoutId) && item.role === "scout");
+      if (member) grantStaffXp(state, member, XP_SCOUT_REPORT);
+    }
+    const loanDevelopments = Math.max(0, Math.floor(Number(payload.loanDevelopments) || 0));
+    if (loanDevelopments > 0) {
+      grantStaffXpForRole(state, "loan_manager", loanDevelopments * XP_LOAN_DEVELOPMENT);
+    }
+    processTrainingReadyMails(hub, engine, state);
+  };
 
   function wrap(name, handler, requiredHook) {
     const original = engine[name];
@@ -3022,9 +3941,11 @@ function install(hub) {
     if (!job || !job.startDate || !job.endDate) return result;
     const scout = staffFor(state).find((member) => member && member.id === job.scoutId);
     const tier = scout && ROLES.scout.tiers[TIER_ORDER[tierRank(scout.tier)]];
-    if (tier && tier.speed > 1) {
+    // Efficiency scales the job speed of this scout's own tier, floored at 1.0x.
+    const speed = tier ? Math.max(1, tier.speed * staffMarket.memberAttributeMultiplier(scout, "efficiency")) : 1;
+    if (speed > 1) {
       const duration = Math.max(1, dateDistance(engine, job.startDate, job.endDate));
-      const days = Math.max(2, Math.ceil(duration / tier.speed));
+      const days = Math.max(2, Math.ceil(duration / speed));
       job.endDate = dateAdd(engine, job.startDate, days);
       result.days = days;
     }
@@ -3302,12 +4223,20 @@ function install(hub) {
       const moraleBefore = state ? captureMorale(engine, state) : new Map();
       const fixture = args[1];
       const previouslyPlayed = snapshotPlayedFixtures(state, fixture);
+      const jobsBefore = state ? (state.scouts && state.scouts.jobs || []).map((job) => ({
+        id: job && job.id, playerId: job && job.playerId, scoutId: job && job.scoutId
+      })) : [];
+      const reportsBefore = state ? captureScoutReports(state) : new Map();
+      const loanXpBefore = state ? Number(addonData(hub, state).loanDevelopmentSuccesses) || 0 : 0;
       const randomIndex = name === "applyUserResult" ? 3 : 2;
       const random = typeof args[randomIndex] === "function" ? args[randomIndex] : Math.random;
       const result = original.apply(this, args);
       if (isManager(engine, state)) {
         restoreOrglessStaff(hub, engine, state);
         processNewPlaystyleFixtures(hub, engine, state, previouslyPlayed, random, fixture);
+        processStaffMatchXp(state, hub, {
+          previouslyPlayed, jobsBefore, reportsBefore, loanXpBefore
+        });
         mitigateAbsence(engine, state, before);
         applyMoraleCoach(engine, state, moraleBefore);
       }
@@ -3322,12 +4251,20 @@ function install(hub) {
           sendOpponentAnalystReport(hub, engine, state, fixture);
         }
         const previouslyPlayed = snapshotPlayedFixtures(state, fixture);
+        const jobsBefore = (state.scouts && state.scouts.jobs || []).map((job) => ({
+          id: job && job.id, playerId: job && job.playerId, scoutId: job && job.scoutId
+        }));
+        const reportsBefore = captureScoutReports(state);
+        const loanXpBefore = Number(addonData(hub, state).loanDevelopmentSuccesses) || 0;
         const randomIndex = name === "applyUserResult" ? 3 : 2;
         const random = typeof args[randomIndex] === "function" ? args[randomIndex] : Math.random;
         const result = original.apply(this, args);
         if (isManager(engine, state)) {
           restoreOrglessStaff(hub, engine, state);
           processNewPlaystyleFixtures(hub, engine, state, previouslyPlayed, random, fixture);
+          processStaffMatchXp(state, hub, {
+            previouslyPlayed, jobsBefore, reportsBefore, loanXpBefore
+          });
         }
         return result;
       });
@@ -3353,9 +4290,17 @@ function install(hub) {
       if (name === "nextUserSeries" && fixtureBefore && !fixtureBefore.played) {
         sendOpponentAnalystReport(hub, engine, state, fixtureBefore);
       }
+      const jobsBefore = (state.scouts && state.scouts.jobs || []).map((job) => ({
+        id: job && job.id, playerId: job && job.playerId, scoutId: job && job.scoutId
+      }));
+      const reportsBefore = captureScoutReports(state);
+      const loanXpBefore = Number(addonData(hub, state).loanDevelopmentSuccesses) || 0;
       const result = original.apply(this, args);
       restoreOrglessStaff(hub, engine, state);
       processNewPlaystyleFixtures(hub, engine, state, previouslyPlayed, random);
+      processStaffMatchXp(state, hub, {
+        previouslyPlayed, jobsBefore, reportsBefore, loanXpBefore
+      });
       if (name === "nextUserSeries" && fixtureId != null) {
         const fixture = (Array.isArray(state.fixtures) ? state.fixtures : [])
           .find((item) => item && String(item.id) === String(fixtureId)) || fixtureBefore;
@@ -3378,6 +4323,8 @@ function install(hub) {
       playerId: job && job.playerId,
       scoutId: job && job.scoutId
     }));
+    const reportsBefore = captureScoutReports(state);
+    const loanXpBefore = Number(addonData(hub, state).loanDevelopmentSuccesses) || 0;
     processUpcomingOpponentAnalystReport(hub, engine, state);
     runAutoTraining(hub, engine, state, random);
     const result = original.apply(this, args);
@@ -3387,6 +4334,12 @@ function install(hub) {
     processMediaOfferPreferences(hub, engine, state);
     mitigateAbsence(engine, state, absencesBefore);
     adjustReportAccuracy(engine, state, jobsBefore);
+    processStaffMatchXp(state, hub, {
+      previouslyPlayed, jobsBefore, reportsBefore, loanXpBefore
+    });
+    processTrainingReadyMails(hub, engine, state);
+    processStaffContracts(hub, engine, state);
+    staffMarket.processMonthlyTurnover(hub, engine, state);
     processRent(hub, engine, state);
     processWages(hub, engine, state);
     runAutoTraining(hub, engine, state, random);
@@ -3419,7 +4372,9 @@ function install(hub) {
     let result;
     result = loanController.handle(state, command);
     if (result === null && command.op === "hire") result = hire(hub, engine, state, command);
+    else if (result === null && command.op === "renew") result = renew(hub, engine, state, command);
     else if (result === null && command.op === "fire") result = fire(engine, state, command.id, hub);
+    else if (result === null && command.op === "train") result = train(hub, engine, state, command);
     else if (result === null && command.op === "playstyle-focus") {
       if (!isManager(engine, state)) result = { ok: false, error: "Staff management is only available in Manager Career." };
       else if (!roleEffect(state, "playstyle_coach")) result = { ok: false, error: "Hire a Playstyle Coach before choosing a focus." };
@@ -3585,7 +4540,14 @@ module.exports = {
   TIER_ORDER,
   addonData,
   hire,
+  renew,
   fire,
+  severanceFor,
+  processStaffContracts,
+  roleEffect,
+  train,
+  ensureMemberContracts,
+  ensureMemberXp,
   effectiveCooldown,
   reportFor,
   install

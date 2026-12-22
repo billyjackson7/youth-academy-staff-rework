@@ -65,7 +65,10 @@ Prodigy (90-99). In the club's region, Tier I odds are 70%/25%/5%, Tier II odds 
 Searching another region shifts 5 percentage points from Standard to Prodigy. Scout
 tier also retains its existing estimate precision: the reported potential range is at
 most 30, 20, or 15 points wide for Tiers I/II/III respectively, subject to the player's
-rating and the 99 potential cap.
+rating and the 99 potential cap. The assigned Scout's Eye for Talent attribute then
+shifts those quality odds by 0.5 points per attribute point above the tier's anchor
+value (Tier I 3, Tier II 9, Tier III 15), moving them from Standard mostly to Promising
+and partly to Prodigy; a Scout without attribute data acts at its tier's anchor.
 The Youth Development Coach adds +1/+2/+3 to the prospect's potential after the Scout's
 quality roll, and the bonus is
 preserved when the player signs. The Engineer discounts Academy prices and rent by
@@ -159,7 +162,10 @@ to the Coach's contribution when one is hired. Coach chance contributions at age
 are 10%/20%/30% for Tiers I/II/III; they decrease by 5 percentage points at each age
 band (18-20, 21-23, etc.) to floors of 5%/10%/15%. The Coach adds +0.25 rating per
 successful roll at ages 15-17, decreasing by +0.05 each age band to a +0.05 floor.
-Academy-level bonuses remain flat with age.
+Academy-level bonuses remain flat with age. The Coach's Teaching attribute scales
+these chance contributions by +3% per point above the tier's anchor value (Tier I 3,
+Tier II 9, Tier III 15); the +0.25 rating gain per success is not scaled. A Coach
+without attribute data acts at the tier's anchor.
 
 After each successful roll, that prospect rolls again for the same week. A failed roll
 ends that prospect's development for the week unless the Second Chance Programme
@@ -176,7 +182,10 @@ players signed into the main squad continue to age through the game's normal sea
 rollover.
 
 After a prospect has entered the Academy roster, sign it into the club roster as a sub
-(100/week) or starter (200/week) on a two-year contract. The game applies its native sub
+(100/week) or starter (200/week) on a two-year contract. Before signing, a roster
+player can be renamed with the Rename button; names are trimmed and limited to 2-24
+characters, and the new name is used on the first-team contract and in the original
+scout report. The game applies its native sub
 role when selected; a starter signing clears that role. The player leaves the Academy
 roster and the Academy place is freed, and the player's current Academy age is preserved on promotion. The game's
 seven-player club roster limit applies to the final first-team contract. Once a signed

@@ -2,6 +2,7 @@
 
 const crypto = require("node:crypto");
 const schedule = require("./loan-schedule");
+const staffMarket = require("./staff-market");
 
 const LOAN_FIXTURE_OPTIONS = [10, 15, 20, 25, 30, 35, 40, 45, 50];
 const LOAN_CAPACITY = { bad: 2, mid: 3, best: 5 };
@@ -777,8 +778,10 @@ function processLoanFixture(hub, engine, state, fixture, index, options) {
     loan.processedSeries.push(key);
     const outcome = hostOutcome(fixture, loan.hostTeamId);
     const managerTier = loanManagerTier(state) || "bad";
-    const odds = NON_YOUTH_LOAN_DEVELOPMENT_ODDS[managerTier];
-    const chance = odds[outcome];
+    const baseOdds = NON_YOUTH_LOAN_DEVELOPMENT_ODDS[managerTier];
+    // Mentoring scales the development chance (neutral at 10, shared helper).
+    const mentoringMultiplier = staffMarket.attributeMultiplierFor(state, "loan_manager", "mentoring");
+    const chance = Math.min(1, baseOdds[outcome] * mentoringMultiplier);
     const player = findPlayer(engine, state, loan.playerId);
     const currentRating = player
       ? Number(player.ratingExact == null ? player.rating : player.ratingExact)
@@ -810,6 +813,11 @@ function processLoanFixture(hub, engine, state, fixture, index, options) {
       reason
     };
     loan.lastDevelopment = development;
+    if (development.ratingGain > 0) {
+      // Loan Manager XP: Staff Rework diffs this counter around the advance
+      // to grant the loan manager XP for each successful development roll.
+      data.loanDevelopmentSuccesses = (Number(data.loanDevelopmentSuccesses) || 0) + 1;
+    }
     loan.lastOutcome = outcome;
     loan.fixturesRemaining = Math.max(0, Number(loan.fixturesRemaining) - 1);
     const recorded = recordFixtureStats(

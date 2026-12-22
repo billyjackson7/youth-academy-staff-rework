@@ -9,11 +9,53 @@
   var selectedDurationMonths = 2;
   var academyBuildingSelected = false;
   var purchasePromptMode = null;
+  var pendingAssignConfirm = null;
+  var renamingProspectId = null;
+
+  function addMonthsUi(dateStr, months) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(String(dateStr || ""))) return null;
+    var parsed = new Date(String(dateStr) + "T00:00:00Z");
+    if (!Number.isFinite(parsed.getTime())) return null;
+    var day = parsed.getUTCDate();
+    parsed.setUTCDate(1);
+    parsed.setUTCMonth(parsed.getUTCMonth() + Number(months || 0));
+    var daysInMonth = new Date(Date.UTC(parsed.getUTCFullYear(), parsed.getUTCMonth() + 1, 0)).getUTCDate();
+    parsed.setUTCDate(Math.min(day, daysInMonth));
+    return parsed.toISOString().slice(0, 10);
+  }
+
+  function scoutContractConflict(data, scoutId, durationMonths) {
+    if (!data || !data.currentDate || !scoutId) return null;
+    var scout = (data.scouts || []).find(function (item) {
+      return item && String(item.id) === String(scoutId);
+    });
+    if (!scout || !scout.contractEnd) return null;
+    var dueDate = addMonthsUi(data.currentDate, Number(durationMonths) || 2);
+    if (!dueDate || dueDate <= scout.contractEnd) return null;
+    return { scout: scout, contractEnd: scout.contractEnd, dueDate: dueDate };
+  }
+
+  function scoutContractWarningText(data, scoutId, durationMonths) {
+    var conflict = scoutContractConflict(data, scoutId, durationMonths);
+    if (!conflict) return "";
+    return tl("Warning: {name}'s contract ends on {endDate}, before this report is due ({dueDate}). If it expires first, the search will be cancelled with no refund and no report.", {
+      name: conflict.scout.name,
+      endDate: conflict.contractEnd,
+      dueDate: conflict.dueDate
+    });
+  }
 
   function esc(value) {
     return String(value == null ? "" : value).replace(/[&<>"']/g, function (char) {
       return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[char];
     });
+  }
+
+  // Role attributes anchor at the bottom of their tier's band (Tier I 3,
+  // Tier II 9, Tier III 15), matching the engine's attributeAnchorFor.
+  var EFFECT_ANCHORS = { bad: 3, mid: 9, best: 15 };
+  function attributeAnchorOf(tier) {
+    return EFFECT_ANCHORS[tier] || 3;
   }
 
   function academy() {
@@ -123,13 +165,22 @@
         name: tl(bonus.name), n: bonus.rank === 2 ? "II" : "I"
       })) + "</p>"
       : "";
-    var coachNote = coach
-      ? '<p class="ya-bonus-note">' + esc(tl("Bonuses from your Tier {n} Youth Development Coach are shown in orange, at ages 15-17. The coach's chance falls by 5 points and its gain by 0.05 every three years, to {chance}% and +{gain}.", {
+    var coachNote = "";
+    if (coach) {
+      var coachTeachingNote = "";
+      var coachMult = Number(coach.teachingMultiplier);
+      if (Number.isFinite(coachMult) && coachMult !== 1) {
+        coachTeachingNote = " " + tl("The coach's Teaching attribute {word} its Academy growth chance by {pct}%.", {
+          word: coachMult > 1 ? "boosts" : "reduces",
+          pct: Math.round(Math.abs(coachMult - 1) * 1000) / 10
+        });
+      }
+      coachNote = '<p class="ya-bonus-note">' + esc(tl("Bonuses from your Tier {n} Youth Development Coach are shown in orange, at ages 15-17. The coach's chance falls by 5 points and its gain by 0.05 every three years, to {chance}% and +{gain}.", {
         n: { bad: "I", mid: "II", best: "III" }[coach.tier] || "",
         chance: coach.minChancePercent,
         gain: Number(coach.minAmount).toFixed(2)
-      })) + "</p>"
-      : "";
+      }) + coachTeachingNote) + "</p>";
+    }
     return '<section class="ya-level-benefits"><h3>' + esc(tl("Academy level benefits")) +
       '</h3><p>' + esc(tl("Academy growth works without a Youth Development Coach. A coach adds its age-banded chance and rating gain. After each successful roll, rolling continues until a failed roll; the Second Chance Programme specialisation can retry failed rolls. Specialisations unlock at Level 5, and Rank II at Level 10.")) +
       '</p>' + note + coachNote + '<div class="ya-benefits-scroll"><table class="ya-benefits"><thead><tr><th>' +
@@ -234,6 +285,147 @@
     return html.slice(0, detailRange.start) + academyBuildingDetail() + html.slice(detailRange.end);
   }
 
+  // Regional specialism values, mirroring the Youth Academy engine.
+  var SCOUT_SPECIALISM_POINTS = { bad: 3, mid: 4, best: 5 };
+
+  function scoutSpecialismLabel(key) {
+    if (!key) return "";
+    var caps = { eu: "EU", na: "NA", sam: "SAM", oce: "OCE", mena: "MENA", apac: "APAC", ssa: "SSA" };
+    return caps[key] || String(key).toUpperCase();
+  }
+
+  // "Specialty MENA: Academy searches in MENA move 4 points from Standard to
+  // Promising (Tier II)." Only shown when the search region matches.
+  function scoutSpecialismText(specialism, tier, regionName) {
+    var points = SCOUT_SPECIALISM_POINTS[tier];
+    if (!specialism || !points) return "";
+    var roman = ({ bad: "I", mid: "II", best: "III" })[tier] || "";
+    return tl("Specialty {region}: Academy searches in {region} move {points} points from Standard to Promising (Tier {tier}).", {
+      region: scoutSpecialismLabel(specialism), points: points, tier: roman
+    });
+  }
+
+  // Region ids compare the way the engine compares them (case-insensitive,
+  // ignoring a trailing "_b" suffix).
+  function regionKeyMatches(left, right) {
+    function key(value) {
+      return String(value || "").toLowerCase().replace(/_b$/, "");
+    }
+    return !!(left && right) && key(left) === key(right);
+  }
+
+  // Live specialty note for the selected scout and country.
+  function scoutSpecialismLiveText(data, scoutId) {
+    var scout = (data.scouts || []).find(function (item) {
+      return String(item.id) === String(scoutId);
+    });
+    if (!scout || !scout.specialism) return "";
+    var country = (data.countries || []).find(function (item) {
+      return item.name === selectedCountry;
+    });
+    if (!country) {
+      return scoutSpecialismText(scout.specialism, scout.tier, "") + " " +
+        tl("Pick a country to see whether the bonus applies.");
+    }
+    if (regionKeyMatches(scout.specialism, country.region)) {
+      return scoutSpecialismText(scout.specialism, scout.tier, country.regionName) + " " +
+        tl("This search is in that region, so the bonus applies.");
+    }
+    return scoutSpecialismText(scout.specialism, scout.tier, country.regionName) + " " +
+      tl("This search is outside that region, so the bonus does not apply.");
+  }
+
+  // Context for the live odds preview: which odds variant the engine would
+  // use for the selected scout + country, and which modifiers apply.
+  function scoutOddsContext(data, scoutId) {
+    var scout = (data.scouts || []).find(function (item) {
+      return String(item.id) === String(scoutId);
+    });
+    if (!scout || !scout.odds) return null;
+    var country = (data.countries || []).find(function (item) {
+      return item.name === selectedCountry;
+    });
+    var differentRegion = !!country &&
+      (!data.clubRegion || !regionKeyMatches(country.region, data.clubRegion));
+    var specMatch = !!(country && scout.specialism &&
+      regionKeyMatches(scout.specialism, country.region));
+    var variant = !country ? null : (differentRegion
+      ? (specMatch ? scout.odds.diffSpec : scout.odds.diff)
+      : (specMatch ? scout.odds.sameSpec : scout.odds.same));
+    return {
+      scout: scout,
+      roman: ({ bad: "I", mid: "II", best: "III" })[scout.tier] || "",
+      country: country || null,
+      differentRegion: differentRegion,
+      specMatch: specMatch,
+      variant: variant
+    };
+  }
+
+  function scoutOddsSplit(variant) {
+    return variant.standard + "/" + variant.promising + "/" + variant.prodigy + "%";
+  }
+
+  // Headline for the "Prospect quality" preview beside the assign form.
+  function scoutOddsHeadlineText(data, scoutId) {
+    var context = scoutOddsContext(data, scoutId);
+    if (!context) return "";
+    if (!context.country) {
+      return tl("{same} in your club region · {diff} in other regions", {
+        same: scoutOddsSplit(context.scout.odds.same),
+        diff: scoutOddsSplit(context.scout.odds.diff)
+      });
+    }
+    return tl("Odds for this search: {split}", { split: scoutOddsSplit(context.variant) });
+  }
+
+  // Modifier breakdown under the headline: tier base, region, Eye for Talent.
+  function scoutOddsModifiersText(data, scoutId) {
+    var context = scoutOddsContext(data, scoutId);
+    if (!context || !context.country) return "";
+    var scout = context.scout;
+    var modifiers = [tl("Tier {tier} base {split}", {
+      tier: context.roman, split: scoutOddsSplit(scout.odds.base)
+    })];
+    if (context.differentRegion) modifiers.push(tl("different-region search +5% Prodigy"));
+    var eye = Number(scout.eyeForTalent);
+    var eyeAnchor = attributeAnchorOf(scout.tier);
+    if (Number.isFinite(eye) && eye !== eyeAnchor) {
+      var points = Math.round(Math.abs(eye - eyeAnchor) * 0.5 * 10) / 10;
+      modifiers.push(eye > eyeAnchor
+        ? tl("Eye for Talent {value}: +{points} points (70% Promising / 30% Prodigy)", { value: eye, points: points })
+        : tl("Eye for Talent {value}: -{points} points back to Standard", { value: eye, points: points }));
+    }
+    return modifiers.join(" · ");
+  }
+
+  // Keep the live assign-form notes in sync with the selected scout/country.
+  function updateScoutAssignNotes(data) {
+    var currentData = data || academy();
+    var scoutEl = document.querySelector("[data-ya-scout]");
+    var scoutId = scoutEl ? scoutEl.value : selectedScoutId;
+    var headline = scoutOddsHeadlineText(currentData, scoutId);
+    var oddsLabel = document.querySelector("[data-ya-scout-odds]");
+    if (oddsLabel) {
+      oddsLabel.textContent = headline;
+      oddsLabel.hidden = !headline;
+    }
+    var modifiersLabel = document.querySelector("[data-ya-scout-odds-modifiers]");
+    if (modifiersLabel) {
+      var modifiersText = scoutOddsModifiersText(currentData, scoutId);
+      modifiersLabel.textContent = modifiersText;
+      modifiersLabel.hidden = !modifiersText;
+    }
+    var fallbackLabel = document.querySelector("[data-ya-scout-odds-fallback]");
+    if (fallbackLabel) fallbackLabel.hidden = !!headline;
+    var specLabel = document.querySelector("[data-ya-scout-specialism]");
+    if (specLabel) {
+      var specText = scoutSpecialismLiveText(currentData, scoutId);
+      specLabel.textContent = specText;
+      specLabel.hidden = !specText;
+    }
+  }
+
   function assignmentHtml(data) {
     if (!data.assignments.length) return '<div class="ya-empty">' + esc(tl("No academy scouts are assigned yet.")) + "</div>";
     return data.assignments.map(function (item) {
@@ -249,9 +441,18 @@
         : tl("Assigned for {n} months; report due {date}.", {
           n: duration, date: item.completionDate || item.nextReportMonth
         });
+      var specialismNote = item.scoutSpecialism
+        ? (item.scoutSpecialismApplies
+          ? scoutSpecialismText(item.scoutSpecialism, item.scoutTier, item.regionName)
+          : tl("Specialty {region}: this search is outside the Scout's specialty region, so no Academy quality bonus applies.", {
+            region: scoutSpecialismLabel(item.scoutSpecialism)
+          }))
+        : "";
       return '<div class="ya-assignment"><div><b>' + esc(item.scoutName) + '</b><span>' +
         esc(item.country ? item.country + " · " : "") + esc(item.regionName) + " · " + esc(styleLabel(item.playstyle)) + '</span><small>' +
-        esc(staffStatus) + " · " + esc(schedule) + '</small></div><button type="button" class="btn sm" data-ya-action="unassign" data-assignment="' +
+        esc(staffStatus) + " · " + esc(schedule) + '</small>' +
+        (specialismNote ? '<small class="ya-assignment-specialism">' + esc(specialismNote) + "</small>" : "") +
+        '</div><button type="button" class="btn sm" data-ya-action="unassign" data-assignment="' +
         esc(item.id) + '">' + esc(tl("Cancel search")) + "</button></div>";
     }).join("");
   }
@@ -364,8 +565,20 @@
   }
 
   function updateScoutSearchCost(data) {
+    var currentData = data || academy();
     var costLabel = document.querySelector("[data-ya-scout-cost]");
-    if (costLabel) costLabel.textContent = scoutSearchCostText(data || academy());
+    if (costLabel) costLabel.textContent = scoutSearchCostText(currentData);
+    var warningLabel = document.querySelector("[data-ya-scout-contract-warning]");
+    if (warningLabel) {
+      var scoutEl = document.querySelector("[data-ya-scout]");
+      var durationEl = document.querySelector("[data-ya-duration]");
+      var scoutId = scoutEl ? scoutEl.value : selectedScoutId;
+      var duration = durationEl ? Number(durationEl.value) : selectedDurationMonths;
+      var warning = scoutContractWarningText(currentData, scoutId, duration);
+      warningLabel.textContent = warning;
+      warningLabel.hidden = !warning;
+    }
+    updateScoutAssignNotes(currentData);
   }
 
   function countryOptions(data, searchText) {
@@ -436,7 +649,31 @@
         Number.isFinite(wageRoom) && wageRoom >= 0;
       var canSignStarter = canContract && wageRoom >= starterWage;
       var canSignSub = canContract && wageRoom >= subWage;
-      return '<div class="ya-roster-row"><div><b>' + esc(prospect.name) + '</b><span>' +
+      var actionsHtml;
+      if (renamingProspectId === Number(prospect.id)) {
+        actionsHtml = '<div class="ya-prospect-actions ya-rename-form">' +
+          '<input type="text" class="ya-rename-input" data-ya-rename-input maxlength="24" value="' +
+          esc(prospect.name) + '" aria-label="' + esc(tl("Player name")) + '" />' +
+          '<div class="ya-rename-buttons">' +
+          '<button type="button" class="btn primary sm" data-ya-action="rename-save" data-academy-prospect="' +
+          esc(prospect.id) + '">' + esc(tl("Save name")) + "</button>" +
+          '<button type="button" class="btn sm" data-ya-action="rename-cancel">' +
+          esc(tl("Cancel")) + "</button></div></div>";
+      } else {
+        actionsHtml = '<div class="ya-prospect-actions">' +
+          '<button type="button" class="btn primary sm" data-ya-action="contract" data-academy-prospect="' +
+          esc(prospect.id) + '" data-ya-role="starter"' + (canSignStarter ? "" : " disabled") + ">" +
+          esc(tl("Sign as starter (2 years, {wage}/week)", { wage: money(starterWage) })) +
+          '</button><button type="button" class="btn sm" data-ya-action="contract" data-academy-prospect="' +
+          esc(prospect.id) + '" data-ya-role="sub"' + (canSignSub ? "" : " disabled") + ">" +
+          esc(tl("Sign as sub (2 years, {wage}/week)", { wage: money(subWage) })) +
+          '</button><button type="button" class="btn sm" data-ya-action="remove" data-academy-prospect="' +
+          esc(prospect.id) + '">' + esc(tl("Remove")) + "</button></div>";
+      }
+      var renameLink = renamingProspectId === Number(prospect.id) ? "" :
+        '<button type="button" class="ya-rename-link" data-ya-action="rename" data-academy-prospect="' +
+        esc(prospect.id) + '">' + esc(tl("Rename")) + "</button>";
+      return '<div class="ya-roster-row"><div><b>' + esc(prospect.name) + renameLink + '</b><span>' +
         esc(tl("Age")) + " " + esc(prospect.age) + " · " + esc(tl("Rating")) + " " + esc(prospect.rating) +
         " · " + esc(tl("Potential")) + " " + esc(potential) + '</span><small>' +
         esc(tl("Region: {region} · Country: {country}", {
@@ -447,15 +684,7 @@
         esc(tl("Playstyle: {style}", {
           style: styleProfileLabel(prospect.styleProfile, prospect.style)
         })) + "</small><small>" + esc(tl("Academy roster - no contract")) + "</small>" + historyHtml +
-        '</div><div class="ya-prospect-actions">' +
-        '<button type="button" class="btn primary sm" data-ya-action="contract" data-academy-prospect="' +
-        esc(prospect.id) + '" data-ya-role="starter"' + (canSignStarter ? "" : " disabled") + ">" +
-        esc(tl("Sign as starter (2 years, {wage}/week)", { wage: money(starterWage) })) +
-        '</button><button type="button" class="btn sm" data-ya-action="contract" data-academy-prospect="' +
-        esc(prospect.id) + '" data-ya-role="sub"' + (canSignSub ? "" : " disabled") + ">" +
-        esc(tl("Sign as sub (2 years, {wage}/week)", { wage: money(subWage) })) +
-        '</button><button type="button" class="btn sm" data-ya-action="remove" data-academy-prospect="' +
-        esc(prospect.id) + '">' + esc(tl("Remove")) + "</button></div></div>";
+        '</div>' + actionsHtml + '</div>';
     }).join("");
     return academyRows || '<div class="ya-empty">' + esc(tl("No youth players signed yet.")) + "</div>";
   }
@@ -760,9 +989,12 @@
     var scoutOptions = '<option value="">' + esc(tl("Select a hired Scout")) + "</option>" +
       availableScouts.map(function (scout) {
         var tier = ({ bad: "I", mid: "II", best: "III" })[scout.tier] || "?";
+        var specialism = scout.specialism
+          ? " - " + tl("Specialty: {region}", { region: scoutSpecialismLabel(scout.specialism) })
+          : "";
         return '<option value="' + esc(scout.id) + '"' +
           (String(scout.id) === selectedScoutId ? " selected" : "") + ">" + esc(scout.name) + " · " +
-          esc(tl("Scout tier: {tier}", { tier: tier })) + "</option>";
+          esc(tl("Scout tier: {tier}", { tier: tier })) + specialism + "</option>";
       }).join("");
     var scoutMessage = !data.staffReworkEnabled
       ? tl("Enable Staff Rework and hire a Scout to start a search.")
@@ -813,7 +1045,7 @@
           n: data.rentMissedMonths, money: money(data.rentArrears)
         })) + "</div>"
         : "") + specSectionHtml(data) + academyLevelBenefitsHtml(data) +
-      '<div class="ya-assign-form"><label class="ya-country-picker">' + esc(tl("Search countries")) +
+      '<div class="ya-assign-form"><div class="ya-assign-fields"><label class="ya-country-picker">' + esc(tl("Search countries")) +
       '<input type="search" data-ya-country autocomplete="off" value="' + esc(countrySearchText) +
       '" placeholder="' + esc(tl("Type a country name")) + '"><div class="ya-country-list" data-ya-country-list role="listbox">' +
       countryOptions(data, countrySearchText) + '</div><small data-ya-country-region>' +
@@ -834,14 +1066,30 @@
       '</select></label><label>' + esc(tl("Hired Scout")) + '<select data-ya-scout>' + scoutOptions +
       '</select></label><button type="button" class="btn primary" data-ya-action="assign"' +
       (countryIsValid && selectedScoutId ? "" : " disabled") + ">" +
-      esc(tl("Assign scout")) + "</button>" + (scoutMessage
+      esc(tl("Assign scout")) + "</button>" +
+      (function () {
+        var contractWarning = scoutContractWarningText(data, selectedScoutId, selectedDurationMonths);
+        return '<small class="ya-scout-message ya-scout-contract-warning" data-ya-scout-contract-warning' +
+          (contractWarning ? "" : " hidden") + ">" + esc(contractWarning) + "</small>";
+      })() + (scoutMessage
         ? '<small class="ya-scout-message">' + esc(scoutMessage) + "</small>"
         : "") + '<small class="ya-scout-message">' +
-      esc(tl("Club-region quality odds (Standard/Promising/Prodigy): Tier I 70/25/5%, Tier II 55/35/10%, Tier III 45/40/15%. Other regions shift 5 percentage points from Standard to Prodigy.")) +
-      '</small><small class="ya-scout-message">' +
       esc(tl("The search fee is paid upfront and is not refunded if canceled. Canceling early produces no report.")) +
-      "</small></div>" +
-      '<div class="ya-columns"><div><h3>' + esc(tl("Assigned scouts")) + '</h3><div class="ya-assignments">' +
+      '</small></div><aside class="ya-assign-preview"><b>' + esc(tl("Prospect quality")) + "</b>" +
+      '<span class="ya-odds-sublabel">' + esc(tl("Standard / Promising / Prodigy")) + "</span>" +
+      (function () {
+        var oddsText = scoutOddsHeadlineText(data, selectedScoutId);
+        var modifiersText = scoutOddsModifiersText(data, selectedScoutId);
+        var specText = scoutSpecialismLiveText(data, selectedScoutId);
+        return '<small class="ya-odds-fallback" data-ya-scout-odds-fallback' +
+          (oddsText ? " hidden" : "") + ">" + esc(tl("Select a scout to see the quality odds for this search.")) + "</small>" +
+          '<small class="ya-odds-line" data-ya-scout-odds' + (oddsText ? "" : " hidden") + ">" + esc(oddsText) + "</small>" +
+          '<small class="ya-odds-modifiers" data-ya-scout-odds-modifiers' +
+          (modifiersText ? "" : " hidden") + ">" + esc(modifiersText) + "</small>" +
+          '<small class="ya-scout-specialism" data-ya-scout-specialism' +
+          (specText ? "" : " hidden") + ">" + esc(specText) + "</small>";
+      })() + "</aside></div>" +
+'<div class="ya-columns"><div><h3>' + esc(tl("Assigned scouts")) + '</h3><div class="ya-assignments">' +
       assignmentHtml(data) + '</div><h3>' + esc(tl("Academy roster ({n}/{max})", {
         n: data.placesUsed, max: data.capacity
       })) + '</h3><p class="ya-roster-note">' +
@@ -1084,8 +1332,32 @@
 
   function closePurchasePrompt() {
     purchasePromptMode = null;
+    pendingAssignConfirm = null;
     var existing = document.querySelector("[data-ya-modal-back]");
     if (existing && existing.parentNode) existing.parentNode.removeChild(existing);
+  }
+
+  function openScoutContractConfirmPrompt(payload, conflict) {
+    closePurchasePrompt();
+    pendingAssignConfirm = payload;
+    var html = '<div class="ya-modal-back" data-ya-modal-back><div class="ya-modal" role="dialog" aria-modal="true">' +
+      "<h3>" + esc(tl("Scout contract ends before report")) + "</h3><p>" +
+      esc(tl("{name}'s contract ends on {endDate}, before this {months}-month search finishes ({dueDate}).", {
+        name: conflict.scout.name,
+        endDate: conflict.contractEnd,
+        months: payload.durationMonths,
+        dueDate: conflict.dueDate
+      })) + '</p><div class="ya-modal-rows">' +
+      '<div class="ya-modal-row"><span>' + esc(tl("Contract ends")) + "</span><b>" + esc(conflict.contractEnd) + "</b></div>" +
+      '<div class="ya-modal-row"><span>' + esc(tl("Report due")) + "</span><b>" + esc(conflict.dueDate) + "</b></div>" +
+      '</div><p class="ya-modal-note">' +
+      esc(tl("If you do not renew their contract in time, the search will be cancelled with no refund and no report.")) +
+      '</p><div class="ya-modal-actions"><button type="button" class="btn" data-ya-modal-cancel>' +
+      esc(tl("Cancel")) + '</button><button type="button" class="fac-buy" data-ya-modal-confirm>' +
+      esc(tl("Confirm assignment")) + "</button></div></div></div>";
+    document.body.insertAdjacentHTML("beforeend", html);
+    var confirmButton = document.querySelector("[data-ya-modal-confirm]");
+    if (confirmButton && typeof confirmButton.focus === "function") confirmButton.focus();
   }
 
   function openPurchasePrompt(mode) {
@@ -1102,6 +1374,12 @@
   }
 
   function confirmPurchasePrompt() {
+    if (pendingAssignConfirm) {
+      var assignPayload = pendingAssignConfirm;
+      closePurchasePrompt();
+      runAction(assignPayload);
+      return;
+    }
     var mode = purchasePromptMode;
     if (!mode) return;
     closePurchasePrompt();
@@ -1147,6 +1425,8 @@
           : tl("Open Trials found {n} prospects. Review them in the Academy reports.", { n: result.prospects }));
       } else if (payload.op === "sign" && result.player) {
         showToast(tl("Youth player signed: {name}.", { name: result.player.name }));
+      } else if (payload.op === "rename" && result.name) {
+        showToast(tl("Player renamed to {name}.", { name: result.name }));
       } else if (payload.op === "loan-accept" && result.loan) {
         showToast(tl("Loan accepted for {name}.", { name: result.loan.playerName }));
       } else if (payload.op === "loan-recall" && result.playerName) {
@@ -1413,13 +1693,19 @@
       var style = document.querySelector("[data-ya-style]");
       var scout = document.querySelector("[data-ya-scout]");
       var duration = document.querySelector("[data-ya-duration]");
-      runAction({
+      var assignPayload = {
         op: "assign",
         country: country && country.value,
         playstyle: style && style.value,
         durationMonths: duration && Number(duration.value),
         scoutId: scout && Number(scout.value)
-      });
+      };
+      var conflict = scoutContractConflict(academy(), assignPayload.scoutId, assignPayload.durationMonths);
+      if (conflict) {
+        openScoutContractConfirmPrompt(assignPayload, conflict);
+      } else {
+        runAction(assignPayload);
+      }
     } else if (action === "unassign") {
       runAction({ op: "unassign", assignmentId: button.getAttribute("data-assignment") });
     } else if (action === "sign" || action === "pass") {
@@ -1435,6 +1721,24 @@
       var contractPayload = { op: action, academyProspectId: Number(academyProspect) };
       if (action === "contract") contractPayload.role = button.getAttribute("data-ya-role");
       runAction(contractPayload);
+    } else if (action === "rename") {
+      renamingProspectId = Number(button.getAttribute("data-academy-prospect"));
+      renderPreservingScroll();
+      var renameInput = document.querySelector("[data-ya-rename-input]");
+      if (renameInput) { renameInput.focus(); renameInput.select(); }
+    } else if (action === "rename-save") {
+      var renameSaveId = Number(button.getAttribute("data-academy-prospect"));
+      var renameSaveInput = document.querySelector("[data-ya-rename-input]");
+      runAction({
+        op: "rename",
+        academyProspectId: renameSaveId,
+        name: renameSaveInput ? renameSaveInput.value : ""
+      }, function () {
+        renamingProspectId = null;
+      });
+    } else if (action === "rename-cancel") {
+      renamingProspectId = null;
+      renderPreservingScroll();
     } else if (action === "loan-list" || action === "loan-unlist") {
       runAction({
         op: action,
@@ -1451,9 +1755,14 @@
   }, true);
 
   document.addEventListener("keydown", function (event) {
-    if (event.key === "Escape" && purchasePromptMode) {
+    if (event.key === "Escape" && (purchasePromptMode || pendingAssignConfirm || renamingProspectId != null)) {
       event.preventDefault();
       event.stopPropagation();
+      if (renamingProspectId != null) {
+        renamingProspectId = null;
+        renderPreservingScroll();
+        return;
+      }
       closePurchasePrompt();
     }
   }, true);
@@ -1511,6 +1820,8 @@
   style.textContent += ".ya-transfer small,.ya-entry-button small,.ya-entry-state,.ya-capacity,.ya-assign-form label,.ya-reports-header label,.ya-assignment span,.ya-assignment small,.ya-prospect-main span,.ya-prospect-main small,.ya-roster-row span,.ya-roster-row small,.ya-report header span,.ya-report header small,.ya-status,.ya-empty,.ya-notice,.ya-roster-note,.ya-scout-message,.ya-loan-row span,.ya-loan-row small,.ya-country-choice small,.ya-history,.ya-history th,.ya-history td,.ya-mail th,.ya-mail td,.ya-squad-loan-status,.ya-squad-loaned-name{font-size:max(var(--f-tiny),13px)}.ya-biz-card .fac-card-desc,.ya-biz-card .fac-card-foot,.ya-biz-card .fac-card-price{font-size:max(var(--f-small),13px)}";
  
   style.textContent += '.ya-columns{grid-template-columns:minmax(0,1.5fr) minmax(300px,1fr);gap:24px}.ya-roster{gap:10px}.ya-roster-row{flex-direction:row;align-items:center;justify-content:space-between;gap:18px;padding:12px 16px}.ya-roster-row>div:first-child{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:28px;row-gap:6px;line-height:1.45;flex:1;min-width:0}.ya-roster-row>div:first-child>b{grid-column:1/-1;font-size:15px}.ya-roster-row>div:first-child>span{grid-column:1/-1;margin:0 0 4px;color:var(--text)}.ya-roster-row>div:first-child>small{margin:0;overflow-wrap:anywhere}.ya-roster-row>div:first-child>.ya-history{grid-column:1/-1;margin-top:8px;padding:6px 12px 10px;border:1px solid var(--rule);border-radius:8px;background:var(--panel-2)}.ya-roster-row .ya-history summary{padding:4px 0;font-weight:600;color:var(--text)}.ya-roster-row .ya-history table{width:100%;min-width:0;margin-top:6px;border-collapse:separate;border-spacing:0;font-variant-numeric:tabular-nums}.ya-roster-row .ya-history th,.ya-roster-row .ya-history td{padding:7px 14px;text-align:right;white-space:nowrap;border-bottom:1px solid var(--rule)}.ya-roster-row .ya-history th:first-child,.ya-roster-row .ya-history td:first-child{text-align:left;padding-left:4px}.ya-roster-row .ya-history th{color:var(--text-dim);font-weight:600;text-transform:uppercase;letter-spacing:.04em;font-size:11px;white-space:normal;vertical-align:bottom}.ya-roster-row .ya-history tbody tr:last-child td{border-bottom:0}.ya-roster-row .ya-history tbody tr:hover td{background:var(--panel)}.ya-roster-row .ya-prospect-actions{flex:0 0 210px;width:210px;flex-direction:column;align-items:stretch;gap:6px;padding:0 0 0 18px;border-left:1px solid var(--rule)}.ya-roster-row .ya-prospect-actions .btn{width:100%;flex:none;white-space:normal;line-height:1.25;padding:7px 10px}.ya-reports{gap:6px}.ya-report{padding:8px 10px;margin-bottom:0}.ya-report .ya-prospect{padding:7px 9px;gap:8px}.ya-report .ya-prospect-main{flex:1;min-width:0;line-height:1.4}.ya-report .ya-prospect-actions{gap:6px}@media(max-width:850px){.ya-columns{grid-template-columns:1fr}}@media(max-width:620px){.ya-roster-row{flex-direction:column;align-items:stretch}.ya-roster-row .ya-prospect-actions{flex:none;width:100%;flex-direction:row;flex-wrap:wrap;padding:10px 0 0;border-left:0;border-top:1px solid var(--rule)}.ya-roster-row .ya-prospect-actions .btn{width:auto;flex:1 1 140px}}';
+
+  style.textContent += ".ya-roster-row .ya-rename-form{gap:6px}.ya-rename-form .ya-rename-input{width:100%;box-sizing:border-box;padding:7px 9px;border:1px solid var(--rule);border-radius:7px;background:var(--panel);color:var(--text);font:inherit}.ya-rename-buttons{display:flex;gap:6px}.ya-roster-row .ya-rename-buttons .btn{flex:1 1 0;width:auto;min-width:0}.ya-rename-link{margin-left:8px;padding:0;border:0;background:none;color:var(--text-dim);font:inherit;font-size:var(--f-tiny);text-decoration:underline;cursor:pointer;vertical-align:baseline}.ya-rename-link:hover{color:var(--text)}";
   style.textContent += ".ya-modal-back{position:fixed;inset:0;z-index:100000;display:flex;align-items:center;justify-content:center;padding:20px;box-sizing:border-box;background:rgba(0,0,0,.55)}" +
     ".ya-modal{width:min(460px,100%);max-height:100%;overflow-y:auto;box-sizing:border-box;padding:20px;border:1px solid var(--rule);border-radius:12px;background:var(--panel-2);color:var(--text);box-shadow:0 20px 50px rgba(0,0,0,.5)}" +
     ".ya-modal h3{margin:0 0 6px;font-size:18px}.ya-modal p{margin:0 0 12px;color:var(--text-dim);font-size:var(--f-small)}" +
@@ -1536,5 +1847,7 @@
     ".ya-bonus{color:var(--accent,#35c2ca);font-weight:600;white-space:nowrap}.ya-coach-bonus{color:var(--warn,#e0a030);font-weight:600;white-space:nowrap}.ya-bonus-note{margin:0 0 8px;color:var(--text-dim);font-size:max(var(--f-tiny),13px)}" +
     "@media(max-width:700px){.ya-trial-row{grid-template-columns:1fr}.ya-trial-style{max-width:none}}";
   style.textContent += ".ya-spec-switch{margin-top:12px;padding-top:10px;border-top:1px solid var(--rule)}.ya-spec-switch summary{cursor:pointer;font-weight:600;font-size:var(--f-small)}.ya-spec-switch>p{margin:8px 0;color:var(--text-dim);font-size:var(--f-small)}.ya-spec-switch .ya-spec-grid{margin-top:10px}.ya-spec-blocked{color:var(--danger,#d0503f)!important}";
+  style.textContent += ".ya-scout-contract-warning{color:#b45309;font-weight:600}.ya-scout-contract-warning[hidden]{display:none!important}";
+  style.textContent += ".ya-assign-form{grid-template-columns:minmax(0,1fr) minmax(250px,330px);gap:12px;align-items:start}.ya-assign-fields{display:grid;grid-template-columns:minmax(0,1.5fr) repeat(3,minmax(110px,1fr));gap:10px;align-items:end;min-width:0}.ya-assign-fields .ya-scout-message{grid-column:1/-1}.ya-assign-preview{display:flex;flex-direction:column;gap:7px;min-width:0;padding:12px 14px;border:1px solid var(--rule);border-radius:9px;background:var(--panel)}.ya-assign-preview>b{margin:0;color:var(--text-dim);font-size:max(var(--f-tiny),13px);font-weight:800;text-transform:uppercase;letter-spacing:.04em}.ya-odds-sublabel{display:block;color:var(--text-dim);font-size:max(var(--f-tiny),13px)}.ya-odds-line{color:var(--text);font-size:max(var(--f-tiny),13px);font-weight:700;line-height:1.5}.ya-odds-modifiers,.ya-odds-fallback,.ya-assign-preview .ya-scout-specialism{margin:0;color:var(--text-dim);font-size:max(var(--f-tiny),13px);line-height:1.5}.ya-odds-fallback[hidden],.ya-odds-line[hidden],.ya-odds-modifiers[hidden],.ya-assign-preview .ya-scout-specialism[hidden]{display:none!important}@media(max-width:1100px){.ya-assign-form{grid-template-columns:1fr}}@media(max-width:850px){.ya-assign-fields{grid-template-columns:minmax(0,1fr) minmax(140px,1fr)}}@media(max-width:560px){.ya-assign-fields{grid-template-columns:1fr}}";
   document.head.appendChild(style);
 })();
